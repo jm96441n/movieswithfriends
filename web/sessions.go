@@ -117,8 +117,8 @@ func (s *SessionAccessor) GetAccountIDFromSession(ctx context.Context, r *http.R
 func (s *SessionAccessor) SetProfileSessionValues(ctx context.Context, w http.ResponseWriter, r *http.Request, accountID int, profileID int, fullName string, email string) error {
 	session, err := s.sessionStore.Get(r, sessionName)
 	if err != nil {
-		s.logger.ErrorContext(ctx, "error getting session from store success path", slog.Any("error", err))
-		return err
+		// stale/undecodable cookie: Get returns a fresh session we can still use
+		s.logger.InfoContext(ctx, "could not decode existing session cookie, starting fresh session", slog.Any("error", err))
 	}
 
 	session.Values["accountID"] = accountID
