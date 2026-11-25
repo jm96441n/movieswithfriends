@@ -44,6 +44,18 @@
         </div>
       </div>
     </div>
+  {{- else }}
+    <div class="col-12">
+      <div class="mwf-empty">
+        {{ if .SearchValue }}
+          <i class="fas fa-search d-block mb-2"></i>
+          No movies found for &ldquo;{{ .SearchValue }}&rdquo;
+        {{ else }}
+          <i class="fas fa-film d-block mb-2"></i>
+          Start typing above to find movies to add to your parties
+        {{ end }}
+      </div>
+    </div>
   {{- end }}
 
 

@@ -5,11 +5,9 @@
     <div class="container">
       <div class="row align-items-center">
         <div class="col-auto">
-          <img
-            src="https://placehold.co/128x128?text="
-            alt="Profile Picture"
-            class="rounded-circle"
-          />
+          <div class="mwf-avatar mwf-avatar-lg" aria-hidden="true">
+            {{ printf "%.1s%.1s" .Profile.FirstName .Profile.LastName }}
+          </div>
         </div>
         <div class="col">
           <h1 class="h2 mb-1" id="profile-name">

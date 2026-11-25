@@ -45,6 +45,7 @@
                 />
               </div>
               <div class="col-md-9">
+                <div class="mwf-eyebrow mb-1">Now Showing</div>
                 <div
                   class="d-flex justify-content-between align-items-start mb-2"
                 >
@@ -140,11 +141,9 @@
                 <!-- Party Owner -->
                 <div class="list-group-item">
                   <div class="d-flex align-items-center">
-                    <img
-                      src="https://placehold.co/40x40?text="
-                      class="rounded-circle me-3"
-                      alt="{{ .FirstName }}"
-                    />
+                    <div class="mwf-avatar mwf-avatar-sm me-3" aria-hidden="true">
+                      {{ printf "%.1s%.1s" .FirstName .LastName }}
+                    </div>
                     <div class="flex-grow-1">
                       <div class="d-flex align-items-center">
                         <h6 class="mb-0">{{ .FirstName }} {{ .LastName }}</h6>
@@ -174,11 +173,9 @@
                 <!-- Regular Members -->
                 <div class="list-group-item">
                   <div class="d-flex align-items-center">
-                    <img
-                      src="https://placehold.co/40x40?text="
-                      class="rounded-circle me-3"
-                      alt="{{ .FirstName }}"
-                    />
+                    <div class="mwf-avatar mwf-avatar-sm me-3" aria-hidden="true">
+                      {{ printf "%.1s%.1s" .FirstName .LastName }}
+                    </div>
                     <div class="flex-grow-1">
                       <h6 class="mb-0">{{ .FirstName }} {{ .LastName }}</h6>
                       <small class="text-muted"
@@ -241,28 +238,18 @@
                             {{ formatFullDate .AddedOn }}
                           </small>
                         </div>
-                        <div class="badge bg-warning text-dark">8.5</div>
+                        <i class="fas fa-chevron-right text-muted small"></i>
                       </div>
                     </div>
                   </a>
+                {{ else }}
+                  <div class="mwf-empty">
+                    <i class="fas fa-film d-block mb-2"></i>
+                    No movies yet — add some from the
+                    <a href="/movies">search page</a>
+                  </div>
                 {{ end }}
               </div>
-            </div>
-            <div class="card-footer bg-white py-3">
-              <nav>
-                <ul class="pagination mb-0 justify-content-center">
-                  <li class="page-item disabled">
-                    <a class="page-link" href="#">Previous</a>
-                  </li>
-                  <li class="page-item active">
-                    <a class="page-link" href="#">1</a>
-                  </li>
-                  <li class="page-item"><a class="page-link" href="#">2</a></li>
-                  <li class="page-item">
-                    <a class="page-link" href="#">Next</a>
-                  </li>
-                </ul>
-              </nav>
             </div>
           </div>
         </div>
@@ -283,40 +270,22 @@
                     <div class="list-group-item">
                       <div class="d-flex align-items-center">
                         <div class="flex-grow-1">
-                          <!-- <h6 class="mb-1"><a href="/movies/{{ .ID }}">{{ .Title }}</a></h6> -->
                           <h6 class="mb-1">{{ .Title }}</h6>
-                          <div class="text-warning small mb-1">
-                            <i class="fas fa-star"></i>
-                            <i class="fas fa-star"></i>
-                            <i class="fas fa-star"></i>
-                            <i class="fas fa-star"></i>
-                            <i class="far fa-star"></i>
-                          </div>
                           <small class="text-muted"
                             >Watched on {{ formatFullDate .WatchDate }}</small
                           >
                         </div>
+                        <i class="fas fa-chevron-right text-muted small"></i>
                       </div>
                     </div>
                   </a>
+                {{ else }}
+                  <div class="mwf-empty">
+                    <i class="fas fa-check-circle d-block mb-2"></i>
+                    Nothing watched yet
+                  </div>
                 {{ end }}
               </div>
-            </div>
-            <div class="card-footer bg-white py-3">
-              <nav>
-                <ul class="pagination mb-0 justify-content-center">
-                  <li class="page-item disabled">
-                    <a class="page-link" href="#">Previous</a>
-                  </li>
-                  <li class="page-item active">
-                    <a class="page-link" href="#">1</a>
-                  </li>
-                  <li class="page-item"><a class="page-link" href="#">2</a></li>
-                  <li class="page-item">
-                    <a class="page-link" href="#">Next</a>
-                  </li>
-                </ul>
-              </nav>
             </div>
           </div>
         </div>

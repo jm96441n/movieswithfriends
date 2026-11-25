@@ -1,19 +1,19 @@
 {{ define "title" }}Movies Search{{ end }}
 {{ define "main" }}
   <!-- Search Header -->
-  <div class="bg-white border-bottom py-4 mb-4">
+  <div class="bg-dark text-white py-5 mb-4">
     <div class="container">
-      <h1 class="h3 mb-4">Search Movies</h1>
-
-      <!-- Search Bar -->
       <div class="row justify-content-center">
-        <div class="col-lg-8">
+        <div class="col-lg-8 text-center">
+          <h1 class="display-5 mb-1">What are you in the mood for?</h1>
+          <p class="text-light opacity-75 mb-4">
+            Search TMDB and add movies straight to your party watchlists
+          </p>
           <form>
             <input
               type="search"
               class="form-control form-control-lg"
               aria-label="Search"
-              type="search"
               name="search"
               placeholder="Begin typing to search for movies..."
               value="{{ .SearchValue }}"
@@ -28,7 +28,7 @@
       </div>
     </div>
   </div>
-  <div class="container mb-7">
+  <div class="container mb-5">
     <!-- Movie Grid -->
     <div class="row g-4" id="search-results">
       {{ template "search_results" . }}
