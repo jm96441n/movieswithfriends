@@ -9,7 +9,6 @@
 
 !Dockerfile
 !Makefile
-!Caddyfile
 
 /_data/
 
@@ -17,8 +16,6 @@ tmp/**
 .envrc
 .git
 **/**/secret.pass
-
-**/**/*.tfstate*
 
 ui/dist
 

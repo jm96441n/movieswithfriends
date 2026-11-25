@@ -36,14 +36,6 @@ make vet                    # Run go vet only
 make staticcheck            # Run staticcheck only
 ```
 
-### Infrastructure
-```bash
-make pkr                    # Build Packer AMI
-make tf-plan                # Terraform plan
-make tf-apply               # Terraform apply
-make deploy                 # Deploy with Kamal
-```
-
 ## Code Style Guidelines
 
 ### Go Conventions
@@ -200,7 +192,7 @@ ui/dist/                    # Built/fingerprinted assets
 tools/                      # Dev tools (asset builder, keygen, seed)
 testhelpers/                # Shared test utilities
 e2e/                        # Playwright e2e tests (11 tests)
-infra/                      # Infrastructure as code
+infra/                      # Local-dev support (postgres init script, otel collector config)
 ```
 
 ## Common Tasks

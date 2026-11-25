@@ -44,20 +44,3 @@ vet:
 
 .PHONY: lint
 lint: vet staticcheck
-### INFRA/DEPLOY
-
-.PHONY: pkr
-pkr:
-	cd ./infra/packer && packer build .
-
-.PHONY: tf-plan
-tf-plan:
-	cd ./infra/terraform && source ../.envrc && terraform plan -out=tfplan
-
-.PHONY: tf-apply
-tf-apply: tf-plan
-	cd ./infra/terraform && source ../.envrc && terraform apply "tfplan"
-
-.PHONY: deploy
-deploy:
-	source ./infra/.envrc && kamal deploy
