@@ -132,6 +132,10 @@ func (t *TMDBClient) Search(ctx context.Context, term string, page int) (SearchR
 		return SearchResults{}, err
 	}
 
+	if res.StatusCode != http.StatusOK {
+		return SearchResults{}, fmt.Errorf("tmdb search failed: status %d: %s", res.StatusCode, respBody)
+	}
+
 	result := SearchResults{}
 	err = json.Unmarshal(respBody, &result)
 	if err != nil {
