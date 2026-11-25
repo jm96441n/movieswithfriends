@@ -50,10 +50,14 @@ func NewMovieService(client *TMDBClient, moviesRepository *store.MoviesRepositor
 }
 
 func (m *MovieService) SearchMovies(ctx context.Context, logger *slog.Logger, searchTerm string) ([]TMDBMovie, error) {
+	logger.InfoContext(ctx, "searching tmdb", slog.String("term", searchTerm))
+
 	result, err := m.tmdbClient.Search(ctx, searchTerm, 1)
 	if err != nil {
 		return nil, err
 	}
+
+	logger.InfoContext(ctx, "tmdb search returned", slog.String("term", searchTerm), slog.Int("count", len(result.Movies)))
 
 	for idx := range result.Movies {
 		result.Movies[idx].URL = fmt.Sprintf("/movies/%d", result.Movies[idx].TMDBID)
