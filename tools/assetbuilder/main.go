@@ -11,6 +11,7 @@ import (
 	"strings"
 
 	"github.com/tdewolff/minify/v2"
+	"github.com/tdewolff/minify/v2/css"
 	"github.com/tdewolff/minify/v2/js"
 )
 
@@ -135,8 +136,14 @@ func calculateFileHash(filePath string) (string, error) {
 }
 
 func minifySource(src string) ([]byte, error) {
+	mediaType := "text/javascript"
+	if filepath.Ext(src) == ".css" {
+		mediaType = "text/css"
+	}
+
 	m := minify.New()
 	m.AddFunc("text/javascript", js.Minify)
+	m.AddFunc("text/css", css.Minify)
 
 	source, err := os.Open(src)
 	if err != nil {
@@ -149,7 +156,7 @@ func minifySource(src string) ([]byte, error) {
 		return nil, err
 	}
 
-	minified, err := m.Bytes("text/javascript", sourceCode)
+	minified, err := m.Bytes(mediaType, sourceCode)
 	if err != nil {
 		return nil, err
 	}

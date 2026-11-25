@@ -1,5 +1,5 @@
 ## DEV BUILD
-FROM golang:1.23.6-bookworm AS dev-base
+FROM golang:1.26-bookworm AS dev-base
 RUN groupadd -g 1000 myuser && \
   useradd -u 1000 -g 1000 -m myuser
 USER myuser
@@ -17,7 +17,7 @@ WORKDIR /home/myuser/app
 CMD ["air"]
 
 ## PROD BUILD
-FROM golang:1.23.6-bookworm AS builder
+FROM golang:1.26-bookworm AS builder
 RUN groupadd -g 1000 myuser && \
   useradd -u 1000 -g 1000 -m myuser
 WORKDIR /home/myuser/app

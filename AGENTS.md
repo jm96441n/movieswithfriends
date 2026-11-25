@@ -25,7 +25,7 @@ go test ./...               # Run all Go unit tests
 go test ./path/to/package   # Run tests for specific package
 go test -run TestName       # Run single test by name
 make e2e                    # Run all Playwright e2e tests
-make e2e TEST=testname      # Run single e2e test (e.g., TEST=login)
+make e2e TEST=testname      # Run single e2e test (e.g., TEST=Login; -run is case-sensitive)
 make e2e headless=false     # Run e2e tests with visible browser
 ```
 
@@ -192,7 +192,7 @@ identityaccess/             # User authentication domain
 partymgmt/                  # Party management domain
   ├── http/                 # Domain HTTP handlers (parties, movies, invitations)
   └── store/                # Party repository
-migrations/migrations/      # Database migrations (22 files)
+migrations/migrations/      # Database migrations (23 files)
 web/                        # Web layer (routing, middleware, rendering)
 ui/html/                    # Go templates
 ui/static/js/               # JavaScript source files

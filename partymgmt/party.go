@@ -194,6 +194,19 @@ func (p Party) AcceptInvite(ctx context.Context, logger *slog.Logger, watcherID 
 	return nil
 }
 
+func (p Party) DeclineInvite(ctx context.Context, logger *slog.Logger, watcherID int) error {
+	ctx, span, _ := metrics.SpanFromContext(ctx, "Party.DeclineInvite")
+	defer span.End()
+
+	err := p.db.DeleteInvite(ctx, watcherID, p.ID)
+	if err != nil {
+		logger.ErrorContext(ctx, "failed to delete invite", slog.Any("watcher_id", watcherID), slog.Any("party_id", p.ID))
+		return err
+	}
+
+	return nil
+}
+
 func (p Party) GetMoviesByStatus(ctx context.Context, logger *slog.Logger) (MoviesByStatus, error) {
 	ctx, span, _ := metrics.SpanFromContext(ctx, "Party.GetMoviesByStatus")
 	defer span.End()

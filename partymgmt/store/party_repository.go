@@ -489,6 +489,18 @@ func (p PartyRepository) GetPartyMembers(ctx context.Context, idParty int, assig
 	return nil
 }
 
+const getPartyOwnerAndNameQuery = `
+  SELECT id_owner, name
+  FROM parties
+  WHERE id_party = $1`
+
+func (p PartyRepository) GetPartyOwnerAndName(ctx context.Context, idParty int) (idOwner int, name string, err error) {
+	ctx, span, _ := metrics.SpanFromContext(ctx, "PartyRepository.GetPartyOwnerAndName")
+	defer span.End()
+	err = p.getQuerier(ctx).QueryRow(ctx, getPartyOwnerAndNameQuery, idParty).Scan(&idOwner, &name)
+	return idOwner, name, err
+}
+
 const deleteInviteQuery = `
   DELETE FROM invitations 
   WHERE id_profile = $1 and id_party = $2;`

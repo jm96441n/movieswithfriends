@@ -28,6 +28,7 @@ type Handlers struct {
 	partyService             partymgmt.PartyService
 	watcherService           partymgmt.WatcherService
 	invitationsService       partymgmt.InvitationsService
+	notificationsService     partymgmt.NotificationsService
 	partiesRepository        store.PartyRepository
 	profileAggregatorService *services.ProfileAggregatorService
 	telemetry                metrics.TelemetryProvider
@@ -61,6 +62,7 @@ type Config struct {
 	PartyService             partymgmt.PartyService
 	WatcherService           partymgmt.WatcherService
 	InvitationsService       partymgmt.InvitationsService
+	NotificationsService     partymgmt.NotificationsService
 	PartiesRepository        store.PartyRepository
 	ProfileAggregatorService *services.ProfileAggregatorService
 	Telemetry                metrics.TelemetryProvider
@@ -78,6 +80,7 @@ func NewHandlers(cfg Config) *Handlers {
 		partyService:             cfg.PartyService,
 		watcherService:           cfg.WatcherService,
 		invitationsService:       cfg.InvitationsService,
+		notificationsService:     cfg.NotificationsService,
 		partiesRepository:        cfg.PartiesRepository,
 		profileAggregatorService: cfg.ProfileAggregatorService,
 		telemetry:                cfg.Telemetry,

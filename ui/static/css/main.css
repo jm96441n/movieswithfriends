@@ -1,0 +1,69 @@
+/* MoviesWithFriends theme — Bootstrap 5 polish layer */
+
+:root {
+  --mwf-bg: #f4f5f7;
+  --mwf-shadow-sm: 0 1px 2px rgba(16, 24, 40, 0.06), 0 1px 3px rgba(16, 24, 40, 0.1);
+  --mwf-shadow-md: 0 8px 20px rgba(16, 24, 40, 0.12);
+}
+
+body {
+  background-color: var(--mwf-bg);
+}
+
+/* Sticky top nav with subtle separation from content */
+.navbar.navbar-expand-lg {
+  background-color: #fff;
+  box-shadow: var(--mwf-shadow-sm);
+}
+
+/* Room for the fixed mobile bottom nav */
+@media (max-width: 991.98px) {
+  main {
+    padding-bottom: 4.5rem;
+  }
+}
+
+/* Cards: softer corners, real shadows, gentle lift on hover */
+.card {
+  border-radius: 0.75rem;
+  box-shadow: var(--mwf-shadow-sm);
+  transition: transform 0.15s ease, box-shadow 0.15s ease;
+}
+
+.card:hover {
+  transform: translateY(-3px);
+  box-shadow: var(--mwf-shadow-md);
+}
+
+/* Movie posters: consistent 2:3 aspect so grids don't jump */
+.card .card-img-top,
+.card img[src*="image.tmdb.org"] {
+  aspect-ratio: 2 / 3;
+  object-fit: cover;
+  border-top-left-radius: 0.75rem;
+  border-top-right-radius: 0.75rem;
+}
+
+/* Buttons: slightly rounder, consistent weight */
+.btn {
+  border-radius: 0.5rem;
+  font-weight: 500;
+}
+
+/* Badges: match the rounder look */
+.badge {
+  border-radius: 0.5rem;
+}
+
+/* Party header: deeper gradient instead of flat dark */
+.bg-dark.text-white.py-4 {
+  background: linear-gradient(135deg, #1c1f26 0%, #2d3340 100%) !important;
+}
+
+/* Alerts: sit in the page width instead of bleeding edge-to-edge */
+main > .flex-grow-1 > .alert {
+  margin: 1rem auto 0;
+  max-width: 960px;
+  border-radius: 0.75rem;
+  box-shadow: var(--mwf-shadow-sm);
+}

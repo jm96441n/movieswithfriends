@@ -25,6 +25,8 @@ services:
 
   db:
     image: postgres:17-bookworm
+    # shortcut: hardcoded 1000:1000 matches Dockerfile myuser; keeps pgdata owned by the host user instead of container postgres (uid 999)
+    user: "1000:1000"
     ports:
       - '5432:5432'
     environment:

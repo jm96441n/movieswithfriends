@@ -203,11 +203,13 @@ func main() {
 	watcherRepo := partymgmtstore.NewWatcherRepository(connPool)
 	partyRepo := partymgmtstore.NewPartyRepository(connPool)
 	invitationsRepo := partymgmtstore.NewInvitationsRepository(connPool)
+	notificationsRepo := partymgmtstore.NewNotificationsRepository(connPool)
 
 	partySvc := partymgmt.NewPartyService(logger, partyRepo)
 	watcherSvc := partymgmt.NewWatcherService(watcherRepo)
 	moviesSvc := partymgmt.NewMovieService(tmdbClient, moviesRepo)
 	invitationsSvc := partymgmt.NewInvitationsService(invitationsRepo)
+	notificationsSvc := partymgmt.NewNotificationsService(notificationsRepo)
 	profileAggregatorSvc := services.NewProfileAggregatorService(
 		profileRepo,
 		watcherRepo,
@@ -231,6 +233,7 @@ func main() {
 		PartyService:             partySvc,
 		WatcherService:           watcherSvc,
 		InvitationsService:       invitationsSvc,
+		NotificationsService:     notificationsSvc,
 		PartiesRepository:        partyRepo,
 		ProfileAggregatorService: profileAggregatorSvc,
 		Telemetry:                telemetry,

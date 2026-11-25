@@ -75,6 +75,22 @@ func (h *Handlers) RegisterRoutes() []web.Route {
 			Handler:            h.CreateInviteHandler,
 			AuthenticatedRoute: true,
 		},
+		{
+			Path:               "DELETE /invitations",
+			Handler:            h.DeclineInviteHandler,
+			AuthenticatedRoute: true,
+		},
+		// Notification routes
+		{
+			Path:               "GET /notifications",
+			Handler:            h.GetNotificationsHandler,
+			AuthenticatedRoute: true,
+		},
+		{
+			Path:               "GET /notifications/count",
+			Handler:            h.GetUnreadNotificationCountHandler,
+			AuthenticatedRoute: true,
+		},
 		// Party member routes
 		{
 			Path:               "POST /party_members",

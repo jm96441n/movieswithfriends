@@ -154,7 +154,13 @@
                 Accept
               </button>
             </form>
-            <button class="btn btn-outline-danger btn-sm flex-grow-1">
+            <button
+              hx-delete="/invitations?partyID={{ .ID }}"
+              hx-confirm="Decline this invitation?"
+              hx-target="#party-list"
+              class="btn btn-outline-danger btn-sm flex-grow-1"
+              type="button"
+            >
               Decline
             </button>
           </div>
