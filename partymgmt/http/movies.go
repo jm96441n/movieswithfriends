@@ -28,9 +28,9 @@ func (h *Handlers) MoviesIndexHandler(w http.ResponseWriter, r *http.Request) {
 
 	movies, err := h.moviesService.SearchMovies(ctx, logger, term)
 	if err != nil {
+		// degrade to empty results; the error is logged for debugging
 		logger.ErrorContext(ctx, "failed to search movies", slog.Any("error", err))
-		h.renderer.ServerError(w, r, err)
-		return
+		movies = nil
 	}
 
 	templateData.Movies = movies
