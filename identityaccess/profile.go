@@ -29,7 +29,9 @@ type Profile struct {
 	CreatedAt time.Time
 	Stats     ProfileStats
 	Account   Account
-	db        *store.ProfileRepository
+
+	db          *store.ProfileRepository
+	invitations InvitationLinker
 }
 
 type ProfileUpdateReq struct {
@@ -57,8 +59,9 @@ type ProfileStats struct {
 	MoviesWatched   int
 }
 
-// InvitationLinker gives a new profile the party invitations that were sent to its email before it existed. Invitations
-// belong to partymgmt, which implements this. It gets the signup transaction so that both succeed or fail together.
+// InvitationLinker gives a profile the party invitations that were sent to its email before it had that email.
+// Invitations belong to partymgmt, which implements this. It gets the transaction of the signup or email change so that
+// both succeed or fail together.
 type InvitationLinker interface {
 	LinkInvitations(ctx context.Context, txn pgx.Tx, idProfile int, email string) error
 }
@@ -84,6 +87,7 @@ func (p *ProfileService) GetProfileByID(ctx context.Context, profileID int) (*Pr
 	}
 	prof := convertGetProfileResultToProfile(ctx, profile)
 	prof.db = p.db
+	prof.invitations = p.invitations
 
 	return prof, nil
 }
@@ -102,13 +106,7 @@ func (p *ProfileService) CreateProfile(ctx context.Context, logger *slog.Logger,
 		return Profile{}, err
 	}
 
-	res, err := p.db.CreateProfile(ctx, req.Email, req.FirstName, req.LastName, hashedPassword, func(ctx context.Context, txn pgx.Tx, idProfile int) error {
-		err := p.invitations.LinkInvitations(ctx, txn, idProfile, req.Email)
-		if err != nil {
-			return fmt.Errorf("failed to link invitations: %w", err)
-		}
-		return nil
-	})
+	res, err := p.db.CreateProfile(ctx, req.Email, req.FirstName, req.LastName, hashedPassword, linkInvitations(p.invitations, req.Email))
 	if err != nil {
 		if errors.Is(err, store.ErrDuplicateEmailAddress) {
 			logger.DebugContext(ctx, "email exists for account")
@@ -128,10 +126,23 @@ func (p *ProfileService) CreateProfile(ctx context.Context, logger *slog.Logger,
 	}, nil
 }
 
+// linkInvitations returns a function that links the invitations sent to the email in the transaction it is given.
+func linkInvitations(linker InvitationLinker, email string) store.ProfileTxnFunc {
+	return func(ctx context.Context, txn pgx.Tx, idProfile int) error {
+		err := linker.LinkInvitations(ctx, txn, idProfile, email)
+		if err != nil {
+			return fmt.Errorf("failed to link invitations: %w", err)
+		}
+		return nil
+	}
+}
+
 func hashPassword(password string) ([]byte, error) {
 	return bcrypt.GenerateFromPassword([]byte(password), bcrypt.DefaultCost)
 }
 
+// Update saves the edited profile and account. The profile must come from ProfileService.GetProfileByID, because changing
+// the email also links the invitations sent to the new one.
 func (p *Profile) Update(ctx context.Context, logger *slog.Logger, req ProfileUpdateReq) error {
 	ctx, span, _ := metrics.SpanFromContext(ctx, "profile.Update")
 	defer span.End()
@@ -167,7 +178,12 @@ func (p *Profile) Update(ctx context.Context, logger *slog.Logger, req ProfileUp
 		updateAccountAttrs.Password = pw
 	}
 
-	sessionVersion, err := p.db.UpdateProfile(ctx, updateAccountAttrs, updateProfileAttrs)
+	var onUpdated store.ProfileTxnFunc
+	if req.Email != p.Account.Email {
+		onUpdated = linkInvitations(p.invitations, req.Email)
+	}
+
+	sessionVersion, err := p.db.UpdateProfile(ctx, updateAccountAttrs, updateProfileAttrs, onUpdated)
 	if err != nil {
 		if errors.Is(err, store.ErrDuplicateEmailAddress) {
 			logger.DebugContext(ctx, "email exists for another account")

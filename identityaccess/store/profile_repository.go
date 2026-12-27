@@ -136,11 +136,11 @@ type CreateProfileResult struct {
 	ProfileID int
 }
 
-// ProfileCreatedFunc runs in the transaction that creates a profile.
-type ProfileCreatedFunc func(ctx context.Context, txn pgx.Tx, idProfile int) error
+// ProfileTxnFunc runs in the transaction that creates or updates a profile.
+type ProfileTxnFunc func(ctx context.Context, txn pgx.Tx, idProfile int) error
 
 // CreateProfile creates an account with its profile. If onCreated is set and fails, neither is created.
-func (p *ProfileRepository) CreateProfile(ctx context.Context, email, firstName, lastName string, password []byte, onCreated ProfileCreatedFunc) (CreateProfileResult, error) {
+func (p *ProfileRepository) CreateProfile(ctx context.Context, email, firstName, lastName string, password []byte, onCreated ProfileTxnFunc) (CreateProfileResult, error) {
 	ctx, span, _ := metrics.SpanFromContext(ctx, "profileRepository.CreateProfile")
 	defer span.End()
 	txn, err := p.db.BeginTx(ctx, pgx.TxOptions{})
@@ -256,8 +256,8 @@ type ProfileUpdateAttrs struct {
 }
 
 // UpdateProfile updates the account and profile and returns the account's session version, which increases when the
-// password is updated.
-func (p *ProfileRepository) UpdateProfile(ctx context.Context, accountAttrs AccountUpdateAttrs, profileAttrs ProfileUpdateAttrs) (int, error) {
+// password is updated. If onUpdated is set and fails, neither is updated.
+func (p *ProfileRepository) UpdateProfile(ctx context.Context, accountAttrs AccountUpdateAttrs, profileAttrs ProfileUpdateAttrs, onUpdated ProfileTxnFunc) (int, error) {
 	ctx, span, _ := metrics.SpanFromContext(ctx, "profileRepository.UpdateProfile")
 	defer span.End()
 	txn, err := p.db.BeginTx(ctx, pgx.TxOptions{})
@@ -275,6 +275,13 @@ func (p *ProfileRepository) UpdateProfile(ctx context.Context, accountAttrs Acco
 	err = updateProfile(ctx, txn, profileAttrs)
 	if err != nil {
 		return 0, err
+	}
+
+	if onUpdated != nil {
+		err = onUpdated(ctx, txn, profileAttrs.ID)
+		if err != nil {
+			return 0, err
+		}
 	}
 
 	err = txn.Commit(ctx)

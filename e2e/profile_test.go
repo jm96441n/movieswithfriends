@@ -20,6 +20,7 @@ func TestProfile(t *testing.T) {
 	tests := map[string]func(*testing.T){
 		"testCanViewProfile":                  testCanViewProfile(ctx, connPool, page, port),
 		"testAnswerInvitationsOnProfile":      testAnswerInvitationsOnProfile(ctx, connPool, page, port),
+		"testEmailChangeShowsInvitations":     testEmailChangeShowsInvitations(ctx, connPool, page, port),
 		"testCanEditProfile":                  testCanEditProfile(ctx, connPool, page, port),
 		"testProfileEditErrors":               testProfileEditErrors(ctx, connPool, page, port),
 		"testPasswordChangeEndsOtherSessions": testPasswordChangeEndsOtherSessions(ctx, connPool, page, port),
@@ -322,6 +323,41 @@ func testCanEditProfile(ctx context.Context, testConn *pgxpool.Pool, page playwr
 
 		// login with the new email
 		loginThroughUI(t, page, newEmail, newPassword)
+	}
+}
+
+func testEmailChangeShowsInvitations(ctx context.Context, testConn *pgxpool.Pool, page playwright.Page, appPort string) func(t *testing.T) {
+	return func(t *testing.T) {
+		helpers.Setup(ctx, t, testConn, page)
+		owner := helpers.SeedAccountWithProfile(ctx, t, testConn, helpers.TestAccountInfo{Email: "santa@santa.com", Password: "anotherpassword", FirstName: "Santa", LastName: "Claus"})
+		account := helpers.SeedAccountWithProfile(ctx, t, testConn, helpers.TestAccountInfo{Email: "buddy@santa.com", Password: "anotherpassword", FirstName: "Buddy", LastName: "TheElf"})
+		partyName, partyID := helpers.SeedPartyWithUsersAndMovies(ctx, t, testConn, helpers.PartyConfig{NumMovies: 1, CurrentAccount: owner, CurrentUserOwns: true})
+		asserter := playwright.NewPlaywrightAssertions()
+
+		helpers.LoginAs(t, page, owner)
+		_, err := page.Goto(fmt.Sprintf("http://localhost:%s/parties/%d", appPort, partyID))
+		helpers.Ok(t, err, "could not goto party page")
+		helpers.Ok(t, page.GetByRole("button", playwright.PageGetByRoleOptions{Name: "Invite", Exact: playwright.Bool(true)}).Click(), "could not open the invite modal")
+		helpers.FillInField(t, helpers.FormField{Label: "Email Address", Value: "Buddy@Elf.com"}, page)
+		helpers.Ok(t, page.GetByRole("button", playwright.PageGetByRoleOptions{Name: "Send Invite"}).Click(), "could not send the invite")
+		helpers.Ok(t, asserter.Locator(page.Locator("#invite-modal-body").GetByText("Buddy@Elf.com")).ToBeVisible(), "expected the pending invite")
+
+		buddy := helpers.NewIsolatedPage(t, page)
+		helpers.LoginAs(t, buddy, account)
+		_, err = buddy.Goto(fmt.Sprintf("http://localhost:%s/profile", appPort))
+		helpers.Ok(t, err, "could not goto profile page")
+		card := buddy.Locator("#party-list > .party-card").Filter(playwright.LocatorFilterOptions{HasText: partyName})
+		helpers.Ok(t, asserter.Locator(buddy.Locator("#profile-name")).ToBeVisible(), "expected the profile page")
+		helpers.Ok(t, asserter.Locator(card).ToHaveCount(0), "expected no invitation yet")
+
+		helpers.Ok(t, buddy.Locator("text=Edit Profile").Click(), "failed to click the 'Edit Profile' link")
+		helpers.FillInField(t, helpers.FormField{Label: "Email Address", Value: "buddy@elf.com"}, buddy)
+		helpers.FillInField(t, helpers.FormField{Label: "Current Password", Value: "anotherpassword"}, buddy)
+		helpers.Ok(t, buddy.Locator("button:has-text('Save Changes')").Click(), "could not save the profile")
+		helpers.InfoFlashMessageShouldBe(t, buddy, asserter, "Edited your profile!")
+
+		helpers.Ok(t, card.GetByRole("button", playwright.LocatorGetByRoleOptions{Name: "Accept"}).Click(), "expected an invitation to accept")
+		helpers.Ok(t, asserter.Locator(card.GetByRole("link", playwright.LocatorGetByRoleOptions{Name: "View Party"})).ToBeVisible(), "expected to be in the party")
 	}
 }
 

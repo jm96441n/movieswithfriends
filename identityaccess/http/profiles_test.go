@@ -479,6 +479,59 @@ func TestProfileEditHandler_FieldErrors(t *testing.T) {
 	}
 }
 
+func TestProfileEditHandler_PendingInvitations(t *testing.T) {
+	t.Parallel()
+
+	ctx := context.Background()
+	logger := slog.New(slog.DiscardHandler)
+	env := newProfileEditEnv(t, "identityaccess_http_profile_edit_invitations_schema")
+	partyRepo := partymgmtstore.NewPartyRepository(env.connPool)
+	partySvc := partymgmt.NewPartyService(logger, partyRepo)
+	watcherSvc := partymgmt.NewWatcherService(partymgmtstore.NewWatcherRepository(env.connPool))
+	invitationsSvc := partymgmt.NewInvitationsService(partymgmtstore.NewInvitationsRepository(env.connPool))
+
+	idOwner := env.createProfile(t, "olive@example.com").ID
+	idProfile := env.createProfile(t, "jane@example.com").ID
+	idParty, err := partyRepo.CreateParty(ctx, idOwner, "invited", "party1")
+	testhelpers.Ok(t, err, "failed to create party")
+	idJoined, err := partyRepo.CreateParty(ctx, idOwner, "joined", "party2")
+	testhelpers.Ok(t, err, "failed to create party")
+	testhelpers.Ok(t, partyRepo.CreatePartyMember(ctx, idProfile, idJoined), "failed to join party")
+	for _, id := range []int{idParty, idParty, idJoined} {
+		testhelpers.Ok(t, invitationsSvc.CreateInvite(ctx, watcherSvc, id, "Janet@Example.com"), "failed to invite")
+	}
+
+	getInvited := func() []partymgmt.Party {
+		watcher, err := watcherSvc.NewWatcher(ctx, idProfile)
+		testhelpers.Ok(t, err, "failed to get watcher")
+		_, invited, err := watcher.GetPartiesAndInvitedParties(ctx, partySvc)
+		testhelpers.Ok(t, err, "failed to get parties")
+		return invited
+	}
+	form := url.Values{"firstName": {"Janet"}, "lastName": {"Doe"}, "email": {"janet@example.com"}, "currentPassword": {profileEditPassword}}
+
+	// If linking fails nothing is saved, so that submitting the form again works.
+	linkingSvc := env.profileSvc
+	env.profileSvc = identityaccess.NewProfileService(store.NewProfileRepository(env.connPool), failingLinker{})
+	testhelpers.Equals(t, http.StatusInternalServerError, env.submit(t, logger, idProfile, form).Code)
+	env.profileSvc = linkingSvc
+	got, err := env.profileSvc.GetProfileByID(ctx, idProfile)
+	testhelpers.Ok(t, err, "failed to get profile")
+	testhelpers.Equals(t, []string{"Jane", "jane@example.com"}, []string{got.FirstName, got.Account.Email})
+	testhelpers.Equals(t, 0, len(getInvited()))
+
+	testhelpers.Equals(t, http.StatusSeeOther, env.submit(t, logger, idProfile, form).Code)
+
+	// The party that sent two invitations is listed once, the joined one isn't, and accepting uses up both.
+	invited := getInvited()
+	testhelpers.Equals(t, 1, len(invited))
+	testhelpers.Equals(t, "invited", invited[0].Name)
+	joined, err := invited[0].AcceptInvite(ctx, logger, idProfile)
+	testhelpers.Ok(t, err, "failed to accept")
+	testhelpers.Assert(t, joined, "expected to join the party")
+	testhelpers.Equals(t, 1, countAll(ctx, t, env.connPool, "invitations"))
+}
+
 // elementText returns the text of the div with the given ID, which must not contain other elements.
 func elementText(t *testing.T, body, id string) string {
 	t.Helper()

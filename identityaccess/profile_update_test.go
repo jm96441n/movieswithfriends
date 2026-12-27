@@ -10,6 +10,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/jackc/pgx/v5"
 	"github.com/jm96441n/movieswithfriends/identityaccess"
 	"github.com/jm96441n/movieswithfriends/identityaccess/store"
 	partymgmtstore "github.com/jm96441n/movieswithfriends/partymgmt/store"
@@ -143,6 +144,99 @@ func TestProfileUpdate(t *testing.T) {
 			if got.FirstName != wantName {
 				t.Errorf("expected first name %q, got %q", wantName, got.FirstName)
 			}
+		})
+	}
+}
+
+type failingLinker struct{}
+
+func (failingLinker) LinkInvitations(context.Context, pgx.Tx, int, string) error {
+	return errors.New("linking failed")
+}
+
+func TestProfileUpdate_PendingInvitations(t *testing.T) {
+	t.Parallel()
+
+	const (
+		schemaName = "profile_update_invitations_schema"
+		email      = "jane@example.com"
+		newEmail   = "new@example.com"
+		takenEmail = "taken@example.com"
+		password   = "0ldPassword"
+	)
+
+	ctx := context.Background()
+	logger := slog.New(slog.DiscardHandler)
+	connPool := testhelpers.SetupConnPool(ctx, t, schemaName)
+	t.Cleanup(connPool.Close)
+	repo := store.NewProfileRepository(connPool)
+	linker := partymgmtstore.NewInvitationsRepository(connPool)
+
+	tests := map[string]struct {
+		linker         identityaccess.InvitationLinker
+		email, current string
+		wantErr        bool
+		// want has the emails of the invitations linked to the profile. The one linked before the update always stays.
+		want []string
+	}{
+		"email changed":                {linker: linker, email: newEmail, current: password, want: []string{"New@Example.com", "earlier@example.com"}},
+		"email unchanged":              {linker: linker, email: email, want: []string{"earlier@example.com"}},
+		"email unchanged never links":  {linker: failingLinker{}, email: email, want: []string{"earlier@example.com"}},
+		"wrong password":               {linker: linker, email: newEmail, current: "wrong", wantErr: true, want: []string{"earlier@example.com"}},
+		"email in use":                 {linker: linker, email: takenEmail, current: password, wantErr: true, want: []string{"earlier@example.com"}},
+		"linking fails, nothing saved": {linker: failingLinker{}, email: newEmail, current: password, wantErr: true, want: []string{"earlier@example.com"}},
+	}
+
+	// Subtests share one account table, so they run sequentially.
+	for name, tc := range tests {
+		t.Run(name, func(t *testing.T) {
+			t.Cleanup(func() { testhelpers.CleanupAndResetDB(ctx, t, connPool, schemaName) })
+
+			svc := identityaccess.NewProfileService(repo, tc.linker)
+			// Signing up has to work even when tc.linker fails.
+			signUp := func(email string) int {
+				created, err := identityaccess.NewProfileService(repo, linker).CreateProfile(ctx, logger, identityaccess.SignupReq{
+					Email: email, Password: password, FirstName: "Jane", LastName: "Doe",
+				})
+				testhelpers.Ok(t, err, "failed to create profile")
+				return created.ID
+			}
+			idProfile, idOther := signUp(email), signUp(takenEmail)
+
+			idParty, err := partymgmtstore.NewPartyRepository(connPool).CreateParty(ctx, idOther, "party", "party1")
+			testhelpers.Ok(t, err, "failed to create party")
+			for _, invited := range []string{email, "New@Example.com", takenEmail, "sam@example.com"} {
+				testhelpers.Ok(t, linker.CreateInviteWatcherDoesNotExist(ctx, idParty, invited), "failed to invite")
+			}
+			testhelpers.Ok(t, linker.CreateInviteForWatcher(ctx, idParty, idProfile, "earlier@example.com"), "failed to invite")
+			testhelpers.Ok(t, linker.CreateInviteForWatcher(ctx, idParty, idOther, newEmail), "failed to invite the other profile")
+
+			profile, err := svc.GetProfileByID(ctx, idProfile)
+			testhelpers.Ok(t, err, "failed to get profile")
+			err = profile.Update(ctx, logger, identityaccess.ProfileUpdateReq{FirstName: "Janet", LastName: "Doe", Email: tc.email, CurrentPassword: tc.current})
+			testhelpers.Assert(t, (err != nil) == tc.wantErr, "expected an error: %t, got %v", tc.wantErr, err)
+
+			wantEmail, wantName := tc.email, "Janet"
+			if tc.wantErr {
+				wantEmail, wantName = email, "Jane"
+			}
+			saved, err := svc.GetProfileByID(ctx, idProfile)
+			testhelpers.Ok(t, err, "failed to get profile")
+			for _, got := range []*identityaccess.Profile{profile, saved} {
+				testhelpers.Equals(t, wantEmail, got.Account.Email)
+				testhelpers.Equals(t, wantName, got.FirstName)
+			}
+
+			linkedTo := func(id int) []string {
+				rows, err := connPool.Query(ctx, "select email from invitations where id_profile = $1", id)
+				testhelpers.Ok(t, err, "failed to get invitations")
+				emails, err := pgx.CollectRows(rows, pgx.RowTo[string])
+				testhelpers.Ok(t, err, "failed to read invitations")
+				slices.Sort(emails)
+				return emails
+			}
+			testhelpers.Equals(t, tc.want, linkedTo(idProfile))
+			testhelpers.Equals(t, []string{newEmail}, linkedTo(idOther))
 		})
 	}
 }

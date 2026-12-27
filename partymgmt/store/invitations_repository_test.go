@@ -20,8 +20,13 @@ func TestLinkInvitations(t *testing.T) {
 
 	idParty := seedParty(ctx, t, connPool, "party", "party1")
 	idOtherParty := seedParty(ctx, t, connPool, "other party", "party2")
+	idJoinedParty := seedParty(ctx, t, connPool, "joined party", "party3")
 	idNew := seedProfile(ctx, t, connPool)
 	idOther := seedProfile(ctx, t, connPool)
+	partyRepo := store.NewPartyRepository(connPool)
+	testhelpers.Ok(t, partyRepo.CreatePartyMember(ctx, idNew, idJoinedParty), "failed to add member")
+	// Other members don't matter.
+	testhelpers.Ok(t, partyRepo.CreatePartyMember(ctx, idOther, idParty), "failed to add other member")
 
 	linked := []int{
 		seedInvitation(ctx, t, connPool, idParty, nil, "ingrid@example.com"),
@@ -29,6 +34,7 @@ func TestLinkInvitations(t *testing.T) {
 		seedInvitation(ctx, t, connPool, idOtherParty, nil, " Ingrid@Example.com "),
 	}
 	unlinked := seedInvitation(ctx, t, connPool, idParty, nil, "not-ingrid@example.com")
+	alreadyJoined := seedInvitation(ctx, t, connPool, idJoinedParty, nil, "ingrid@example.com")
 	taken := seedInvitation(ctx, t, connPool, idParty, &idOther, "ingrid@example.com")
 
 	txn, err := connPool.Begin(ctx)
@@ -46,6 +52,7 @@ func TestLinkInvitations(t *testing.T) {
 		assertInvitationProfile(ctx, t, connPool, id, &idNew)
 	}
 	assertInvitationProfile(ctx, t, connPool, unlinked, nil)
+	assertInvitationProfile(ctx, t, connPool, alreadyJoined, nil)
 	assertInvitationProfile(ctx, t, connPool, taken, &idOther)
 }
 

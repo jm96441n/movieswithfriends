@@ -8,6 +8,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgxpool"
 	"github.com/jm96441n/movieswithfriends/identityaccess/store"
 	"github.com/jm96441n/movieswithfriends/testhelpers"
@@ -332,7 +333,7 @@ func TestUpdateProfile(t *testing.T) {
 
 			repo := store.NewProfileRepository(connPool)
 
-			sessionVersion, err := repo.UpdateProfile(ctx, testCase.accountUpdateAttrs, testCase.profileUpdateAttrs)
+			sessionVersion, err := repo.UpdateProfile(ctx, testCase.accountUpdateAttrs, testCase.profileUpdateAttrs, nil)
 			testhelpers.Assert(tt, errors.Is(err, testCase.expectedErr), "expected %v error, got %v", testCase.expectedErr, err)
 
 			got, err := repo.GetProfileByID(ctx, existingProfileID)
@@ -350,6 +351,49 @@ func TestUpdateProfile(t *testing.T) {
 			testhelpers.Assert(tt, bytes.Equal(got.AccountPassword, testCase.want.AccountPassword), "expected %v, got %v", testCase.want.AccountPassword, got.AccountPassword)
 		})
 	}
+}
+
+func TestUpdateProfile_OnUpdated(t *testing.T) {
+	t.Parallel()
+
+	ctx := context.Background()
+	connPool := testhelpers.SetupConnPool(ctx, t, fmt.Sprintf("%s_update_profile_on_updated_schema", baseSchemaName))
+	t.Cleanup(connPool.Close)
+	repo := store.NewProfileRepository(connPool)
+	idProfile, idAccount, _ := seedProfile(ctx, t, connPool, "Jane", "Doe", "jane@example.com", []byte("password"))
+
+	errCallback := errors.New("callback failed")
+	update := func(result error) error {
+		called := false
+		_, err := repo.UpdateProfile(ctx,
+			store.AccountUpdateAttrs{ID: idAccount, Email: "new@example.com", Password: []byte("new")},
+			store.ProfileUpdateAttrs{ID: idProfile, FirstName: "Janet", LastName: "Smith"},
+			func(ctx context.Context, txn pgx.Tx, id int) error {
+				called = true
+				testhelpers.Equals(t, idProfile, id)
+				var email string
+				testhelpers.Ok(t, txn.QueryRow(ctx, "select email from accounts where id_account = $1", idAccount).Scan(&email), "failed to get email")
+				testhelpers.Equals(t, "new@example.com", email)
+				return result
+			})
+		testhelpers.Assert(t, called, "expected the callback to run")
+		return err
+	}
+	assertSaved := func(email, firstName string, sessionVersion int) {
+		t.Helper()
+		got, err := repo.GetProfileByID(ctx, idProfile)
+		testhelpers.Ok(t, err, "failed to get profile")
+		testhelpers.Equals(t, email, got.AccountEmail)
+		testhelpers.Equals(t, firstName, got.FirstName)
+		testhelpers.Equals(t, sessionVersion, got.SessionVersion)
+	}
+
+	err := update(errCallback)
+	testhelpers.Assert(t, errors.Is(err, errCallback), "expected the callback's error, got %v", err)
+	assertSaved("jane@example.com", "Jane", 1)
+
+	testhelpers.Ok(t, update(nil), "failed to update")
+	assertSaved("new@example.com", "Janet", 2)
 }
 
 func TestGetProfileStats(t *testing.T) {
