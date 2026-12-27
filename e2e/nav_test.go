@@ -23,6 +23,7 @@ func TestNavOnPhones(t *testing.T) {
 		"testNotificationsOpen":       testNotificationsOpenOnPhones(ctx, connPool, page, url),
 		"testUserMenuAndSignOut":      testUserMenuAndSignOutOnPhones(ctx, connPool, page, url),
 		"testLoggedOutUsersCanSignIn": testLoggedOutUsersCanSignInOnPhones(ctx, connPool, page, url),
+		"testPageHeadersStack":        testPageHeadersStackOnPhones(ctx, connPool, page, url),
 	}
 
 	for name, testFn := range tests {
@@ -76,6 +77,32 @@ func testNotificationsOpenOnPhones(ctx context.Context, testConn *pgxpool.Pool, 
 			helpers.Ok(t, err, "could not change the brand font")
 			expectTopBarFits(t, page, 3)
 			expectMenuUsable(t, page)
+		}
+	}
+}
+
+func testPageHeadersStackOnPhones(ctx context.Context, testConn *pgxpool.Pool, page playwright.Page, url string) func(*testing.T) {
+	return func(t *testing.T) {
+		helpers.Setup(ctx, t, testConn, page)
+		helpers.LoginAs(t, page, seedLongNamedAccount(ctx, t, testConn, "@santa.com"))
+
+		for path, action := range map[string]string{"/parties": "Create New Party", "/profile": "Edit Profile"} {
+			_, err := page.Goto(url + path)
+			helpers.Ok(t, err, "could not goto %s", path)
+
+			for _, width := range phoneWidths {
+				helpers.Ok(t, page.SetViewportSize(width, 740), "could not resize page")
+
+				title, err := page.Locator("h1").BoundingBox()
+				helpers.Ok(t, err, "could not measure the title of %s", path)
+				subtitle, err := page.Locator("h1 + p").BoundingBox()
+				helpers.Ok(t, err, "could not measure the subtitle of %s", path)
+				button, err := page.GetByRole("link", playwright.PageGetByRoleOptions{Name: action}).BoundingBox()
+				helpers.Ok(t, err, "could not measure %q", action)
+
+				helpers.Assert(t, button.Y >= subtitle.Y+subtitle.Height, "expected %q below the title and subtitle at %dpx", action, width)
+				helpers.Assert(t, title.X+title.Width <= float64(width), "expected the title of %s to fit at %dpx", path, width)
+			}
 		}
 	}
 }
