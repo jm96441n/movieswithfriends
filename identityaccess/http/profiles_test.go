@@ -243,7 +243,6 @@ func TestProfileEditHandler_UpdateErrorStatus(t *testing.T) {
 	}{
 		"malformed stored password": {
 			storedPassword: "not-a-bcrypt-hash",
-			form:           url.Values{"email": {"changed@example.com"}, "currentPassword": {profileEditPassword}},
 			wantStatus:     http.StatusInternalServerError,
 			wantErrorLogs:  1,
 		},
@@ -253,18 +252,16 @@ func TestProfileEditHandler_UpdateErrorStatus(t *testing.T) {
 			wantErrorLogs: 1,
 		},
 		"wrong current password": {
-			form:       url.Values{"email": {"changed@example.com"}, "currentPassword": {"wrong"}},
+			form:       url.Values{"currentPassword": {"wrong-secret"}},
 			wantStatus: http.StatusBadRequest,
 		},
 		"email of another account": {
-			form:          url.Values{"email": {"taken@example.com"}, "currentPassword": {profileEditPassword}},
+			form:          url.Values{"email": {"taken@example.com"}},
 			wantStatus:    http.StatusBadRequest,
 			wantErrorLogs: 1,
 		},
 		"new password too long for bcrypt": {
-			form: url.Values{
-				"currentPassword": {profileEditPassword}, "newPassword": {tooLong}, "confirmPassword": {tooLong},
-			},
+			form:          url.Values{"newPassword": {tooLong}, "confirmPassword": {tooLong}},
 			wantStatus:    http.StatusBadRequest,
 			wantErrorLogs: 1,
 		},
@@ -281,7 +278,13 @@ func TestProfileEditHandler_UpdateErrorStatus(t *testing.T) {
 				testhelpers.Ok(t, err, "failed to corrupt the stored password")
 			}
 
-			form := url.Values{"firstName": {"Jane"}, "lastName": {"Doe"}, "email": {email}}
+			// Every value differs from the stored one, so a form rendered from the database is caught.
+			form := url.Values{
+				"firstName":       {"Janet"},
+				"lastName":        {"Smith"},
+				"email":           {"new-" + email},
+				"currentPassword": {profileEditPassword},
+			}
 			maps.Copy(form, tc.form)
 
 			var buf bytes.Buffer
@@ -290,9 +293,23 @@ func TestProfileEditHandler_UpdateErrorStatus(t *testing.T) {
 			if rec.Code != tc.wantStatus {
 				t.Errorf("expected status %d, got %d", tc.wantStatus, rec.Code)
 			}
-			if _, ok := parseInputs(rec.Body.String())["currentPassword"]; !ok {
+
+			body := rec.Body.String()
+			inputs := parseInputs(body)
+			if _, ok := inputs["currentPassword"]; !ok {
 				t.Error("expected the edit form to be rendered")
 			}
+			for _, field := range []string{"firstName", "lastName", "email"} {
+				if got, want := inputs[field]["value"], form.Get(field); got != want {
+					t.Errorf("expected %s to keep the submitted value %q, got %q", field, want, got)
+				}
+			}
+			for _, field := range []string{"currentPassword", "newPassword", "confirmPassword"} {
+				if value := form.Get(field); value != "" && strings.Contains(body, value) {
+					t.Errorf("expected the submitted %s not to be echoed", field)
+				}
+			}
+
 			if got := strings.Count(buf.String(), `"level":"ERROR"`); got != tc.wantErrorLogs {
 				t.Errorf("expected %d error records, got %d: %s", tc.wantErrorLogs, got, buf.String())
 			}

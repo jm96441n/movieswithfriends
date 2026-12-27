@@ -115,8 +115,14 @@ func (h *Handlers) ProfileEditHandler(w http.ResponseWriter, r *http.Request) {
 
 		h.flashMessager.SetErrorFlashMessage(w, r, "There was an error editing your profile, please try again")
 
+		// Keep the submitted values in the form so the user does not have to enter their edits again.
+		submitted := *profile
+		submitted.FirstName = req.FirstName
+		submitted.LastName = req.LastName
+		submitted.Account.Email = req.Email
+
 		templateData := h.NewProfilesTemplateData(r, w, "/profile")
-		templateData.SetProfile(profile)
+		templateData.SetProfile(&submitted)
 
 		// Update has already logged unexpected errors, so only the status is chosen here.
 		status := http.StatusInternalServerError
@@ -126,13 +132,6 @@ func (h *Handlers) ProfileEditHandler(w http.ResponseWriter, r *http.Request) {
 
 		if errors.As(err, &editErr) {
 			status = http.StatusBadRequest
-
-			// Keep the submitted values in the form so the user only has to fix the invalid fields.
-			submitted := *profile
-			submitted.FirstName = req.FirstName
-			submitted.LastName = req.LastName
-			submitted.Account.Email = req.Email
-			templateData.SetProfile(&submitted)
 
 			templateData.InitHasErrorFields()
 			email, password, firstName, lastName := templateData.GetErrorFields()
