@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"testing"
+	"time"
 
 	"github.com/jackc/pgx/v5/pgxpool"
 	"github.com/jm96441n/movieswithfriends/partymgmt/store"
@@ -213,4 +214,60 @@ func getParty(ctx context.Context, t *testing.T, conn *pgxpool.Pool, partyID int
 	err := conn.QueryRow(ctx, "select name, short_id from parties where id_party = $1", partyID).Scan(&name, &shortID)
 	testhelpers.Ok(t, err, "failed to get party")
 	return name, shortID
+}
+
+func TestGetRecentActivity(t *testing.T) {
+	ctx := context.Background()
+
+	t.Parallel()
+	schemaName := fmt.Sprintf("%s_get_recent_activity_schema", baseSchemaName)
+	connPool := testhelpers.SetupConnPool(ctx, t, schemaName)
+	repo := store.NewPartyRepository(connPool)
+
+	idOwner := seedProfile(ctx, t, connPool)
+	idMember := seedProfile(ctx, t, connPool)
+	idParty := seedParty(ctx, t, connPool, "test-party", "abcdef")
+	idOtherParty := seedParty(ctx, t, connPool, "other-party", "ghijkl")
+
+	exec := func(query string, args ...any) {
+		t.Helper()
+		_, err := connPool.Exec(ctx, query, args...)
+		testhelpers.Ok(t, err, "failed to seed activity")
+	}
+	day := func(n int) time.Time { return time.Date(2026, time.March, n, 12, 0, 0, 0, time.UTC) }
+	addMovie := func(idParty int, title string, addedOn time.Time, status store.WatchStatusEnum, watchedOn *time.Time) {
+		t.Helper()
+		var idMovie int
+		err := connPool.QueryRow(ctx, "insert into movies (title, poster_url, tmdb_id, overview, tagline) values ($1, '', 1, '', '') returning id_movie", title).Scan(&idMovie)
+		testhelpers.Ok(t, err, "failed to insert movie")
+		exec("insert into party_movies (id_party, id_movie, id_added_by, created_at, watch_status, watch_date) values ($1, $2, $3, $4, $5, $6)", idParty, idMovie, idMember, addedOn, status, watchedOn)
+	}
+
+	exec("update parties set id_owner = $1", idOwner)
+	exec("insert into party_members (id_party, id_member, created_at) values ($1, $2, $3), ($1, $4, $5)", idParty, idOwner, day(1), idMember, day(2))
+	watchedOn := day(5)
+	addMovie(idParty, "Heat", day(3), store.WatchStatusWatched, &watchedOn)
+	addMovie(idParty, "Alien", day(4), store.WatchStatusUnwatched, nil)
+	addMovie(idParty, "Undated", day(6), store.WatchStatusWatched, nil)
+	addMovie(idOtherParty, "Elsewhere", day(7), store.WatchStatusUnwatched, nil)
+
+	want := []string{
+		"added tom Undated 6",
+		"watched  Heat 5",
+		"added tom Alien 4",
+		"added tom Heat 3",
+		"joined tom  2",
+		"created tom  1",
+	}
+
+	for name, limit := range map[string]int{"all": 10, "limited": 2} {
+		t.Run(name, func(t *testing.T) {
+			var got []string
+			err := repo.GetRecentActivity(ctx, idParty, limit, func(kind store.ActivityKind, occurredAt time.Time, firstName, _ string, _ int, title string) {
+				got = append(got, fmt.Sprintf("%s %s %s %d", kind, firstName, title, occurredAt.UTC().Day()))
+			})
+			testhelpers.Ok(t, err, "failed to get recent activity")
+			testhelpers.Equals(t, want[:min(limit, len(want))], got)
+		})
+	}
 }

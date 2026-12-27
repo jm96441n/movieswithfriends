@@ -51,6 +51,20 @@ type PartyMember struct {
 	JoinedOn  time.Time
 }
 
+// recentActivityLimit is the number of events shown on the party page.
+const recentActivityLimit = 8
+
+// PartyActivity is an event in the history of a party.
+type PartyActivity struct {
+	Kind       store.ActivityKind
+	OccurredAt time.Time
+	// Actor is empty for watched movies.
+	Actor FullName
+	// MovieID and MovieTitle are only set for added and watched movies.
+	MovieID    int
+	MovieTitle string
+}
+
 type Party struct {
 	ID           int
 	Name         string
@@ -62,6 +76,7 @@ type Party struct {
 	IDOwner      int
 
 	MoviesByStatus MoviesByStatus
+	RecentActivity []PartyActivity
 	db             store.PartyRepository
 }
 
@@ -122,6 +137,7 @@ func (s PartyService) GetPartyWithMovies(ctx context.Context, logger *slog.Logge
 	var party Party
 	err := s.db.GetPartyByIDWithStats(ctx, id, func(id int, name string, ownerID int, memberCount, movieCount, watchedCount int) {
 		party = s.NewParty(ctx, id, name, movieCount, memberCount, ownerID)
+		party.WatchedCount = watchedCount
 	})
 	if err != nil {
 		logger.ErrorContext(ctx, "failed to get party by id", slog.Any("error", err))
@@ -141,6 +157,12 @@ func (s PartyService) GetPartyWithMovies(ctx context.Context, logger *slog.Logge
 	}
 
 	party.MoviesByStatus = moviesByStatus
+
+	// The party page is still useful without its activity.
+	err = party.loadRecentActivity(ctx)
+	if err != nil {
+		logger.ErrorContext(ctx, "failed to get recent activity for party", slog.Any("error", err))
+	}
 
 	return party, nil
 }
@@ -290,6 +312,21 @@ func (p *Party) GetPartyMembers(ctx context.Context) error {
 		return err
 	}
 	return nil
+}
+
+func (p *Party) loadRecentActivity(ctx context.Context) error {
+	ctx, span, _ := metrics.SpanFromContext(ctx, "Party.loadRecentActivity")
+	defer span.End()
+
+	return p.db.GetRecentActivity(ctx, p.ID, recentActivityLimit, func(kind store.ActivityKind, occurredAt time.Time, firstName, lastName string, idMovie int, title string) {
+		p.RecentActivity = append(p.RecentActivity, PartyActivity{
+			Kind:       kind,
+			OccurredAt: occurredAt,
+			Actor:      FullName{FirstName: firstName, LastName: lastName},
+			MovieID:    idMovie,
+			MovieTitle: title,
+		})
+	})
 }
 
 // generate a random 6 character string

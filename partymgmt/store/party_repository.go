@@ -489,6 +489,73 @@ func (p PartyRepository) GetPartyMembers(ctx context.Context, idParty int, assig
 	return nil
 }
 
+// There is no event log, so the activity is derived from the dates on the members and movies of the party.
+// Who marked a movie as watched is not recorded.
+const getRecentActivityQuery = `
+  SELECT kind, occurred_at, first_name, last_name, id_movie, title
+  FROM (
+    SELECT
+      CASE WHEN party_members.id_member = parties.id_owner THEN 'created' ELSE 'joined' END AS kind,
+      party_members.created_at AS occurred_at,
+      profiles.first_name,
+      profiles.last_name,
+      0 AS id_movie,
+      '' AS title
+    FROM party_members
+    JOIN parties ON parties.id_party = party_members.id_party
+    JOIN profiles ON profiles.id_profile = party_members.id_member
+    WHERE party_members.id_party = $1
+
+    UNION ALL
+
+    SELECT 'added', party_movies.created_at, profiles.first_name, profiles.last_name, movies.id_movie, movies.title
+    FROM party_movies
+    JOIN movies ON movies.id_movie = party_movies.id_movie
+    JOIN profiles ON profiles.id_profile = party_movies.id_added_by
+    WHERE party_movies.id_party = $1
+
+    UNION ALL
+
+    SELECT 'watched', party_movies.watch_date, '', '', movies.id_movie, movies.title
+    FROM party_movies
+    JOIN movies ON movies.id_movie = party_movies.id_movie
+    WHERE party_movies.id_party = $1
+    AND party_movies.watch_status = 'watched'
+    AND party_movies.watch_date IS NOT NULL
+  ) activity
+  ORDER BY occurred_at DESC
+  LIMIT $2`
+
+type activityAssignFn func(kind ActivityKind, occurredAt time.Time, firstName, lastName string, idMovie int, title string)
+
+// GetRecentActivity passes the latest events of a party to assignFn, newest first.
+func (p PartyRepository) GetRecentActivity(ctx context.Context, idParty, limit int, assignFn activityAssignFn) error {
+	ctx, span, _ := metrics.SpanFromContext(ctx, "PartyRepository.GetRecentActivity")
+	defer span.End()
+
+	rows, err := p.db.Query(ctx, getRecentActivityQuery, idParty, limit)
+	if err != nil {
+		return err
+	}
+	defer rows.Close()
+
+	for rows.Next() {
+		var (
+			kind                       ActivityKind
+			occurredAt                 time.Time
+			firstName, lastName, title string
+			idMovie                    int
+		)
+		err = rows.Scan(&kind, &occurredAt, &firstName, &lastName, &idMovie, &title)
+		if err != nil {
+			return err
+		}
+		assignFn(kind, occurredAt, firstName, lastName, idMovie, title)
+	}
+
+	return rows.Err()
+}
+
 const getPartyOwnerAndNameQuery = `
   SELECT id_owner, name
   FROM parties

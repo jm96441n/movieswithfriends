@@ -6,6 +6,18 @@
       <div class="row align-items-center">
         <div class="col">
           <h1 class="h2 mb-1">{{ .Party.Name }}</h1>
+          <!-- The members are listed by name further down -->
+          <div class="mwf-avatar-stack mb-2" aria-hidden="true">
+            {{ range $i, $member := .Party.Members }}
+              {{ if lt $i 6 }}
+                <span
+                  class="mwf-avatar mwf-avatar-sm"
+                  title="{{ $member.FirstName }} {{ $member.LastName }}"
+                  >{{ printf "%.1s%.1s" $member.FirstName $member.LastName }}</span
+                >
+              {{ end }}
+            {{ end }}
+          </div>
           <div class="d-flex gap-3 text-light small">
             <div>
               <i aria-hidden="true" class="fas fa-users me-1"></i>{{ .Party.MemberCount }} members
@@ -118,99 +130,156 @@
         </div>
       </div>
 
-      <!-- Members Section -->
-      <div class="card border-0 shadow-sm mb-4">
-        <div class="card-header py-3">
-          <div class="d-flex justify-content-between align-items-center">
-            <h2 class="h5 mb-0">Members</h2>
-            {{ if $.CurrentWatcherIsOwner }}
-              <button
-                class="btn btn-outline-primary btn-sm"
-                data-bs-toggle="modal"
-                data-bs-target="#inviteModal"
-              >
-                <i aria-hidden="true" class="fas fa-user-plus me-2"></i>Invite
-              </button>
-            {{ end }}
+      <div class="row g-4 mb-4">
+        <div class="col-lg-6">
+          <!-- Members Section -->
+          <div class="card border-0 shadow-sm h-100">
+            <div class="card-header py-3">
+              <div class="d-flex justify-content-between align-items-center">
+                <h2 class="h5 mb-0">Members</h2>
+                {{ if $.CurrentWatcherIsOwner }}
+                  <button
+                    class="btn btn-outline-primary btn-sm"
+                    data-bs-toggle="modal"
+                    data-bs-target="#inviteModal"
+                  >
+                    <i aria-hidden="true" class="fas fa-user-plus me-2"></i>Invite
+                  </button>
+                {{ end }}
+              </div>
+            </div>
+            <div class="card-body p-0">
+              <div class="list-group list-group-flush">
+                {{ range $party.Members }}
+                  {{ if eq .IDWatcher $party.IDOwner }}
+                    <!-- Party Owner -->
+                    <div class="list-group-item">
+                      <div class="d-flex align-items-center">
+                        <div class="mwf-avatar mwf-avatar-sm me-3" aria-hidden="true">
+                          {{ printf "%.1s%.1s" .FirstName .LastName }}
+                        </div>
+                        <div class="flex-grow-1">
+                          <div class="d-flex align-items-center">
+                            <h6 class="mb-0">{{ .FirstName }} {{ .LastName }}</h6>
+                            <span class="badge bg-primary ms-2">Owner</span>
+                          </div>
+                          <small class="text-muted">Created the party</small>
+                        </div>
+                        <div class="dropdown">
+                          <button
+                            class="btn btn-link text-muted p-0"
+                            type="button"
+                            data-bs-toggle="dropdown"
+                          >
+                            <i aria-hidden="true" class="fas fa-ellipsis-vertical"></i>
+                          </button>
+                          <ul class="dropdown-menu dropdown-menu-end">
+                            <li>
+                              <a class="dropdown-item" href="#"
+                                ><i aria-hidden="true" class="fas fa-user me-2"></i>View Profile</a
+                              >
+                            </li>
+                          </ul>
+                        </div>
+                      </div>
+                    </div>
+                  {{ else }}
+                    <!-- Regular Members -->
+                    <div class="list-group-item">
+                      <div class="d-flex align-items-center">
+                        <div class="mwf-avatar mwf-avatar-sm me-3" aria-hidden="true">
+                          {{ printf "%.1s%.1s" .FirstName .LastName }}
+                        </div>
+                        <div class="flex-grow-1">
+                          <h6 class="mb-0">{{ .FirstName }} {{ .LastName }}</h6>
+                          <small class="text-muted"
+                            >Joined {{ formatFullDate .JoinedOn }}</small
+                          >
+                        </div>
+                        <div class="dropdown">
+                          <button
+                            class="btn btn-link text-muted p-0"
+                            type="button"
+                            data-bs-toggle="dropdown"
+                          >
+                            <i aria-hidden="true" class="fas fa-ellipsis-vertical"></i>
+                          </button>
+                          <ul class="dropdown-menu dropdown-menu-end">
+                            <li>
+                              <a class="dropdown-item" href="#"
+                                ><i aria-hidden="true" class="fas fa-user me-2"></i>View Profile</a
+                              >
+                            </li>
+
+                            {{ if $.CurrentWatcherIsOwner }}
+                              <li>
+                                <a class="dropdown-item text-danger" href="#"
+                                  ><i aria-hidden="true" class="fas fa-user-minus me-2"></i>Remove from
+                                  Party</a
+                                >
+                              </li>
+                            {{ end }}
+                          </ul>
+                        </div>
+                      </div>
+                    </div>
+                  {{ end }}
+                {{ end }}
+              </div>
+            </div>
           </div>
         </div>
-        <div class="card-body p-0">
-          <div class="list-group list-group-flush">
-            {{ range $party.Members }}
-              {{ if eq .IDWatcher $party.IDOwner }}
-                <!-- Party Owner -->
-                <div class="list-group-item">
-                  <div class="d-flex align-items-center">
-                    <div class="mwf-avatar mwf-avatar-sm me-3" aria-hidden="true">
-                      {{ printf "%.1s%.1s" .FirstName .LastName }}
-                    </div>
-                    <div class="flex-grow-1">
-                      <div class="d-flex align-items-center">
-                        <h6 class="mb-0">{{ .FirstName }} {{ .LastName }}</h6>
-                        <span class="badge bg-primary ms-2">Owner</span>
-                      </div>
-                      <small class="text-muted">Created the party</small>
-                    </div>
-                    <div class="dropdown">
-                      <button
-                        class="btn btn-link text-muted p-0"
-                        type="button"
-                        data-bs-toggle="dropdown"
-                      >
-                        <i aria-hidden="true" class="fas fa-ellipsis-vertical"></i>
-                      </button>
-                      <ul class="dropdown-menu dropdown-menu-end">
-                        <li>
-                          <a class="dropdown-item" href="#"
-                            ><i aria-hidden="true" class="fas fa-user me-2"></i>View Profile</a
-                          >
-                        </li>
-                      </ul>
-                    </div>
-                  </div>
-                </div>
-              {{ else }}
-                <!-- Regular Members -->
-                <div class="list-group-item">
-                  <div class="d-flex align-items-center">
-                    <div class="mwf-avatar mwf-avatar-sm me-3" aria-hidden="true">
-                      {{ printf "%.1s%.1s" .FirstName .LastName }}
-                    </div>
-                    <div class="flex-grow-1">
-                      <h6 class="mb-0">{{ .FirstName }} {{ .LastName }}</h6>
-                      <small class="text-muted"
-                        >Joined {{ formatFullDate .JoinedOn }}</small
-                      >
-                    </div>
-                    <div class="dropdown">
-                      <button
-                        class="btn btn-link text-muted p-0"
-                        type="button"
-                        data-bs-toggle="dropdown"
-                      >
-                        <i aria-hidden="true" class="fas fa-ellipsis-vertical"></i>
-                      </button>
-                      <ul class="dropdown-menu dropdown-menu-end">
-                        <li>
-                          <a class="dropdown-item" href="#"
-                            ><i aria-hidden="true" class="fas fa-user me-2"></i>View Profile</a
-                          >
-                        </li>
 
-                        {{ if $.CurrentWatcherIsOwner }}
-                          <li>
-                            <a class="dropdown-item text-danger" href="#"
-                              ><i aria-hidden="true" class="fas fa-user-minus me-2"></i>Remove from
-                              Party</a
-                            >
-                          </li>
-                        {{ end }}
-                      </ul>
+        <!-- Recent Activity -->
+        <div class="col-lg-6">
+          <div class="card border-0 shadow-sm h-100">
+            <div class="card-header py-3">
+              <h2 class="h5 mb-0">Recent Activity</h2>
+            </div>
+            <div class="card-body p-0">
+              <ul class="list-group list-group-flush" id="recent-activity">
+                {{ range $party.RecentActivity }}
+                  <li class="list-group-item d-flex align-items-center">
+                    <i
+                      aria-hidden="true"
+                      class="fas fa-fw text-muted me-3 {{ if eq .Kind "added" }}
+                        fa-plus
+                      {{ else if eq .Kind "watched" }}
+                        fa-check
+                      {{ else if eq .Kind "joined" }}
+                        fa-user-plus
+                      {{ else }}
+                        fa-star
+                      {{ end }}"
+                    ></i>
+                    <div class="flex-grow-1">
+                      {{ if eq .Kind "watched" }}
+                        The party watched
+                      {{ else }}
+                        <strong
+                          >{{ .Actor.FirstName }} {{ .Actor.LastName }}</strong
+                        >
+                      {{ end }}
+                      {{ if eq .Kind "created" }}
+                        created the party
+                      {{ else if eq .Kind "joined" }}
+                        joined the party
+                      {{ else }}
+                        {{ if eq .Kind "added" }}added{{ end }}
+                        <a href="/movies/{{ .MovieID }}">{{ .MovieTitle }}</a>
+                      {{ end }}
                     </div>
-                  </div>
-                </div>
-              {{ end }}
-            {{ end }}
+                    <small class="text-muted text-nowrap ms-3"
+                      >{{ formatFullDate .OccurredAt }}</small
+                    >
+                  </li>
+                {{ else }}
+                  <li class="list-group-item text-muted">
+                    Recent activity is not available right now
+                  </li>
+                {{ end }}
+              </ul>
+            </div>
           </div>
         </div>
       </div>

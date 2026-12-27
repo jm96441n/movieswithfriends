@@ -22,6 +22,7 @@ func TestCreateParty(t *testing.T) {
 
 	tests := map[string]func(t *testing.T){
 		"testCreatePartyIsSuccessful": testCreatePartyIsSuccessful(ctx, connPool, page, port),
+		"testPartyPageShowsActivity":  testPartyPageShowsActivity(ctx, connPool, page, port),
 	}
 
 	for name, testFn := range tests {
@@ -87,6 +88,37 @@ func testCreatePartyIsSuccessful(ctx context.Context, testConn *pgxpool.Pool, pa
 				flashMsg := page.GetByText("Party successfully created!")
 				helpers.Assert(t, flashMsg != nil, "expected success message, got nil")
 			})
+		}
+	}
+}
+
+func testPartyPageShowsActivity(ctx context.Context, testConn *pgxpool.Pool, page playwright.Page, appPort string) func(*testing.T) {
+	return func(t *testing.T) {
+		helpers.Setup(ctx, t, testConn, page)
+		account := helpers.SeedAccountWithProfile(ctx, t, testConn, helpers.TestAccountInfo{Email: "buddy@santa.com", Password: "anotherpassword", FirstName: "Buddy", LastName: "TheElf"})
+		_, partyID := helpers.SeedPartyWithUsersAndMovies(ctx, t, testConn, helpers.PartyConfig{
+			NumMembers: 1, NumMovies: 2, NumWatchedMovies: 1, CurrentAccount: account, CurrentUserOwns: true,
+		})
+		helpers.LoginAs(t, page, account)
+
+		_, err := page.Goto(fmt.Sprintf("http://localhost:%s/parties/%d", appPort, partyID))
+		helpers.Ok(t, err, "could not goto party page")
+
+		asserter := playwright.NewPlaywrightAssertions()
+		helpers.Ok(t, asserter.Locator(page.Locator(".mwf-avatar-stack .mwf-avatar")).ToHaveText([]string{"RL", "BT"}), "expected the initials of both members")
+
+		helpers.Ok(t, asserter.Locator(page.GetByText("1 watched")).ToBeVisible(), "expected the number of watched movies")
+
+		activity := page.Locator("#recent-activity li")
+		helpers.Ok(t, asserter.Locator(activity).ToHaveCount(5), "expected 5 events")
+		for _, text := range []string{
+			"Buddy TheElf created the party",
+			"Random LastName joined the party",
+			"Random LastName added Movie 0",
+			"Buddy TheElf added Movie 1",
+			"The party watched Movie 0",
+		} {
+			helpers.Ok(t, asserter.Locator(activity.Filter(playwright.LocatorFilterOptions{HasText: text})).ToHaveCount(1), "expected event %q", text)
 		}
 	}
 }

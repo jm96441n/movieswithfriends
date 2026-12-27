@@ -366,6 +366,15 @@ a {
   font-size: 2rem;
 }
 
+/* Overlapping avatars, only used on the dark party header */
+.mwf-avatar-stack .mwf-avatar {
+  border: 2px solid #15171c;
+}
+
+.mwf-avatar-stack .mwf-avatar + .mwf-avatar {
+  margin-left: -0.625rem;
+}
+
 /* Clickable list rows (party movie lists) */
 a > .list-group-item {
   transition: background-color 0.15s ease;

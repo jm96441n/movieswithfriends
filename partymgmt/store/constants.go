@@ -20,3 +20,13 @@ const (
 	WatchStatusSelected  WatchStatusEnum = "selected"
 	WatchStatusWatched   WatchStatusEnum = "watched"
 )
+
+// ActivityKind is a type of event in the history of a party.
+type ActivityKind string
+
+const (
+	ActivityPartyCreated ActivityKind = "created"
+	ActivityMemberJoined ActivityKind = "joined"
+	ActivityMovieAdded   ActivityKind = "added"
+	ActivityMovieWatched ActivityKind = "watched"
+)
