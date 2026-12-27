@@ -217,6 +217,60 @@ func TestSessionVersion(t *testing.T) {
 				return followUpRequest(http.MethodGet, target, rec)
 			})
 		},
+		"session of a missing profile is rejected": func(t *testing.T) {
+			t.Parallel()
+
+			profile := env.createProfile(t, "noprofile@example.com")
+			session := env.login(t, "noprofile@example.com")
+			env.assertLoggedIn(t, session)
+
+			_, err := connPool.Exec(context.Background(), "delete from profiles where id_profile = $1", profile.ID)
+			testhelpers.Ok(t, err, "failed to delete profile")
+
+			env.assertRejected(t, func(target string) *http.Request {
+				return followUpRequest(http.MethodGet, target, session)
+			})
+
+			rec := httptest.NewRecorder()
+			env.middleware.AuthenticateMiddleware()(env.handlers.LogoutHandler)(rec, followUpRequest(http.MethodPost, "/logout", session))
+			assertLoginRedirect(t, rec, web.FlashInfoKey, "Successfully logged out.")
+			assertLoggedOut(t, env.accessor, rec)
+		},
+		"session without a profile ID is rejected": func(t *testing.T) {
+			t.Parallel()
+
+			env.createProfile(t, "noprofileid@example.com")
+			login := env.login(t, "noprofileid@example.com")
+
+			env.assertRejected(t, func(target string) *http.Request {
+				rec := httptest.NewRecorder()
+				req := followUpRequest(http.MethodGet, "/", login)
+				session, err := web.NewCookieStore([]byte("test-key")).Get(req, sessionCookieName)
+				testhelpers.Ok(t, err, "failed to read session")
+				delete(session.Values, "profileID")
+				testhelpers.Ok(t, session.Save(req, rec), "failed to save session")
+				return followUpRequest(http.MethodGet, target, rec)
+			})
+		},
+		"failure to load the profile is a server error": func(t *testing.T) {
+			t.Parallel()
+
+			env.createProfile(t, "dbfailure@example.com")
+			session := env.login(t, "dbfailure@example.com")
+
+			// The session version check succeeds, but the query for the profile fails.
+			failing := &sessionVersionEnv{middleware: identityaccesshttp.NewAuthMiddlewares(
+				slog.New(slog.DiscardHandler),
+				env.accessor,
+				&identityaccess.Authenticator{ProfileRepository: store.NewProfileRepository(connPool)},
+				serverErrorRenderer{},
+				newSessionVersionEnv(newClosedPool(t)).profileSvc,
+				nil,
+			)}
+
+			rec, called, _ := failing.visit(followUpRequest(http.MethodGet, "/", session), false)
+			assertServerError(t, rec, called)
+		},
 	}
 
 	for name, test := range tests {
@@ -224,16 +278,20 @@ func TestSessionVersion(t *testing.T) {
 	}
 }
 
-func TestSessionVersion_DatabaseFailure(t *testing.T) {
-	t.Parallel()
+// newClosedPool returns a pool on which every query fails.
+func newClosedPool(t *testing.T) *pgxpool.Pool {
+	t.Helper()
 
-	// Every query on a closed pool fails.
 	connPool, err := pgxpool.New(context.Background(), "postgres://localhost/unused")
 	testhelpers.Ok(t, err, "failed to create pool")
 	connPool.Close()
-	env := newSessionVersionEnv(connPool)
+	return connPool
+}
 
-	rec, called, _ := env.visit(newLoggedInRequest(t, env.accessor, http.MethodGet, "/", 1), false)
+// assertServerError checks that the request got a server error instead of reaching the handler, and that the session was
+// left alone.
+func assertServerError(t *testing.T, rec *httptest.ResponseRecorder, called bool) {
+	t.Helper()
 
 	if called {
 		t.Error("expected the handler not to be called")
@@ -244,4 +302,13 @@ func TestSessionVersion_DatabaseFailure(t *testing.T) {
 	if cookies := rec.Result().Cookies(); len(cookies) != 0 {
 		t.Errorf("expected the session to be left alone, got cookies %v", cookies)
 	}
+}
+
+func TestSessionVersion_DatabaseFailure(t *testing.T) {
+	t.Parallel()
+
+	env := newSessionVersionEnv(newClosedPool(t))
+
+	rec, called, _ := env.visit(newLoggedInRequest(t, env.accessor, http.MethodGet, "/", 1), false)
+	assertServerError(t, rec, called)
 }

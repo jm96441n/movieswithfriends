@@ -8,6 +8,7 @@ import (
 	"net/http"
 
 	"github.com/jm96441n/movieswithfriends/identityaccess"
+	"github.com/jm96441n/movieswithfriends/identityaccess/store"
 	"github.com/jm96441n/movieswithfriends/metrics"
 	"github.com/jm96441n/movieswithfriends/web"
 )
@@ -81,6 +82,11 @@ func (a *AuthMiddlewares) AuthenticateMiddleware() func(http.HandlerFunc) http.H
 			}
 
 			profile, err := a.getProfileFromSession(req)
+			if errors.Is(err, store.ErrNoRecord) || errors.Is(err, web.ErrFailedToGetProfileIDFromSession) {
+				logger.ErrorContext(ctx, "session has no usable profile, logging user out", slog.Int("accountID", id), slog.Any("error", err))
+				a.continueLoggedOut(w, req, next)
+				return
+			}
 			if err != nil {
 				logger.ErrorContext(ctx, "error fetching profile", slog.Any("error", err))
 				a.renderer.ServerError(w, req, err)
