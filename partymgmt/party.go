@@ -189,7 +189,7 @@ func (p Party) AcceptInvite(ctx context.Context, logger *slog.Logger, watcherID 
 	defer span.End()
 
 	err := p.db.RunInTransaction(ctx, func(ctx context.Context, db store.PartyRepository) error {
-		err := db.DeleteInvite(ctx, watcherID, p.ID)
+		_, err := db.DeleteInvite(ctx, watcherID, p.ID)
 		if err != nil {
 			logger.ErrorContext(ctx, "failed to delete invite", slog.Any("watcher_id", watcherID), slog.Any("party_id", p.ID))
 			return err
@@ -216,17 +216,19 @@ func (p Party) AcceptInvite(ctx context.Context, logger *slog.Logger, watcherID 
 	return nil
 }
 
-func (p Party) DeclineInvite(ctx context.Context, logger *slog.Logger, watcherID int) error {
+// DeclineInvite removes the watcher's invitation to the party. It reports false when there was none, for example
+// because it was already declined.
+func (p Party) DeclineInvite(ctx context.Context, logger *slog.Logger, watcherID int) (bool, error) {
 	ctx, span, _ := metrics.SpanFromContext(ctx, "Party.DeclineInvite")
 	defer span.End()
 
-	err := p.db.DeleteInvite(ctx, watcherID, p.ID)
+	declined, err := p.db.DeleteInvite(ctx, watcherID, p.ID)
 	if err != nil {
 		logger.ErrorContext(ctx, "failed to delete invite", slog.Any("watcher_id", watcherID), slog.Any("party_id", p.ID))
-		return err
+		return false, err
 	}
 
-	return nil
+	return declined, nil
 }
 
 func (p Party) GetMoviesByStatus(ctx context.Context, logger *slog.Logger) (MoviesByStatus, error) {

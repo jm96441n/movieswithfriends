@@ -128,11 +128,11 @@
 
           <!-- Action Buttons -->
           <div class="d-flex gap-2">
-            <form>
+            <form class="flex-grow-1">
               <input type="hidden" name="partyID" value="{{ .ID }}" />
               <button
                 hx-post="/party_members"
-                class="btn btn-success btn-sm flex-grow-1"
+                class="btn btn-success btn-sm w-100"
                 type="submit"
                 hx-target="#party-list"
               >

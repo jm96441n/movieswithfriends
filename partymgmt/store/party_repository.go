@@ -572,12 +572,13 @@ const deleteInviteQuery = `
   DELETE FROM invitations 
   WHERE id_profile = $1 and id_party = $2;`
 
-func (p PartyRepository) DeleteInvite(ctx context.Context, idWatcher, idParty int) error {
+// DeleteInvite deletes the watcher's invitation to the party and reports whether there was one.
+func (p PartyRepository) DeleteInvite(ctx context.Context, idWatcher, idParty int) (bool, error) {
 	ctx, span, _ := metrics.SpanFromContext(ctx, "PartyRepository.DeleteInvite")
 	defer span.End()
-	_, err := p.getQuerier(ctx).Exec(ctx, deleteInviteQuery, idWatcher, idParty)
+	tag, err := p.getQuerier(ctx).Exec(ctx, deleteInviteQuery, idWatcher, idParty)
 	if err != nil {
-		return err
+		return false, err
 	}
-	return nil
+	return tag.RowsAffected() > 0, nil
 }

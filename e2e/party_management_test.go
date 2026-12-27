@@ -23,6 +23,7 @@ func TestCreateParty(t *testing.T) {
 	tests := map[string]func(t *testing.T){
 		"testCreatePartyIsSuccessful": testCreatePartyIsSuccessful(ctx, connPool, page, port),
 		"testPartyPageShowsActivity":  testPartyPageShowsActivity(ctx, connPool, page, port),
+		"testDeclineInvitation":       testDeclineInvitation(ctx, connPool, page, port),
 	}
 
 	for name, testFn := range tests {
@@ -88,6 +89,41 @@ func testCreatePartyIsSuccessful(ctx context.Context, testConn *pgxpool.Pool, pa
 				flashMsg := page.GetByText("Party successfully created!")
 				helpers.Assert(t, flashMsg != nil, "expected success message, got nil")
 			})
+		}
+	}
+}
+
+func testDeclineInvitation(ctx context.Context, testConn *pgxpool.Pool, page playwright.Page, appPort string) func(*testing.T) {
+	return func(t *testing.T) {
+		helpers.Setup(ctx, t, testConn, page)
+		partyName, partyID := helpers.SeedPartyWithUsersAndMovies(ctx, t, testConn, helpers.PartyConfig{NumMembers: 2, NumMovies: 1})
+		invited := helpers.SeedAccountWithProfile(ctx, t, testConn, helpers.TestAccountInfo{Email: "buddy@santa.com", Password: "anotherpassword", FirstName: "Buddy", LastName: "TheElf"})
+		_, err := testConn.Exec(ctx, `INSERT INTO invitations (id_party, id_profile, email) VALUES ($1, $2, $3)`, partyID, invited.ProfileID, invited.Email)
+		helpers.Ok(t, err, "failed to seed invitation")
+		helpers.LoginAs(t, page, invited)
+
+		// The second browser still shows the invitation after it was declined in the first.
+		stalePage := helpers.NewIsolatedPage(t, page)
+		helpers.LoginAs(t, stalePage, invited)
+
+		asserter := playwright.NewPlaywrightAssertions()
+		pages := []playwright.Page{page, stalePage}
+		for _, p := range pages {
+			p.OnDialog(func(dialog playwright.Dialog) { _ = dialog.Accept() })
+			_, err = p.Goto(fmt.Sprintf("http://localhost:%s/parties", appPort))
+			helpers.Ok(t, err, "could not goto parties page")
+			helpers.Ok(t, asserter.Locator(p.GetByText(partyName)).ToBeVisible(), "expected to see the invitation")
+		}
+
+		for _, p := range pages {
+			helpers.Ok(t, p.GetByRole("button", playwright.PageGetByRoleOptions{Name: "Decline"}).Click(), "could not click Decline")
+			helpers.Ok(t, asserter.Locator(p.GetByText("You're not in any parties yet")).ToBeVisible(), "expected an empty party list")
+			helpers.Ok(t, asserter.Locator(p.GetByText(partyName)).ToHaveCount(0), "expected the invitation to be gone")
+
+			var messages []string
+			err = testConn.QueryRow(ctx, `SELECT array_agg(message) FROM notifications JOIN parties ON id_owner = id_profile WHERE id_party = $1`, partyID).Scan(&messages)
+			helpers.Ok(t, err, "failed to get notifications")
+			helpers.Equals(t, []string{fmt.Sprintf("Buddy TheElf declined your invitation to %s", partyName)}, messages)
 		}
 	}
 }

@@ -137,7 +137,7 @@ func (h *Handlers) DeclineInviteHandler(w http.ResponseWriter, r *http.Request) 
 
 	party := h.partyService.NewParty(ctx, partyID, "", 0, 0, 0)
 
-	err = party.DeclineInvite(ctx, logger, watcher.ID)
+	declined, err := party.DeclineInvite(ctx, logger, watcher.ID)
 	if err != nil {
 		logger.ErrorContext(ctx, "failed to decline invite", slog.Any("error", err))
 		h.flashMessager.SetErrorFlashMessage(w, r, "There was an error declining this invite, try again.")
@@ -145,9 +145,11 @@ func (h *Handlers) DeclineInviteHandler(w http.ResponseWriter, r *http.Request) 
 		return
 	}
 
-	h.telemetry.IncreaseInvitationDeclinedCounter(ctx, logger)
-
-	h.notifyPartyOwner(ctx, r, logger, partyID, "declined")
+	// Without an invitation there is nothing to report, but the user still gets their current list back.
+	if declined {
+		h.telemetry.IncreaseInvitationDeclinedCounter(ctx, logger)
+		h.notifyPartyOwner(ctx, r, logger, partyID, "declined")
+	}
 
 	parties, invites, err := watcher.GetPartiesAndInvitedParties(ctx, h.partyService)
 	if err != nil {
