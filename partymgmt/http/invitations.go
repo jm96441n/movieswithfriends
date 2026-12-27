@@ -109,7 +109,8 @@ func (h *Handlers) AcceptInviteHandler(w http.ResponseWriter, r *http.Request) {
 	}
 
 	// The profile page reloads its stats and watch history on this event, because both include the new party.
-	w.Header().Set("HX-Trigger", "InvitationAccepted")
+	// Unlike HX-Trigger, this header also works if another answer has replaced the clicked button in the meantime.
+	w.Header().Set("HX-Trigger-After-Swap", "InvitationAccepted")
 
 	templateData := h.NewPartiesIndexTemplateData(r, w, "/parties", parties, invites, watcher.ID)
 	h.renderer.RenderPartial(w, r, http.StatusOK, "partials/party_list.gohtml", templateData)

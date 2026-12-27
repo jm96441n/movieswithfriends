@@ -34,8 +34,12 @@ function addListenerForMovieAddedToPartiesEvent() {
 
 // htmx ignores error responses, so without this a failed click does nothing visible
 function addHtmxErrorAlertListener() {
-  // Requests made on page load have no triggering event, and nobody waits for them
-  const isUserAction = (evt) => Boolean(evt.detail.requestConfig.triggeringEvent)
+  // Requests made on page load have no triggering event, and nobody waits for them. The profile page's refresh after
+  // accepting an invitation is not a user action either: the accept itself worked, so there is nothing to try again
+  const isUserAction = (evt) => {
+    const trigger = evt.detail.requestConfig.triggeringEvent
+    return Boolean(trigger) && trigger.type !== 'InvitationAccepted'
+  }
 
   document.body.addEventListener('htmx:afterRequest', function (evt) {
     if (!isUserAction(evt)) {

@@ -220,7 +220,7 @@ func (h *Handlers) handleFailedToLoadProfile(w http.ResponseWriter, r *http.Requ
 
 	// Logging out clears the session, so the flash message has to be set afterwards.
 	h.flashMessager.SetErrorFlashMessage(w, r, "There was an error loading your profile, please try logging in again")
-	http.Redirect(w, r, "/login", http.StatusSeeOther)
+	web.Redirect(w, r, "/login")
 }
 
 // getProfileFromSession retrieves the profile from the session.

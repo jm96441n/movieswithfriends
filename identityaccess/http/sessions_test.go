@@ -280,6 +280,15 @@ func TestProfileHandlers_ProfileNotInDatabase(t *testing.T) {
 
 			assertLoginRedirect(t, rec, web.FlashErrorKey, loadProfileErrMsg)
 			assertLoggedOut(t, accessor, rec)
+
+			// htmx is told to open the login page instead.
+			req := newLoggedInRequest(t, accessor, http.MethodGet, "/profile", 999999)
+			req.Header.Set("HX-Request", "true")
+			rec = httptest.NewRecorder()
+			handler(rec, req)
+
+			testhelpers.Equals(t, http.StatusOK, rec.Code)
+			testhelpers.Equals(t, "/login", rec.Header().Get("HX-Redirect"))
 		})
 	}
 }

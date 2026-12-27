@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/jackc/pgx/v5/pgxpool"
 	"github.com/jm96441n/movieswithfriends/e2e/internal/helpers"
@@ -160,15 +161,48 @@ func testAnswerInvitationsOnProfile(ctx context.Context, testConn *pgxpool.Pool,
 		helpers.Ok(t, asserter.Locator(card(declined)).ToHaveCount(0), "expected the declined invitation to be gone")
 		assertPage("10", "0", "0h 0m", 13, 0)
 
+		// Accept both before either is answered, so that the first answer replaces the second one's button.
+		requests := make(chan playwright.Route, 2)
+		helpers.Ok(t, page.Route("**/party_members", func(route playwright.Route) { requests <- route }), "could not hold requests")
+		nextRequest := func() playwright.Route {
+			t.Helper()
+			select {
+			case route := <-requests:
+				return route
+			case <-time.After(10 * time.Second):
+				t.Fatal("expected a request to accept the invitation")
+				return nil
+			}
+		}
 		helpers.Ok(t, button(accepted, "Accept").Click(), "could not accept")
+		first := nextRequest()
+		helpers.Ok(t, button(alsoAccepted, "Accept").Click(), "could not accept")
+		second := nextRequest()
+
+		helpers.Ok(t, first.Continue(), "could not continue the first request")
 		helpers.Ok(t, asserter.Locator(card(accepted).GetByRole("link", viewParty)).ToBeVisible(), "expected to be in the party")
 		// The list only shows the 10 newest parties.
 		assertPage("11", "2", "3h 0m", 12, 2)
 
 		// The stats are updated again the second time.
-		helpers.Ok(t, button(alsoAccepted, "Accept").Click(), "could not accept")
+		helpers.Ok(t, second.Continue(), "could not continue the second request")
 		helpers.Ok(t, asserter.Locator(card(alsoAccepted).GetByRole("link", viewParty)).ToBeVisible(), "expected to be in the party")
 		assertPage("12", "3", "3h 30m", 11, 3)
+
+		helpers.Ok(t, page.Unroute("**/party_members"), "could not stop holding requests")
+
+		// If only the refresh fails, the user is not told to try accepting again.
+		unrefreshed := invite(helpers.PartyConfig{NumMembers: 2})
+		_, err = page.Reload()
+		helpers.Ok(t, err, "could not reload the page")
+		helpers.Ok(t, page.Route("**/profile", func(route playwright.Route) {
+			_ = route.Fulfill(playwright.RouteFulfillOptions{Status: playwright.Int(500)})
+		}), "could not break the refresh")
+		_, err = page.ExpectResponse("**/profile", func() error { return button(unrefreshed, "Accept").Click() })
+		helpers.Ok(t, err, "expected a refresh after accepting")
+		helpers.Ok(t, asserter.Locator(card(unrefreshed).GetByRole("link", viewParty)).ToBeVisible(), "expected to be in the party")
+		helpers.Ok(t, asserter.Locator(page.Locator("#htmx-error")).ToHaveCount(0), "expected no error message")
+		helpers.Ok(t, page.Unroute("**/profile"), "could not repair the refresh")
 
 		// Declining the only invitation without being in a party leaves the empty state.
 		_, err = testConn.Exec(ctx, `DELETE FROM party_members WHERE id_member = $1`, account.ProfileID)
