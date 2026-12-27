@@ -115,10 +115,15 @@ func (h *Handlers) handleFailedToGetWatcherFromSession(ctx context.Context, logg
 	// Logging out clears the session, so the flash message has to be set afterwards.
 	h.flashMessager.SetErrorFlashMessage(w, r, "There was an issue authenticating you, please log in again.")
 
-	// htmx would follow a redirect and swap the login page into the current one.
+	redirect(w, r, "/login")
+}
+
+// redirect sends the browser to another page of the app. htmx would follow a normal redirect and swap that page into the
+// current one, so it is told to navigate instead.
+func redirect(w http.ResponseWriter, r *http.Request, path string) {
 	if r.Header.Get("HX-Request") != "" {
-		w.Header().Set("HX-Redirect", "/login")
+		w.Header().Set("HX-Redirect", path)
 		return
 	}
-	http.Redirect(w, r, "/login", http.StatusSeeOther)
+	http.Redirect(w, r, path, http.StatusSeeOther)
 }

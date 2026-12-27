@@ -1,0 +1,173 @@
+package http_test
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"log/slog"
+	"net/http"
+	"net/http/httptest"
+	"net/url"
+	"strings"
+	"testing"
+
+	"github.com/jackc/pgx/v5/pgxpool"
+
+	"github.com/jm96441n/movieswithfriends/partymgmt"
+	partymgmthttp "github.com/jm96441n/movieswithfriends/partymgmt/http"
+	"github.com/jm96441n/movieswithfriends/partymgmt/store"
+	"github.com/jm96441n/movieswithfriends/testhelpers"
+	"github.com/jm96441n/movieswithfriends/web"
+)
+
+const (
+	acceptError  = "There was an error accepting this invite, try again."
+	declineError = "There was an error declining this invite, try again."
+	loginError   = "There was an issue authenticating you, please log in again."
+)
+
+// brokenSession belongs to a user whose profile ID cannot be read.
+type brokenSession struct{ fixedSession }
+
+func (brokenSession) GetProfileIDFromSession(context.Context, *http.Request) (int, error) {
+	return 0, errors.New("no profile ID")
+}
+
+// errorResponse is what a failed request results in: either a redirect with a flash message, or an error status.
+type errorResponse struct {
+	redirect, flash string
+	status          int
+}
+
+// assertErrorResponse sends the request as a page request and as an htmx request.
+func assertErrorResponse(t *testing.T, conn *pgxpool.Pool, session partymgmthttp.SessionStore, method, target string, form url.Values, want errorResponse) {
+	t.Helper()
+
+	for _, htmx := range []bool{false, true} {
+		flash := &recordingFlash{}
+		logger := slog.New(slog.DiscardHandler)
+		partyRepo := store.NewPartyRepository(conn)
+		handlers := partymgmthttp.NewHandlers(partymgmthttp.Config{
+			Renderer:      &recordingRenderer{},
+			Logger:        logger,
+			FlashMessager: flash,
+			SessionStore:  session,
+			NewBaseTemplateData: func(*http.Request, http.ResponseWriter, string) web.BaseTemplateData {
+				return web.BaseTemplateData{}
+			},
+			MoviesService:        partymgmt.NewMovieService(nil, store.NewMoviesRepository(conn)),
+			PartyService:         partymgmt.NewPartyService(logger, partyRepo),
+			WatcherService:       partymgmt.NewWatcherService(store.NewWatcherRepository(conn)),
+			InvitationsService:   partymgmt.NewInvitationsService(store.NewInvitationsRepository(conn)),
+			NotificationsService: partymgmt.NewNotificationsService(store.NewNotificationsRepository(conn)),
+			PartiesRepository:    partyRepo,
+			Telemetry:            &countingTelemetry{},
+		})
+		mux := http.NewServeMux()
+		for _, route := range handlers.RegisterRoutes() {
+			mux.Handle(route.Path, route.Handler)
+		}
+
+		req := httptest.NewRequest(method, target, strings.NewReader(form.Encode()))
+		req.Header.Set("Content-Type", "application/x-www-form-urlencoded")
+		wantStatus, wantLocation, wantHXRedirect := want.status, "", ""
+		if htmx {
+			req.Header.Set("HX-Request", "true")
+		}
+		if want.redirect != "" {
+			wantStatus, wantLocation = http.StatusSeeOther, want.redirect
+			if htmx {
+				wantStatus, wantLocation, wantHXRedirect = http.StatusOK, "", want.redirect
+			}
+		}
+		rec := httptest.NewRecorder()
+		mux.ServeHTTP(rec, req)
+
+		testhelpers.Equals(t, wantStatus, rec.Code)
+		testhelpers.Equals(t, wantLocation, rec.Header().Get("Location"))
+		testhelpers.Equals(t, wantHXRedirect, rec.Header().Get("HX-Redirect"))
+		var wantFlashes []string
+		if want.flash != "" {
+			wantFlashes = []string{want.flash}
+		}
+		testhelpers.Equals(t, wantFlashes, flash.errors)
+	}
+}
+
+func TestErrorResponses_WithoutDatabase(t *testing.T) {
+	t.Parallel()
+
+	// Every query on a closed pool fails.
+	connPool, err := pgxpool.New(context.Background(), "postgres://localhost/unused")
+	testhelpers.Ok(t, err, "failed to create pool")
+	connPool.Close()
+
+	working, broken := fixedSession{idProfile: 1}, brokenSession{}
+	party := url.Values{"partyID": {"1"}}
+	databaseDown := errorResponse{status: http.StatusInternalServerError}
+	login := errorResponse{redirect: "/login", flash: loginError}
+	acceptAgain := errorResponse{redirect: "/parties", flash: acceptError}
+	declineAgain := errorResponse{redirect: "/parties", flash: declineError}
+
+	tests := map[string]struct {
+		session        partymgmthttp.SessionStore
+		method, target string
+		form           url.Values
+		want           errorResponse
+	}{
+		"parties, database down":      {working, http.MethodGet, "/parties/", nil, databaseDown},
+		"movie, database down":        {working, http.MethodGet, "/movies/1", nil, databaseDown},
+		"modal, database down":        {working, http.MethodGet, "/movies/1/modal?type=id", nil, databaseDown},
+		"modal, broken session":       {broken, http.MethodGet, "/movies/1/modal?type=id", nil, login},
+		"modal, unknown type":         {working, http.MethodGet, "/movies/1/modal", nil, errorResponse{status: http.StatusBadRequest}},
+		"accept, database down":       {working, http.MethodPost, "/party_members", party, databaseDown},
+		"accept, broken session":      {broken, http.MethodPost, "/party_members", party, login},
+		"accept, unreadable form":     {working, http.MethodPost, "/party_members?partyID=%zz", nil, acceptAgain},
+		"accept, invalid party ID":    {working, http.MethodPost, "/party_members", url.Values{"partyID": {"abc"}}, acceptAgain},
+		"accept, party ID of zero":    {working, http.MethodPost, "/party_members", url.Values{"partyID": {"0"}}, acceptAgain},
+		"decline, database down":      {working, http.MethodDelete, "/invitations?partyID=1", nil, databaseDown},
+		"decline, broken session":     {broken, http.MethodDelete, "/invitations?partyID=1", nil, login},
+		"decline, invalid party ID":   {working, http.MethodDelete, "/invitations?partyID=abc", nil, declineAgain},
+		"decline, without a party ID": {working, http.MethodDelete, "/invitations", nil, declineAgain},
+	}
+	for name, tc := range tests {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			assertErrorResponse(t, connPool, tc.session, tc.method, tc.target, tc.form, tc.want)
+		})
+	}
+}
+
+func TestErrorResponses_WithDatabase(t *testing.T) {
+	t.Parallel()
+
+	ctx := context.Background()
+	connPool := testhelpers.SetupConnPool(ctx, t, "partymgmt_http_error_responses_schema")
+	t.Cleanup(connPool.Close)
+	f := seedPartyFixture(ctx, t, connPool)
+	serverError := errorResponse{status: http.StatusInternalServerError}
+
+	// Each step breaks more of the database, so they run in order.
+	t.Run("a missing movie redirects to the search", func(t *testing.T) {
+		assertErrorResponse(t, connPool, fixedSession{}, http.MethodGet, "/movies/999999", nil,
+			errorResponse{redirect: "/movies", flash: "Could not find the requested movie in the database, try again"})
+	})
+
+	t.Run("the list cannot be loaded after declining", func(t *testing.T) {
+		_, err := connPool.Exec(ctx, "alter table party_members rename to party_members_gone")
+		testhelpers.Ok(t, err, "failed to rename table")
+		assertErrorResponse(t, connPool, fixedSession{f.idInvited}, http.MethodDelete, fmt.Sprintf("/invitations?partyID=%d", f.idParty), nil, serverError)
+		testhelpers.Equals(t, 0, countRows(ctx, t, connPool, "invitations", f.idParty))
+		_, err = connPool.Exec(ctx, "alter table party_members_gone rename to party_members")
+		testhelpers.Ok(t, err, "failed to restore table")
+	})
+
+	t.Run("the owner's pending invitations cannot be loaded", func(t *testing.T) {
+		_, err := connPool.Exec(ctx, "alter table invitations rename to invitations_gone")
+		testhelpers.Ok(t, err, "failed to rename table")
+		target := fmt.Sprintf("/parties/%d", f.idParty)
+		assertErrorResponse(t, connPool, fixedSession{f.idOwner}, http.MethodGet, target, nil, serverError)
+		// Other members do not need them.
+		assertErrorResponse(t, connPool, fixedSession{f.idMember}, http.MethodGet, target, nil, errorResponse{status: http.StatusOK})
+	})
+}

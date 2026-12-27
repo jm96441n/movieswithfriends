@@ -132,9 +132,23 @@ func testAcceptInvitation(ctx context.Context, testConn *pgxpool.Pool, page play
 		helpers.Ok(t, asserter.Locator(page.GetByText(partyName)).ToHaveCount(0), "expected the party to be gone")
 		assertAcceptedCount(0)
 
+		// A server error is shown on the page, and goes away when trying again works.
 		invite()
 		openParties()
+		failure := page.GetByText("Something went wrong, please try again.")
+		helpers.Ok(t, asserter.Locator(failure).ToHaveCount(0), "expected no error message yet")
+		_, err = testConn.Exec(ctx, `ALTER TABLE party_members RENAME TO party_members_gone`)
+		helpers.Ok(t, err, "failed to break the database")
+		clickErr := accept.Click()
+		failureErr := asserter.Locator(failure).ToBeVisible()
+		_, err = testConn.Exec(ctx, `ALTER TABLE party_members_gone RENAME TO party_members`)
+		helpers.Ok(t, err, "failed to repair the database")
+		helpers.Ok(t, clickErr, "could not click Accept")
+		helpers.Ok(t, failureErr, "expected an error message")
+		assertAcceptedCount(0)
+
 		helpers.Ok(t, accept.Click(), "could not click Accept")
+		helpers.Ok(t, asserter.Locator(failure).ToHaveCount(0), "expected the error message to be gone")
 		helpers.Ok(t, asserter.Locator(accept).ToHaveCount(0), "expected the invitation to be gone")
 		helpers.Ok(t, asserter.Locator(page.GetByText(partyName)).ToBeVisible(), "expected to be in the party")
 		assertAcceptedCount(1)

@@ -55,7 +55,7 @@ func (h *Handlers) AcceptInviteHandler(w http.ResponseWriter, r *http.Request) {
 	if err != nil {
 		logger.ErrorContext(ctx, "Failed to parse form", slog.Any("error", err))
 		h.flashMessager.SetErrorFlashMessage(w, r, "There was an error accepting this invite, try again.")
-		http.Redirect(w, r, "/parties", http.StatusInternalServerError)
+		redirect(w, r, "/parties")
 		return
 	}
 
@@ -63,22 +63,20 @@ func (h *Handlers) AcceptInviteHandler(w http.ResponseWriter, r *http.Request) {
 	if err != nil {
 		logger.ErrorContext(ctx, "failed to convert partyID to int", slog.Any("error", err))
 		h.flashMessager.SetErrorFlashMessage(w, r, "There was an error accepting this invite, try again.")
-		http.Redirect(w, r, "/parties", http.StatusBadRequest)
+		redirect(w, r, "/parties")
 		return
 	}
 
 	if partyID == 0 {
 		logger.ErrorContext(ctx, "invalid partyID", slog.Int("partyID", 0))
 		h.flashMessager.SetErrorFlashMessage(w, r, "There was an error accepting this invite, try again.")
-		http.Redirect(w, r, "/parties", http.StatusBadRequest)
+		redirect(w, r, "/parties")
 		return
 	}
 
 	watcher, err := h.getWatcherFromSession(ctx, r)
 	if err != nil {
-		logger.ErrorContext(ctx, "failed to get watcher from session", slog.Any("error", err))
-		h.flashMessager.SetErrorFlashMessage(w, r, "There was an error accepting this invite, try again.")
-		http.Redirect(w, r, "/parties", http.StatusBadRequest)
+		h.handleFailedToGetWatcherFromSession(ctx, logger, w, r, err)
 		return
 	}
 
@@ -88,17 +86,12 @@ func (h *Handlers) AcceptInviteHandler(w http.ResponseWriter, r *http.Request) {
 	if errors.Is(err, partymgmt.ErrInvitationNotFound) {
 		logger.WarnContext(ctx, "rejected accept without an invitation", slog.Int("watcher_id", watcher.ID), slog.Int("party_id", partyID))
 		h.flashMessager.SetErrorFlashMessage(w, r, "This invitation is no longer available.")
-		if r.Header.Get("HX-Request") != "" {
-			w.Header().Set("HX-Redirect", "/parties")
-			return
-		}
-		http.Redirect(w, r, "/parties", http.StatusSeeOther)
+		redirect(w, r, "/parties")
 		return
 	}
 	if err != nil {
 		logger.ErrorContext(ctx, "failed to add member to party", slog.Any("error", err))
-		h.flashMessager.SetErrorFlashMessage(w, r, "There was an error accepting this invite, try again.")
-		http.Redirect(w, r, "/parties", http.StatusBadRequest)
+		h.renderer.ServerError(w, r, err)
 		return
 	}
 
@@ -111,8 +104,7 @@ func (h *Handlers) AcceptInviteHandler(w http.ResponseWriter, r *http.Request) {
 	parties, invites, err := watcher.GetPartiesAndInvitedParties(ctx, h.partyService)
 	if err != nil {
 		logger.ErrorContext(ctx, "failed to get parties and invites", slog.Any("error", err))
-		h.flashMessager.SetErrorFlashMessage(w, r, "There was an issue getting your parties, try again.")
-		http.Redirect(w, r, "/profile", http.StatusBadRequest)
+		h.renderer.ServerError(w, r, err)
 		return
 	}
 
@@ -132,15 +124,13 @@ func (h *Handlers) DeclineInviteHandler(w http.ResponseWriter, r *http.Request) 
 	if err != nil || partyID == 0 {
 		logger.ErrorContext(ctx, "invalid partyID", slog.Any("error", err), slog.String("partyID", r.FormValue("partyID")))
 		h.flashMessager.SetErrorFlashMessage(w, r, "There was an error declining this invite, try again.")
-		http.Redirect(w, r, "/parties", http.StatusBadRequest)
+		redirect(w, r, "/parties")
 		return
 	}
 
 	watcher, err := h.getWatcherFromSession(ctx, r)
 	if err != nil {
-		logger.ErrorContext(ctx, "failed to get watcher from session", slog.Any("error", err))
-		h.flashMessager.SetErrorFlashMessage(w, r, "There was an error declining this invite, try again.")
-		http.Redirect(w, r, "/parties", http.StatusBadRequest)
+		h.handleFailedToGetWatcherFromSession(ctx, logger, w, r, err)
 		return
 	}
 
@@ -149,8 +139,7 @@ func (h *Handlers) DeclineInviteHandler(w http.ResponseWriter, r *http.Request) 
 	declined, err := party.DeclineInvite(ctx, logger, watcher.ID)
 	if err != nil {
 		logger.ErrorContext(ctx, "failed to decline invite", slog.Any("error", err))
-		h.flashMessager.SetErrorFlashMessage(w, r, "There was an error declining this invite, try again.")
-		http.Redirect(w, r, "/parties", http.StatusBadRequest)
+		h.renderer.ServerError(w, r, err)
 		return
 	}
 
@@ -163,8 +152,7 @@ func (h *Handlers) DeclineInviteHandler(w http.ResponseWriter, r *http.Request) 
 	parties, invites, err := watcher.GetPartiesAndInvitedParties(ctx, h.partyService)
 	if err != nil {
 		logger.ErrorContext(ctx, "failed to get parties and invites", slog.Any("error", err))
-		h.flashMessager.SetErrorFlashMessage(w, r, "There was an issue getting your parties, try again.")
-		http.Redirect(w, r, "/profile", http.StatusBadRequest)
+		h.renderer.ServerError(w, r, err)
 		return
 	}
 

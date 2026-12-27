@@ -88,21 +88,20 @@ func (h *Handlers) GetAddMovieToPartyModal(w http.ResponseWriter, r *http.Reques
 		mgmtID.MovieID = &movieID
 		tmplData.MovieID = movieID
 	default:
+		h.renderer.ClientError(w, r, http.StatusBadRequest, "unknown movie id type")
+		return
 	}
 
 	watcher, err := h.getWatcherFromSession(ctx, r)
 	if err != nil {
-		logger.ErrorContext(ctx, "failed to get watcher from session", slog.Any("error", err))
-		h.flashMessager.SetErrorFlashMessage(w, r, "There was an issue getting this movie, try again.")
-		http.Redirect(w, r, "/movies", http.StatusInternalServerError)
+		h.handleFailedToGetWatcherFromSession(ctx, logger, w, r, err)
 		return
 	}
 
 	parties, err := watcher.GetPartiesToAddMovie(ctx, logger, mgmtID)
 	if err != nil {
 		logger.ErrorContext(ctx, "failed to get parties to add movie", slog.Any("error", err))
-		h.flashMessager.SetErrorFlashMessage(w, r, "There was an issue getting this movie, try again.")
-		http.Redirect(w, r, "/movies", http.StatusInternalServerError)
+		h.renderer.ServerError(w, r, err)
 		return
 	}
 

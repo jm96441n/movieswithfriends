@@ -93,8 +93,7 @@ func (h *Handlers) showParty(w http.ResponseWriter, r *http.Request, req partyRe
 		invites, err := h.invitationsService.GetInvitationsForParty(ctx, id)
 		if err != nil {
 			logger.ErrorContext(ctx, "failed to get invitations", slog.Any("error", err))
-			h.flashMessager.SetErrorFlashMessage(w, r, "There was an issue getting this party, try again.")
-			http.Redirect(w, r, "/parties", http.StatusBadRequest)
+			h.renderer.ServerError(w, r, err)
 			return
 		}
 		modalData.PendingInvites = invites
@@ -124,8 +123,7 @@ func (h *Handlers) PartiesIndexHandler(w http.ResponseWriter, r *http.Request) {
 	parties, invites, err := watcher.GetPartiesAndInvitedParties(ctx, h.partyService)
 	if err != nil {
 		logger.ErrorContext(ctx, "failed to get parties and invites", slog.Any("error", err))
-		h.flashMessager.SetErrorFlashMessage(w, r, "There was an issue getting your parties, try again.")
-		http.Redirect(w, r, "/profile", http.StatusBadRequest)
+		h.renderer.ServerError(w, r, err)
 		return
 	}
 

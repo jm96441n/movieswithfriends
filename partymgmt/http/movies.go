@@ -92,13 +92,12 @@ func (h *Handlers) MoviesShowHandler(w http.ResponseWriter, r *http.Request) {
 		if errors.Is(err, partymgmt.ErrMovieDoesNotExist) {
 			logger.ErrorContext(ctx, "did not find movie in db", "id", id)
 			h.flashMessager.SetErrorFlashMessage(w, r, "Could not find the requested movie in the database, try again")
-			http.Redirect(w, r, "/movies", http.StatusNotFound)
+			redirect(w, r, "/movies")
 			return
 		}
 
 		logger.ErrorContext(ctx, "failed to retrieve movie from db", "error", err)
-		h.flashMessager.SetErrorFlashMessage(w, r, "Could not find the requested movie in the database, try again")
-		http.Redirect(w, r, "/movies", http.StatusInternalServerError)
+		h.renderer.ServerError(w, r, err)
 		return
 	}
 

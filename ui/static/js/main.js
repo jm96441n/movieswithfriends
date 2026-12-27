@@ -4,6 +4,7 @@ document.addEventListener('DOMContentLoaded', () => {
   addEventListenerForPasswordEditFields()
   addAddPartyModalAfterSwapListener()
   addListenerForMovieAddedToPartiesEvent()
+  addHtmxErrorAlertListener()
 })
 
 function addAddPartyModalAfterSwapListener() {
@@ -28,6 +29,32 @@ function addListenerForMovieAddedToPartiesEvent() {
     if (modal) {
       modal.hide()
     }
+  })
+}
+
+// htmx ignores error responses, so without this a failed click does nothing visible
+function addHtmxErrorAlertListener() {
+  document.body.addEventListener('htmx:afterRequest', function (evt) {
+    // Requests made on page load have no triggering event, and nobody waits for them
+    if (!evt.detail.requestConfig.triggeringEvent) {
+      return
+    }
+
+    document.getElementById('htmx-error')?.remove()
+    if (evt.detail.xhr.status < 400) {
+      return
+    }
+
+    const alert = document.createElement('div')
+    alert.id = 'htmx-error'
+    alert.className =
+      'alert alert-danger alert-dismissible position-fixed top-0 start-50 translate-middle-x mt-3'
+    // Above an open modal
+    alert.style.zIndex = '1090'
+    alert.setAttribute('role', 'alert')
+    alert.innerHTML =
+      'Something went wrong, please try again. <button type="button" class="btn-close" data-bs-dismiss="alert" aria-label="Close"></button>'
+    document.body.append(alert)
   })
 }
 
