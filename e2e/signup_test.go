@@ -95,6 +95,18 @@ func testSignupFailsIfEmailIsInUse(ctx context.Context, testConn *pgxpool.Pool, 
 
 		curURL := page.URL()
 		helpers.Assert(t, strings.Contains(curURL, "/signup"), "expected to be on signup page, got %s", curURL)
+
+		// everything but the password is kept, so only the email has to change
+		for id, want := range map[string]string{"firstName": "Buddy", "lastName": "TheElf", "email": "buddy@santa.com", "password": ""} {
+			helpers.Ok(t, locatorChecker.Locator(page.Locator("#"+id)).ToHaveValue(want), "unexpected value of %s", id)
+		}
+		helpers.Ok(t, locatorChecker.Locator(page.Locator("#emailFeedback")).ToBeVisible(), "expected the email to be marked as in use")
+
+		helpers.FillInField(t, helpers.FormField{Label: "Email", Value: "buddy4@santa.com"}, page)
+		helpers.FillInField(t, helpers.FormField{Label: "Password", Value: "1Password"}, page)
+		helpers.Ok(t, page.Locator("button:has-text('Create Account')").Click(), "could not click create account button")
+		helpers.Ok(t, locatorChecker.Page(page).ToHaveURL(regexp.MustCompile(`/login$`)), "expected the corrected form to be accepted")
+		helpers.Ok(t, locatorChecker.Locator(page.Locator(".alert-danger")).ToHaveCount(0), "expected the error not to be shown again")
 	}
 }
 

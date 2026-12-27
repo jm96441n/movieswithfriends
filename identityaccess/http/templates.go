@@ -87,13 +87,26 @@ func (s *ProfilesTemplateData) SetPagination(curPage, numPages int) {
 }
 
 type SignupTemplateData struct {
+	// FirstName, LastName and Email are the submitted values, kept so that a rejected form can be corrected.
+	FirstName         string
+	LastName          string
+	Email             string
 	HasEmailError     *bool
 	HasFirstNameError *bool
 	HasLastNameError  *bool
 	// HasPasswordError is only set on an error, so that the cleared field is never marked valid.
 	HasPasswordError *bool
+	// EmailInUse chooses the message shown for the email field.
+	EmailInUse bool
 	lengthErrors
 	web.BaseTemplateData
+}
+
+// setSubmitted fills in the form with the submitted values, except for the password, which must not be sent back.
+func (s *SignupTemplateData) setSubmitted(req identityaccess.SignupReq) {
+	s.FirstName = req.FirstName
+	s.LastName = req.LastName
+	s.Email = req.Email
 }
 
 func (s *SignupTemplateData) InitHasErrorFields() {

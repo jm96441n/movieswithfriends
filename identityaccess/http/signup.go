@@ -39,38 +39,36 @@ func (h *Handlers) SignUpHandler(w http.ResponseWriter, r *http.Request) {
 
 	_, err = h.profileService.CreateProfile(ctx, logger, req)
 	if err != nil {
-		if errors.Is(err, identityaccess.ErrAccountExists) {
-			h.flashMessager.SetErrorFlashMessage(w, r, "An account exists with this email. Try logging in or resetting your password.")
-			http.Redirect(w, r, "/signup", http.StatusSeeOther)
-			return
-		}
-
 		var signupErr *identityaccess.SignupValidationError
 
-		if errors.As(err, &signupErr) {
-			// Get signup-specific template data
-			data := h.NewSignupTemplateData(r, w, "/signup")
-			data.InitHasErrorFields()
-			data.setLengthErrors(signupErr.FirstNameError, signupErr.LastNameError, signupErr.EmailError)
-
-			if signupErr.EmailError != nil {
-				*data.HasEmailError = true
-			}
-			if signupErr.PasswordError != nil {
-				data.HasPasswordError = new(true)
-			}
-			if signupErr.FirstNameError != nil {
-				*data.HasFirstNameError = true
-			}
-			if signupErr.LastNameError != nil {
-				*data.HasLastNameError = true
-			}
-
-			h.renderer.Render(w, r, http.StatusBadRequest, "signup/show.gohtml", data)
+		if errors.Is(err, identityaccess.ErrAccountExists) {
+			h.flashMessager.SetErrorFlashMessage(w, r, "An account exists with this email. Try logging in or resetting your password.")
+			signupErr = &identityaccess.SignupValidationError{EmailError: err}
+		} else if !errors.As(err, &signupErr) {
+			h.renderer.ServerError(w, r, err)
 			return
 		}
 
-		h.renderer.ServerError(w, r, err)
+		data := h.NewSignupTemplateData(r, w, "/signup")
+		data.setSubmitted(req)
+		data.InitHasErrorFields()
+		data.setLengthErrors(signupErr.FirstNameError, signupErr.LastNameError, signupErr.EmailError)
+		data.EmailInUse = errors.Is(signupErr.EmailError, identityaccess.ErrAccountExists)
+
+		if signupErr.EmailError != nil {
+			*data.HasEmailError = true
+		}
+		if signupErr.PasswordError != nil {
+			data.HasPasswordError = new(true)
+		}
+		if signupErr.FirstNameError != nil {
+			*data.HasFirstNameError = true
+		}
+		if signupErr.LastNameError != nil {
+			*data.HasLastNameError = true
+		}
+
+		h.renderer.Render(w, r, http.StatusBadRequest, "signup/show.gohtml", data)
 		return
 	}
 

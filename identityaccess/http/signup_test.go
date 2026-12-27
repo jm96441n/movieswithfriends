@@ -7,6 +7,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"net/url"
+	"slices"
 	"strings"
 	"testing"
 
@@ -144,6 +145,68 @@ func TestSignUpHandler_FieldLengths(t *testing.T) {
 			testhelpers.Ok(t, err, "failed to get the new profile")
 			testhelpers.Equals(t, form.Get("firstName"), got.FirstName)
 			testhelpers.Equals(t, form.Get("lastName"), got.LastName)
+		})
+	}
+}
+
+func TestSignUpHandler_RejectedFormKeepsValues(t *testing.T) {
+	t.Parallel()
+
+	const (
+		accountExists = "An account exists with this email. Try logging in or resetting your password."
+		inUse         = "This email address is already in use"
+	)
+
+	env := newProfileEditEnv(t, "identityaccess_http_signup_values_schema")
+	handlers := env.newHandlers(t, slog.New(slog.DiscardHandler))
+	env.createProfile(t, "taken@example.com")
+
+	// Signups have a time limit and hashing is slow, so they run one at a time to not slow each other down.
+	for name, tc := range map[string]struct {
+		firstName, lastName, email, password string
+		wantInvalid                          []string
+		wantInUse                            bool
+	}{
+		"weak password": {
+			firstName: "Jane", lastName: `O'Doe "JD" <b>`, email: "jane@example.com", password: "weak-secret",
+			wantInvalid: []string{"password"},
+		},
+		"missing first name": {
+			lastName: "Doe", email: "jane@example.com", password: "1Password",
+			wantInvalid: []string{"firstName"},
+		},
+		"too long last name": {
+			firstName: "Jane", lastName: strings.Repeat("a", 101), email: "jane@example.com", password: "1Password",
+			wantInvalid: []string{"lastName"},
+		},
+		"email in use": {
+			firstName: "Jane", lastName: "Doe", email: "Taken@example.com", password: "1Password",
+			wantInvalid: []string{"email"}, wantInUse: true,
+		},
+	} {
+		t.Run(name, func(t *testing.T) {
+			form := url.Values{"firstName": {tc.firstName}, "lastName": {tc.lastName}, "email": {tc.email}, "password": {tc.password}}
+			req := httptest.NewRequest(http.MethodPost, "/signup", strings.NewReader(form.Encode()))
+			req.Header.Set("Content-Type", "application/x-www-form-urlencoded")
+			rec := httptest.NewRecorder()
+			handlers.SignUpHandler(rec, req)
+
+			testhelpers.Equals(t, http.StatusBadRequest, rec.Code)
+			body := rec.Body.String()
+			testhelpers.Equals(t, tc.wantInUse, strings.Contains(body, accountExists))
+			testhelpers.Equals(t, tc.wantInUse, strings.Contains(body, inUse))
+			testhelpers.Assert(t, !strings.Contains(body, tc.password), "expected the password not to be echoed")
+
+			inputs := parseInputs(body)
+			for _, field := range []string{"firstName", "lastName", "email", "password"} {
+				want := form.Get(field)
+				if field == "password" {
+					want = ""
+				}
+				testhelpers.Equals(t, want, inputs[field]["value"])
+				invalid := slices.Contains(strings.Fields(inputs[field]["class"]), "is-invalid")
+				testhelpers.Equals(t, slices.Contains(tc.wantInvalid, field), invalid)
+			}
 		})
 	}
 }

@@ -33,6 +33,7 @@
                     class="form-control {{ isInvalidClass .HasFirstNameError }}"
                     id="firstName"
                     {{ fieldAria .HasFirstNameError "firstNameFeedback" }}
+                    value="{{ .FirstName }}"
                     maxlength="{{ .MaxNameLength }}"
                     required
                   />
@@ -52,6 +53,7 @@
                     class="form-control {{ isInvalidClass .HasLastNameError }}"
                     id="lastName"
                     {{ fieldAria .HasLastNameError "lastNameFeedback" }}
+                    value="{{ .LastName }}"
                     maxlength="{{ .MaxNameLength }}"
                     required
                   />
@@ -74,11 +76,14 @@
                   class="form-control {{ isInvalidClass .HasEmailError }}"
                   id="email"
                   {{ fieldAria .HasEmailError "emailFeedback" }}
+                  value="{{ .Email }}"
                   required
                 />
                 <div id="emailFeedback" class="invalid-feedback">
                   {{ if .EmailTooLong }}
                     Email must be {{ .MaxEmailLength }} characters or fewer
+                  {{ else if .EmailInUse }}
+                    This email address is already in use
                   {{ else }}
                     Email is required
                   {{ end }}
