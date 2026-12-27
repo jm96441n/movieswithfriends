@@ -120,6 +120,10 @@ func (p *Profile) Update(ctx context.Context, logger *slog.Logger, req ProfileUp
 	defer span.End()
 	err := p.validateUpdateRequest(ctx, req)
 	if err != nil {
+		var editErr *ProfileEditValidationError
+		if !errors.As(err, &editErr) {
+			logger.ErrorContext(ctx, "error validating profile update", slog.Any("error", err), slog.Int("profileID", p.ID))
+		}
 		return err
 	}
 
@@ -230,8 +234,12 @@ func (p *Profile) verifyCurrentPassword(password string) error {
 	if errors.Is(err, bcrypt.ErrMismatchedHashAndPassword) {
 		return ErrCurrentPasswordIncorrect
 	}
-	if err != nil {
+	if errors.Is(err, bcrypt.ErrHashTooShort) {
 		return fmt.Errorf("failed to verify current password: %w", err)
+	}
+	if err != nil {
+		// Other bcrypt errors quote parts of the stored value, so only the type is safe to log.
+		return fmt.Errorf("failed to verify current password: stored hash is malformed (%T)", err)
 	}
 
 	return nil

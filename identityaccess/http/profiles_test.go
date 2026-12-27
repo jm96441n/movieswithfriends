@@ -1,9 +1,11 @@
 package http_test
 
 import (
+	"bytes"
 	"context"
 	"html"
 	"log/slog"
+	"maps"
 	"net/http"
 	"net/http/httptest"
 	"net/url"
@@ -13,6 +15,8 @@ import (
 	"testing"
 	"testing/fstest"
 
+	"github.com/gorilla/sessions"
+	"github.com/jackc/pgx/v5/pgxpool"
 	"github.com/jm96441n/movieswithfriends/identityaccess"
 	identityaccesshttp "github.com/jm96441n/movieswithfriends/identityaccess/http"
 	"github.com/jm96441n/movieswithfriends/identityaccess/store"
@@ -40,67 +44,86 @@ func parseInputs(body string) map[string]map[string]string {
 	return inputs
 }
 
-func TestProfileEditHandler_ValidationErrors(t *testing.T) {
-	t.Parallel()
+const profileEditPassword = "0ldPassword"
 
-	const (
-		password   = "0ldPassword"
-		editErrMsg = "There was an error editing your profile, please try again"
-	)
+// profileEditEnv submits profile edits to handlers backed by a real database.
+type profileEditEnv struct {
+	connPool     *pgxpool.Pool
+	profileSvc   *identityaccess.ProfileService
+	cookieStore  *sessions.CookieStore
+	sessionStore *web.SessionAccessor
+	loader       *web.Loader
+}
 
-	ctx := context.Background()
-	logger := slog.New(slog.DiscardHandler)
-	schemaName := "identityaccess_http_profile_edit_schema"
-	connPool := testhelpers.SetupConnPool(ctx, t, schemaName)
+func newProfileEditEnv(t *testing.T, schemaName string) *profileEditEnv {
+	t.Helper()
+
+	connPool := testhelpers.SetupConnPool(context.Background(), t, schemaName)
 	t.Cleanup(connPool.Close)
 
-	profileSvc := identityaccess.NewProfileService(store.NewProfileRepository(connPool))
-
 	cookieStore := web.NewCookieStore([]byte("test-key"))
-	sessionStore := web.NewSessionAccessor(cookieStore, logger)
 	loader, err := web.NewLoader(fstest.MapFS{"manifest.json": {Data: []byte("{}")}}, "manifest.json")
 	testhelpers.Ok(t, err, "failed to create asset loader")
 
+	return &profileEditEnv{
+		connPool:     connPool,
+		profileSvc:   identityaccess.NewProfileService(store.NewProfileRepository(connPool)),
+		cookieStore:  cookieStore,
+		sessionStore: web.NewSessionAccessor(cookieStore, slog.New(slog.DiscardHandler)),
+		loader:       loader,
+	}
+}
+
+func (e *profileEditEnv) createProfile(t *testing.T, email string) identityaccess.Profile {
+	t.Helper()
+
+	created, err := e.profileSvc.CreateProfile(context.Background(), slog.New(slog.DiscardHandler), identityaccess.SignupReq{
+		Email: email, Password: profileEditPassword, FirstName: "Jane", LastName: "Doe",
+	})
+	testhelpers.Ok(t, err, "failed to create profile")
+	return created
+}
+
+// submit posts the form as the given profile, with everything that handles the request logging to logger.
+func (e *profileEditEnv) submit(t *testing.T, logger *slog.Logger, profileID int, form url.Values) *httptest.ResponseRecorder {
+	t.Helper()
+
 	handlers := identityaccesshttp.NewHandlers(
-		web.NewRenderer(logger, sessionStore, loader),
-		web.NewFlashMessager(logger, cookieStore),
-		sessionStore,
-		web.NewBaseTemplateDataFactory(sessionStore),
-		profileSvc,
+		web.NewRenderer(logger, e.sessionStore, e.loader),
+		web.NewFlashMessager(logger, e.cookieStore),
+		e.sessionStore,
+		web.NewBaseTemplateDataFactory(e.sessionStore),
+		e.profileSvc,
 		nil,
 		nil,
 		nil,
 		logger,
 	)
 
-	createProfile := func(t *testing.T, email string) int {
-		t.Helper()
+	loginRec := httptest.NewRecorder()
+	loginReq := httptest.NewRequest(http.MethodGet, "/login", nil)
+	err := e.sessionStore.SetProfileSessionValues(context.Background(), loginRec, loginReq, 0, profileID, "", "")
+	testhelpers.Ok(t, err, "failed to create session")
 
-		created, err := profileSvc.CreateProfile(ctx, logger, identityaccess.SignupReq{
-			Email: email, Password: password, FirstName: "Jane", LastName: "Doe",
-		})
-		testhelpers.Ok(t, err, "failed to create profile")
-		return created.ID
+	req := httptest.NewRequest(http.MethodPost, "/profile", strings.NewReader(form.Encode()))
+	req.Header.Set("Content-Type", "application/x-www-form-urlencoded")
+	for _, c := range loginRec.Result().Cookies() {
+		req.AddCookie(c)
 	}
 
-	submit := func(t *testing.T, profileID int, form url.Values) *httptest.ResponseRecorder {
-		t.Helper()
+	rec := httptest.NewRecorder()
+	handlers.ProfileEditHandler(rec, req)
+	return rec
+}
 
-		loginRec := httptest.NewRecorder()
-		loginReq := httptest.NewRequest(http.MethodGet, "/login", nil)
-		err := sessionStore.SetProfileSessionValues(ctx, loginRec, loginReq, 0, profileID, "", "")
-		testhelpers.Ok(t, err, "failed to create session")
+func TestProfileEditHandler_ValidationErrors(t *testing.T) {
+	t.Parallel()
 
-		req := httptest.NewRequest(http.MethodPost, "/profile", strings.NewReader(form.Encode()))
-		req.Header.Set("Content-Type", "application/x-www-form-urlencoded")
-		for _, c := range loginRec.Result().Cookies() {
-			req.AddCookie(c)
-		}
+	const editErrMsg = "There was an error editing your profile, please try again"
 
-		rec := httptest.NewRecorder()
-		handlers.ProfileEditHandler(rec, req)
-		return rec
-	}
+	ctx := context.Background()
+	logger := slog.New(slog.DiscardHandler)
+	env := newProfileEditEnv(t, "identityaccess_http_profile_edit_schema")
 
 	assertFormRejected := func(t *testing.T, rec *httptest.ResponseRecorder) {
 		t.Helper()
@@ -132,7 +155,7 @@ func TestProfileEditHandler_ValidationErrors(t *testing.T) {
 		"wrong current password keeps the edits and a retry saves them": func(t *testing.T) {
 			t.Parallel()
 
-			profileID := createProfile(t, "jane@example.com")
+			profileID := env.createProfile(t, "jane@example.com").ID
 			form := url.Values{
 				"firstName":       {"Janet"},
 				"lastName":        {"O'Doe"},
@@ -142,7 +165,7 @@ func TestProfileEditHandler_ValidationErrors(t *testing.T) {
 				"confirmPassword": {"confirm-secret"},
 			}
 
-			rec := submit(t, profileID, form)
+			rec := env.submit(t, logger, profileID, form)
 			assertFormRejected(t, rec)
 
 			body := rec.Body.String()
@@ -162,14 +185,14 @@ func TestProfileEditHandler_ValidationErrors(t *testing.T) {
 			for _, name := range []string{"firstName", "lastName", "email", "newPassword", "confirmPassword"} {
 				retry.Set(name, inputs[name]["value"])
 			}
-			retry.Set("currentPassword", password)
+			retry.Set("currentPassword", profileEditPassword)
 
-			rec = submit(t, profileID, retry)
+			rec = env.submit(t, logger, profileID, retry)
 			if rec.Code != http.StatusSeeOther {
 				t.Fatalf("expected status %d, got %d", http.StatusSeeOther, rec.Code)
 			}
 
-			got, err := profileSvc.GetProfileByID(ctx, profileID)
+			got, err := env.profileSvc.GetProfileByID(ctx, profileID)
 			testhelpers.Ok(t, err, "failed to get profile")
 			testhelpers.Equals(t, "janet@example.com", got.Account.Email)
 			testhelpers.Equals(t, "Janet", got.FirstName)
@@ -178,13 +201,13 @@ func TestProfileEditHandler_ValidationErrors(t *testing.T) {
 		"cleared required fields stay empty and are marked invalid": func(t *testing.T) {
 			t.Parallel()
 
-			profileID := createProfile(t, "john@example.com")
+			profileID := env.createProfile(t, "john@example.com").ID
 
-			rec := submit(t, profileID, url.Values{
+			rec := env.submit(t, logger, profileID, url.Values{
 				"firstName":       {""},
 				"lastName":        {"Smith"},
 				"email":           {""},
-				"currentPassword": {password},
+				"currentPassword": {profileEditPassword},
 			})
 			assertFormRejected(t, rec)
 
@@ -197,5 +220,82 @@ func TestProfileEditHandler_ValidationErrors(t *testing.T) {
 
 	for name, test := range tests {
 		t.Run(name, test)
+	}
+}
+
+func TestProfileEditHandler_UpdateErrorStatus(t *testing.T) {
+	t.Parallel()
+
+	ctx := context.Background()
+	env := newProfileEditEnv(t, "identityaccess_http_profile_edit_status_schema")
+	env.createProfile(t, "taken@example.com")
+
+	_, err := env.connPool.Exec(ctx, `alter table profiles add constraint reject_name check (first_name <> 'Rejected')`)
+	testhelpers.Ok(t, err, "failed to add the failing constraint")
+
+	tooLong := strings.Repeat("aB3", 25)
+
+	tests := map[string]struct {
+		storedPassword string
+		form           url.Values
+		wantStatus     int
+		wantErrorLogs  int
+	}{
+		"malformed stored password": {
+			storedPassword: "not-a-bcrypt-hash",
+			form:           url.Values{"email": {"changed@example.com"}, "currentPassword": {profileEditPassword}},
+			wantStatus:     http.StatusInternalServerError,
+			wantErrorLogs:  1,
+		},
+		"database failure": {
+			form:          url.Values{"firstName": {"Rejected"}},
+			wantStatus:    http.StatusInternalServerError,
+			wantErrorLogs: 1,
+		},
+		"wrong current password": {
+			form:       url.Values{"email": {"changed@example.com"}, "currentPassword": {"wrong"}},
+			wantStatus: http.StatusBadRequest,
+		},
+		"email of another account": {
+			form:          url.Values{"email": {"taken@example.com"}, "currentPassword": {profileEditPassword}},
+			wantStatus:    http.StatusBadRequest,
+			wantErrorLogs: 1,
+		},
+		"new password too long for bcrypt": {
+			form: url.Values{
+				"currentPassword": {profileEditPassword}, "newPassword": {tooLong}, "confirmPassword": {tooLong},
+			},
+			wantStatus:    http.StatusBadRequest,
+			wantErrorLogs: 1,
+		},
+	}
+
+	for name, tc := range tests {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+
+			email := strings.ReplaceAll(name, " ", "-") + "@example.com"
+			profile := env.createProfile(t, email)
+			if tc.storedPassword != "" {
+				_, err := env.connPool.Exec(ctx, `update accounts set password = $1 where id_account = $2`, tc.storedPassword, profile.Account.ID)
+				testhelpers.Ok(t, err, "failed to corrupt the stored password")
+			}
+
+			form := url.Values{"firstName": {"Jane"}, "lastName": {"Doe"}, "email": {email}}
+			maps.Copy(form, tc.form)
+
+			var buf bytes.Buffer
+			rec := env.submit(t, slog.New(slog.NewJSONHandler(&buf, nil)), profile.ID, form)
+
+			if rec.Code != tc.wantStatus {
+				t.Errorf("expected status %d, got %d", tc.wantStatus, rec.Code)
+			}
+			if _, ok := parseInputs(rec.Body.String())["currentPassword"]; !ok {
+				t.Error("expected the edit form to be rendered")
+			}
+			if got := strings.Count(buf.String(), `"level":"ERROR"`); got != tc.wantErrorLogs {
+				t.Errorf("expected %d error records, got %d: %s", tc.wantErrorLogs, got, buf.String())
+			}
+		})
 	}
 }

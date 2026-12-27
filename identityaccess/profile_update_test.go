@@ -1,9 +1,12 @@
 package identityaccess_test
 
 import (
+	"bytes"
 	"context"
+	"encoding/json"
 	"errors"
 	"log/slog"
+	"strings"
 	"testing"
 
 	"github.com/jm96441n/movieswithfriends/identityaccess"
@@ -95,6 +98,88 @@ func TestProfileUpdate(t *testing.T) {
 			testhelpers.Ok(t, err, "expected credentials to authenticate")
 			if got.FirstName != wantName {
 				t.Errorf("expected first name %q, got %q", wantName, got.FirstName)
+			}
+		})
+	}
+}
+
+func TestProfileUpdate_MalformedStoredPassword(t *testing.T) {
+	t.Parallel()
+
+	const (
+		schemaName  = "profile_update_malformed_password_schema"
+		current     = "0ldPassword"
+		newPassword = "1NewPassword"
+	)
+
+	ctx := context.Background()
+	connPool := testhelpers.SetupConnPool(ctx, t, schemaName)
+	t.Cleanup(connPool.Close)
+	svc := identityaccess.NewProfileService(store.NewProfileRepository(connPool))
+
+	// bcrypt reports each of these with a different error, some of which quote the stored value.
+	tests := map[string]struct {
+		stored string
+		// leak is the text bcrypt's own error would add to the log.
+		leak string
+	}{
+		"short":               {stored: "plaintext-secret", leak: "plaintext-secret"},
+		"long without prefix": {stored: strings.Repeat("Zq", 35), leak: "'Z'"},
+		"unsupported version": {stored: "$9a$10$" + strings.Repeat("Zq", 27), leak: "'9'"},
+		"non-numeric cost":    {stored: "$2a$Zq$" + strings.Repeat("Zq", 27), leak: "Zq"},
+		"cost out of range":   {stored: "$2a$99$" + strings.Repeat("Zq", 27), leak: "cost 99"},
+	}
+
+	for name, tc := range tests {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+
+			created, err := svc.CreateProfile(ctx, slog.New(slog.DiscardHandler), identityaccess.SignupReq{
+				Email: strings.ReplaceAll(name, " ", "-") + "@example.com", Password: current, FirstName: "Jane", LastName: "Doe",
+			})
+			testhelpers.Ok(t, err, "failed to create profile")
+			_, err = connPool.Exec(ctx, `update accounts set password = $1 where id_account = $2`, tc.stored, created.Account.ID)
+			testhelpers.Ok(t, err, "failed to corrupt the stored password")
+			profile, err := svc.GetProfileByID(ctx, created.ID)
+			testhelpers.Ok(t, err, "failed to get profile")
+
+			var buf bytes.Buffer
+			logger := slog.New(slog.NewJSONHandler(&buf, &slog.HandlerOptions{Level: slog.LevelDebug}))
+			err = profile.Update(ctx, logger, identityaccess.ProfileUpdateReq{
+				FirstName:               "Jane",
+				LastName:                "Doe",
+				Email:                   "changed-" + profile.Account.Email,
+				CurrentPassword:         current,
+				NewPassword:             newPassword,
+				NewPasswordConfirmation: newPassword,
+			})
+			if err == nil {
+				t.Fatal("expected an error")
+			}
+			var editErr *identityaccess.ProfileEditValidationError
+			if errors.As(err, &editErr) {
+				t.Fatalf("expected an unexpected error, got validation error %v", err)
+			}
+
+			var errorRecords []map[string]any
+			for line := range strings.Lines(buf.String()) {
+				var record map[string]any
+				testhelpers.Ok(t, json.Unmarshal([]byte(line), &record), "failed to parse log line")
+				if record["level"] == slog.LevelError.String() {
+					errorRecords = append(errorRecords, record)
+				}
+			}
+			if len(errorRecords) != 1 {
+				t.Fatalf("expected exactly one error record, got %d: %s", len(errorRecords), buf.String())
+			}
+			if got := errorRecords[0]["profileID"]; got != float64(profile.ID) {
+				t.Errorf("expected profileID %d, got %v", profile.ID, got)
+			}
+
+			for _, secret := range []string{current, newPassword, tc.stored, tc.leak} {
+				if strings.Contains(buf.String(), secret) {
+					t.Errorf("log output contains %q: %s", secret, buf.String())
+				}
 			}
 		})
 	}

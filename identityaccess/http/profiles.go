@@ -10,6 +10,7 @@ import (
 	"github.com/jm96441n/movieswithfriends/identityaccess/services"
 	"github.com/jm96441n/movieswithfriends/identityaccess/store"
 	"github.com/jm96441n/movieswithfriends/metrics"
+	"golang.org/x/crypto/bcrypt"
 )
 
 // ProfileShowHandler displays the user's profile page with their parties and watch history.
@@ -117,7 +118,15 @@ func (h *Handlers) ProfileEditHandler(w http.ResponseWriter, r *http.Request) {
 		templateData := h.NewProfilesTemplateData(r, w, "/profile")
 		templateData.SetProfile(profile)
 
+		// Update has already logged unexpected errors, so only the status is chosen here.
+		status := http.StatusInternalServerError
+		if errors.Is(err, store.ErrDuplicateEmailAddress) || errors.Is(err, bcrypt.ErrPasswordTooLong) {
+			status = http.StatusBadRequest
+		}
+
 		if errors.As(err, &editErr) {
+			status = http.StatusBadRequest
+
 			// Keep the submitted values in the form so the user only has to fix the invalid fields.
 			submitted := *profile
 			submitted.FirstName = req.FirstName
@@ -149,7 +158,7 @@ func (h *Handlers) ProfileEditHandler(w http.ResponseWriter, r *http.Request) {
 			}
 		}
 
-		h.renderer.Render(w, r, http.StatusBadRequest, "profiles/edit.gohtml", templateData)
+		h.renderer.Render(w, r, status, "profiles/edit.gohtml", templateData)
 		return
 
 	}
