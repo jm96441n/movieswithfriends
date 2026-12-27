@@ -2,10 +2,15 @@ package web
 
 import (
 	"io/fs"
+	"log/slog"
 	"net/http"
+	"strings"
 
 	"go.opentelemetry.io/contrib/instrumentation/net/http/otelhttp"
 )
+
+// maxLoggedValueLength caps, in bytes, the values of rejected requests that are logged, because clients choose them.
+const maxLoggedValueLength = 256
 
 type Route struct {
 	Path               string
@@ -23,7 +28,7 @@ type AuthMiddlewares interface {
 }
 
 // Routes builds the app handler. It serves assets under /dist/ and the routes of each registerer.
-func Routes(assets fs.FS, authMiddlewares AuthMiddlewares, registerers ...routeRegisterer) http.Handler {
+func Routes(logger *slog.Logger, assets fs.FS, authMiddlewares AuthMiddlewares, registerers ...routeRegisterer) http.Handler {
 	router := http.NewServeMux()
 
 	authenticatorMW := authMiddlewares.AuthenticateMiddleware()
@@ -47,7 +52,35 @@ func Routes(assets fs.FS, authMiddlewares AuthMiddlewares, registerers ...routeR
 	}
 
 	// Rejects state-changing requests that browsers report as coming from another origin.
-	return http.NewCrossOriginProtection().Handler(router)
+	return newCrossOriginProtection(logger).Handler(router)
+}
+
+// newCrossOriginProtection responds to rejected requests like the default does, but also logs them.
+func newCrossOriginProtection(logger *slog.Logger) *http.CrossOriginProtection {
+	protection := http.NewCrossOriginProtection()
+	protection.SetDenyHandler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		// The deny handler is not told the reason, so check again to get it.
+		msg := http.StatusText(http.StatusForbidden)
+		if err := protection.Check(r); err != nil {
+			msg = err.Error()
+		}
+
+		logger.WarnContext(r.Context(), "rejected cross-origin request",
+			slog.String("reason", msg),
+			slog.String("method", loggableValue(r.Method)),
+			slog.String("path", loggableValue(r.URL.Path)),
+			slog.String("origin", loggableValue(r.Header.Get("Origin"))),
+			slog.String("secFetchSite", loggableValue(r.Header.Get("Sec-Fetch-Site"))),
+		)
+		http.Error(w, msg, http.StatusForbidden)
+	}))
+
+	return protection
+}
+
+// loggableValue shortens a value that the client chose. It also replaces invalid UTF-8, which log exporters may refuse.
+func loggableValue(value string) string {
+	return strings.ToValidUTF8(value[:min(len(value), maxLoggedValueLength)], "?")
 }
 
 // cacheFingerprinted lets browsers keep assets forever, because a changed asset gets a new name. The manifest is the only

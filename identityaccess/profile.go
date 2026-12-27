@@ -135,11 +135,13 @@ func hashPassword(password string) ([]byte, error) {
 func (p *Profile) Update(ctx context.Context, logger *slog.Logger, req ProfileUpdateReq) error {
 	ctx, span, _ := metrics.SpanFromContext(ctx, "profile.Update")
 	defer span.End()
+	logger = logger.With(slog.Int("profileID", p.ID))
+
 	err := p.validateUpdateRequest(ctx, req)
 	if err != nil {
 		var editErr *ProfileEditValidationError
 		if !errors.As(err, &editErr) {
-			logger.ErrorContext(ctx, "error validating profile update", slog.Any("error", err), slog.Int("profileID", p.ID))
+			logger.ErrorContext(ctx, "error validating profile update", slog.Any("error", err))
 		}
 		return err
 	}
@@ -158,6 +160,10 @@ func (p *Profile) Update(ctx context.Context, logger *slog.Logger, req ProfileUp
 	if req.NewPassword != "" {
 		pw, err := hashPassword(req.NewPassword)
 		if err != nil {
+			if errors.Is(err, bcrypt.ErrPasswordTooLong) {
+				logger.DebugContext(ctx, "new password is too long")
+				return err
+			}
 			logger.ErrorContext(ctx, "error hashing password", slog.Any("error", err))
 			return err
 		}

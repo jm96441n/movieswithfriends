@@ -3,6 +3,7 @@ package http_test
 import (
 	"bytes"
 	"context"
+	"fmt"
 	"html"
 	"log/slog"
 	"maps"
@@ -28,6 +29,8 @@ import (
 var (
 	inputTagRegex = regexp.MustCompile(`<input\s[^>]*>`)
 	attrRegex     = regexp.MustCompile(`([\w-]+)="([^"]*)"`)
+	// profileIDRegex matches the profile ID in a JSON log record.
+	profileIDRegex = regexp.MustCompile(`"profileID":\d+`)
 )
 
 // parseInputs returns the attributes of every named input in the page, keyed by input name.
@@ -537,6 +540,7 @@ func TestProfileEditHandler_UpdateErrorStatus(t *testing.T) {
 		form           url.Values
 		wantStatus     int
 		wantErrorLogs  int
+		wantDebugLog   string
 	}{
 		"malformed stored password": {
 			storedPassword: "not-a-bcrypt-hash",
@@ -553,13 +557,14 @@ func TestProfileEditHandler_UpdateErrorStatus(t *testing.T) {
 			wantStatus: http.StatusBadRequest,
 		},
 		"email of another account": {
-			form:       url.Values{"email": {"taken@example.com"}},
-			wantStatus: http.StatusBadRequest,
+			form:         url.Values{"email": {"taken@example.com"}},
+			wantStatus:   http.StatusBadRequest,
+			wantDebugLog: "email exists for another account",
 		},
 		"new password too long for bcrypt": {
-			form:          url.Values{"newPassword": {tooLong}, "confirmPassword": {tooLong}},
-			wantStatus:    http.StatusBadRequest,
-			wantErrorLogs: 1,
+			form:         url.Values{"newPassword": {tooLong}, "confirmPassword": {tooLong}},
+			wantStatus:   http.StatusBadRequest,
+			wantDebugLog: "new password is too long",
 		},
 	}
 
@@ -584,7 +589,7 @@ func TestProfileEditHandler_UpdateErrorStatus(t *testing.T) {
 			maps.Copy(form, tc.form)
 
 			var buf bytes.Buffer
-			rec := env.submit(t, slog.New(slog.NewJSONHandler(&buf, nil)), profile.ID, form)
+			rec := env.submit(t, slog.New(slog.NewJSONHandler(&buf, &slog.HandlerOptions{Level: slog.LevelDebug})), profile.ID, form)
 
 			if rec.Code != tc.wantStatus {
 				t.Errorf("expected status %d, got %d", tc.wantStatus, rec.Code)
@@ -606,8 +611,25 @@ func TestProfileEditHandler_UpdateErrorStatus(t *testing.T) {
 				}
 			}
 
-			if got := strings.Count(buf.String(), `"level":"ERROR"`); got != tc.wantErrorLogs {
-				t.Errorf("expected %d error records, got %d: %s", tc.wantErrorLogs, got, buf.String())
+			errorLogs := 0
+			for line := range strings.Lines(buf.String()) {
+				if !strings.Contains(line, `"level":"ERROR"`) {
+					continue
+				}
+				errorLogs++
+				testhelpers.Equals(t, []string{fmt.Sprintf(`"profileID":%d`, profile.ID)}, profileIDRegex.FindAllString(line, -1))
+			}
+			if errorLogs != tc.wantErrorLogs {
+				t.Errorf("expected %d error records, got %d: %s", tc.wantErrorLogs, errorLogs, buf.String())
+			}
+			if tc.wantDebugLog != "" {
+				want := fmt.Sprintf(`"level":"DEBUG","msg":%q,"handler":"ProfileEditHandler","profileID":%d}`, tc.wantDebugLog, profile.ID)
+				testhelpers.Assert(t, strings.Contains(buf.String(), want), "expected a record with %s, got %s", want, buf.String())
+			}
+			for _, field := range []string{"email", "currentPassword", "newPassword"} {
+				if value := form.Get(field); value != "" && strings.Contains(buf.String(), value) {
+					t.Errorf("expected the submitted %s not to be logged, got %s", field, buf.String())
+				}
 			}
 		})
 	}

@@ -1,11 +1,16 @@
 package web_test
 
 import (
+	"bytes"
+	"encoding/json"
+	"log/slog"
 	"net/http"
 	"net/http/httptest"
+	"strings"
 	"testing"
 	"testing/fstest"
 
+	"github.com/jm96441n/movieswithfriends/testhelpers"
 	"github.com/jm96441n/movieswithfriends/web"
 )
 
@@ -45,13 +50,14 @@ func TestRoutes_CrossOriginProtection(t *testing.T) {
 		"cross-site navigation to get is allowed": {http.MethodGet, map[string]string{"Sec-Fetch-Site": "cross-site"}, http.StatusOK},
 	}
 
-	handler := web.Routes(fstest.MapFS{}, passthroughMiddlewares{}, profileRoutes{})
-
 	for name, tc := range tests {
 		t.Run(name, func(t *testing.T) {
 			t.Parallel()
 
-			req := httptest.NewRequest(tc.method, "http://example.com/profile", nil)
+			var buf bytes.Buffer
+			handler := web.Routes(slog.New(slog.NewJSONHandler(&buf, nil)), fstest.MapFS{}, passthroughMiddlewares{}, profileRoutes{})
+
+			req := httptest.NewRequest(tc.method, "http://example.com/profile?token=secret", nil)
 			for k, v := range tc.headers {
 				req.Header.Set(k, v)
 			}
@@ -61,15 +67,62 @@ func TestRoutes_CrossOriginProtection(t *testing.T) {
 			if rec.Code != tc.want {
 				t.Errorf("expected status %d, got %d", tc.want, rec.Code)
 			}
+
+			if tc.want != http.StatusForbidden {
+				testhelpers.Equals(t, "", buf.String())
+				return
+			}
+			testhelpers.Equals(t, map[string]string{
+				"level":        "WARN",
+				"msg":          "rejected cross-origin request",
+				"reason":       strings.TrimSpace(rec.Body.String()),
+				"method":       tc.method,
+				"path":         "/profile",
+				"origin":       tc.headers["Origin"],
+				"secFetchSite": tc.headers["Sec-Fetch-Site"],
+			}, parseLogRecord(t, buf.Bytes()))
 		})
 	}
+}
+
+// parseLogRecord returns the only record in the log, without its time.
+func parseLogRecord(t *testing.T, log []byte) map[string]string {
+	t.Helper()
+
+	var record map[string]string
+	if err := json.Unmarshal(log, &record); err != nil {
+		t.Fatalf("expected one log record, got %q: %v", log, err)
+	}
+	delete(record, "time")
+	return record
+}
+
+func TestRoutes_CrossOriginLogLimitsValues(t *testing.T) {
+	t.Parallel()
+
+	var buf bytes.Buffer
+	handler := web.Routes(slog.New(slog.NewJSONHandler(&buf, nil)), fstest.MapFS{}, passthroughMiddlewares{}, profileRoutes{})
+
+	long := strings.Repeat("A", 1000)
+	req := httptest.NewRequest(long, "http://example.com/%ff"+long, nil)
+	req.Header.Set("Origin", "https://"+long)
+	req.Header.Set("Sec-Fetch-Site", long)
+	rec := httptest.NewRecorder()
+	handler.ServeHTTP(rec, req)
+
+	testhelpers.Equals(t, http.StatusForbidden, rec.Code)
+	record := parseLogRecord(t, buf.Bytes())
+	testhelpers.Equals(t, long[:256], record["method"])
+	testhelpers.Equals(t, "/?"+long[:254], record["path"])
+	testhelpers.Equals(t, "https://"+long[:248], record["origin"])
+	testhelpers.Equals(t, long[:256], record["secFetchSite"])
 }
 
 func TestRoutes_ServesAssets(t *testing.T) {
 	t.Parallel()
 
 	assets := fstest.MapFS{"app.js": {Data: []byte("console.log('hi')")}}
-	handler := web.Routes(assets, passthroughMiddlewares{})
+	handler := web.Routes(slog.New(slog.DiscardHandler), assets, passthroughMiddlewares{})
 
 	rec := httptest.NewRecorder()
 	handler.ServeHTTP(rec, httptest.NewRequest(http.MethodGet, "/dist/app.js", nil))
@@ -109,7 +162,7 @@ func TestRoutes_AssetCaching(t *testing.T) {
 		"js/main-7b066d7c.js": {Data: []byte("app()")},
 		"manifest.json":       {Data: []byte("{}")},
 	}
-	handler := web.Routes(assets, passthroughMiddlewares{})
+	handler := web.Routes(slog.New(slog.DiscardHandler), assets, passthroughMiddlewares{})
 
 	tests := map[string]struct {
 		path       string
