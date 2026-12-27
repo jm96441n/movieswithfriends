@@ -2,8 +2,10 @@ package store_test
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
+	"log/slog"
 	"sync"
 	"testing"
 	"time"
@@ -478,4 +480,52 @@ func countStatus(statuses map[int]store.WatchStatusEnum, status store.WatchStatu
 		}
 	}
 	return n
+}
+
+func TestGetMoviesForParty_Details(t *testing.T) {
+	t.Parallel()
+
+	ctx := context.Background()
+	schemaName := baseSchemaName + "_movies_for_party_details_schema"
+	connPool := testhelpers.SetupConnPool(ctx, t, schemaName)
+	t.Cleanup(func() { testhelpers.CleanupAndResetDB(ctx, t, connPool, schemaName) })
+	repo := store.NewPartyRepository(connPool)
+	idProfile := seedProfile(ctx, t, connPool)
+	idParty := seedParty(ctx, t, connPool, "test-party", "abcdef")
+
+	complete := seedPartyMovie(ctx, t, connPool, idParty, idProfile, store.WatchStatusSelected)
+	_, err := connPool.Exec(ctx, `update movies set runtime = 170, release_date = '1995-12-15', tagline = 'A Los Angeles crime saga',
+		trailer_url = 'https://www.youtube.com/watch?v=heat', genres = '{Crime,Drama}' where id_movie = $1`, complete)
+	testhelpers.Ok(t, err, "failed to set details")
+	nulls := seedPartyMovie(ctx, t, connPool, idParty, idProfile, store.WatchStatusUnwatched)
+	// This is how a movie is saved when TMDB does not know its details.
+	empty, err := store.NewMoviesRepository(connPool).CreateMovie(ctx, store.CreateMovieParams{Title: "Empty", Genres: []string{}})
+	testhelpers.Ok(t, err, "failed to create movie")
+	testhelpers.Ok(t, repo.CreatePartyMovie(ctx, idParty, empty, idProfile), "failed to add movie")
+
+	type details struct {
+		ID          int      `json:"id_movie"`
+		Runtime     *int     `json:"runtime"`
+		ReleaseDate *string  `json:"release_date"`
+		Tagline     string   `json:"tagline"`
+		TrailerURL  *string  `json:"trailer_url"`
+		Genres      []string `json:"genres"`
+	}
+	got := map[int]details{}
+	err = repo.GetMoviesForParty(ctx, slog.New(slog.DiscardHandler), idParty, 0, func(_ store.WatchStatusEnum, movieJSON []byte) error {
+		var movies []details
+		err := json.Unmarshal(movieJSON, &movies)
+		for _, m := range movies {
+			got[m.ID] = m
+		}
+		return err
+	})
+	testhelpers.Ok(t, err, "failed to get movies")
+
+	runtime, zero, date, trailer, noTrailer := 170, 0, "1995-12-15", "https://www.youtube.com/watch?v=heat", ""
+	testhelpers.Equals(t, map[int]details{
+		complete: {ID: complete, Runtime: &runtime, ReleaseDate: &date, Tagline: "A Los Angeles crime saga", TrailerURL: &trailer, Genres: []string{"Crime", "Drama"}},
+		nulls:    {ID: nulls},
+		empty:    {ID: empty, Runtime: &zero, TrailerURL: &noTrailer, Genres: []string{}},
+	}, got)
 }

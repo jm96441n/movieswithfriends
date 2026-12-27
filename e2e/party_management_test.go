@@ -25,6 +25,7 @@ func TestCreateParty(t *testing.T) {
 		"testPartyPageShowsActivity":  testPartyPageShowsActivity(ctx, connPool, page, port),
 		"testPartyPageAccess":         testPartyPageAccess(ctx, connPool, page, port),
 		"testPickMovie":               testPickMovie(ctx, connPool, page, port),
+		"testSelectedMovieDetails":    testSelectedMovieDetails(ctx, connPool, page, port),
 		"testAcceptInvitation":        testAcceptInvitation(ctx, connPool, page, port),
 		"testInviteThenSignUp":        testInviteThenSignUp(ctx, connPool, page, port),
 		"testDeclineInvitation":       testDeclineInvitation(ctx, connPool, page, port),
@@ -352,5 +353,39 @@ func testPartyPageAccess(ctx context.Context, testConn *pgxpool.Pool, page playw
 		helpers.FillInField(t, helpers.FormField{Label: "Email Address", Value: account.Email}, page)
 		helpers.Ok(t, page.GetByRole("button", playwright.PageGetByRoleOptions{Name: "Send Invite"}).Click(), "could not send the invite")
 		helpers.Ok(t, asserter.Locator(page.Locator("#invite-modal-body").GetByText(account.Email)).ToBeVisible(), "expected the pending invite")
+	}
+}
+
+func testSelectedMovieDetails(ctx context.Context, testConn *pgxpool.Pool, page playwright.Page, appPort string) func(*testing.T) {
+	return func(t *testing.T) {
+		helpers.Setup(ctx, t, testConn, page)
+		account := helpers.SeedAccountWithProfile(ctx, t, testConn, helpers.TestAccountInfo{Email: "buddy@santa.com", Password: "anotherpassword", FirstName: "Buddy", LastName: "TheElf"})
+		_, partyID := helpers.SeedPartyWithUsersAndMovies(ctx, t, testConn, helpers.PartyConfig{NumMovies: 1, CurrentAccount: account, CurrentUserOwns: true})
+		helpers.LoginAs(t, page, account)
+
+		_, err := testConn.Exec(ctx, `UPDATE party_movies SET watch_status = 'selected' WHERE id_party = $1`, partyID)
+		helpers.Ok(t, err, "failed to select the movie")
+		update := func(set string) {
+			t.Helper()
+			_, err := testConn.Exec(ctx, "UPDATE movies SET "+set)
+			helpers.Ok(t, err, "failed to update the movie")
+			_, err = page.Goto(fmt.Sprintf("http://localhost:%s/parties/%d", appPort, partyID))
+			helpers.Ok(t, err, "could not goto party page")
+			helpers.Ok(t, playwright.NewPlaywrightAssertions().Locator(page.GetByAltText("Poster of Movie 0")).ToHaveCount(1), "expected the selected movie")
+		}
+
+		asserter := playwright.NewPlaywrightAssertions()
+		details := page.Locator("#selected-movie-details")
+		trailer := page.GetByRole("link", playwright.PageGetByRoleOptions{Name: "Watch Trailer"})
+
+		update(`runtime = 170, release_date = '1995-06-15', genres = '{Crime,Drama}', tagline = 'A crime saga', trailer_url = 'https://www.youtube.com/watch?v=heat'`)
+		helpers.Ok(t, asserter.Locator(details).ToHaveText(regexp.MustCompile(`^\s*Jun \d\d, 1995\s+•\s+Crime, Drama\s+•\s+2h 50m\s*$`)), "expected all details")
+		helpers.Ok(t, asserter.Locator(page.GetByText("A crime saga")).ToBeVisible(), "expected the tagline")
+		helpers.Ok(t, asserter.Locator(trailer).ToHaveAttribute("href", "https://www.youtube.com/watch?v=heat"), "expected a link to the trailer")
+
+		update(`runtime = NULL, release_date = NULL, genres = NULL, tagline = '', trailer_url = NULL`)
+		helpers.Ok(t, asserter.Locator(details).ToHaveCount(0), "expected no details")
+		helpers.Ok(t, asserter.Locator(page.GetByText("Trailer")).ToHaveCount(0), "expected no trailer button")
+		helpers.Ok(t, asserter.Locator(page.GetByRole("button", playwright.PageGetByRoleOptions{Name: "Mark as Watched"})).ToBeVisible(), "expected the other buttons")
 	}
 }

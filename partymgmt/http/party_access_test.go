@@ -7,6 +7,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"net/url"
+	"regexp"
 	"strings"
 	"sync/atomic"
 	"testing"
@@ -391,4 +392,66 @@ func databaseState(ctx context.Context, t *testing.T, conn *pgxpool.Pool) map[st
 		state[table] = rows
 	}
 	return state
+}
+
+func TestPartyPage_SelectedMovieDetails(t *testing.T) {
+	t.Parallel()
+
+	ctx := context.Background()
+	connPool := testhelpers.SetupConnPool(ctx, t, "partymgmt_http_selected_movie_schema")
+	t.Cleanup(connPool.Close)
+	app := newPartyApp(t, connPool)
+
+	const complete = `runtime = 170, release_date = '1995-06-15', genres = '{Crime,Drama}', tagline = 'A crime saga', trailer_url = 'https://www.youtube.com/watch?v=heat'`
+	tests := map[string]struct {
+		// set is applied to a movie that has all details.
+		set string
+		// wantDetails is the line with the release date, genres and runtime, without the day of the release.
+		wantDetails              string
+		wantTagline, wantTrailer bool
+	}{
+		"complete":           {"title = title", "1995 • Crime, Drama • 2h 50m", true, true},
+		"null":               {"runtime = null, release_date = null, genres = null, tagline = '', trailer_url = null", "", false, false},
+		"empty":              {"runtime = 0, release_date = '0001-01-01', genres = '{}', tagline = '', trailer_url = ''", "", false, false},
+		"no date":            {"release_date = '0001-01-01'", "Crime, Drama • 2h 50m", true, true},
+		"no genres":          {"genres = null", "1995 • 2h 50m", true, true},
+		"no runtime":         {"runtime = null", "1995 • Crime, Drama", true, true},
+		"only the date":      {"runtime = 0, genres = '{}'", "1995", true, true},
+		"only genres":        {"runtime = 0, release_date = null", "Crime, Drama", true, true},
+		"only the runtime":   {"release_date = null, genres = null", "2h 50m", true, true},
+		"script trailer":     {"trailer_url = 'javascript:alert(1)'", "1995 • Crime, Drama • 2h 50m", true, false},
+		"mail trailer":       {"trailer_url = 'mailto:a@example.com'", "1995 • Crime, Drama • 2h 50m", true, false},
+		"relative trailer":   {"trailer_url = '/watch'", "1995 • Crime, Drama • 2h 50m", true, false},
+		"plain http trailer": {"trailer_url = 'http://example.com/heat'", "1995 • Crime, Drama • 2h 50m", true, true},
+	}
+	detailsLine := regexp.MustCompile(`(?s)id="selected-movie-details">(.*?)</p>`)
+	day := regexp.MustCompile(`^Jun \d\d, `)
+
+	for name, tc := range tests {
+		t.Run(name, func(t *testing.T) {
+			f := seedPartyFixture(ctx, t, connPool)
+			for _, set := range []string{complete, tc.set} {
+				_, err := connPool.Exec(ctx, "update movies set "+set+" where id_movie = $1", f.idSelected)
+				testhelpers.Ok(t, err, "failed to set details")
+			}
+
+			rec := app.send(f.idMember, http.MethodGet, fmt.Sprintf("/parties/%d", f.idParty), nil, false)
+			testhelpers.Equals(t, http.StatusOK, rec.Code)
+			body := rec.Body.String()
+
+			details := ""
+			if match := detailsLine.FindStringSubmatch(body); match != nil {
+				details = strings.Join(strings.Fields(match[1]), " ")
+				testhelpers.Assert(t, details != "", "expected no empty paragraph")
+			}
+			testhelpers.Equals(t, tc.wantDetails, day.ReplaceAllString(details, ""))
+			testhelpers.Equals(t, tc.wantTagline, strings.Contains(body, "A crime saga"))
+			testhelpers.Equals(t, tc.wantTrailer, strings.Contains(body, "Watch Trailer"))
+			for _, unwanted := range []string{"0h 0m", "Trailer Not Available", `<p class="mb-4"></p>`, "ZgotmplZ"} {
+				testhelpers.Assert(t, !strings.Contains(body, unwanted), "unexpected %q", unwanted)
+			}
+			testhelpers.Assert(t, strings.Contains(body, `alt="Poster of Selected `), "expected the poster to name the movie")
+			testhelpers.Assert(t, strings.Contains(body, "Unwatched "), "expected the unwatched movie")
+		})
+	}
 }

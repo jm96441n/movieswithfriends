@@ -230,12 +230,6 @@ func (rr *Renderer) templFunctions() template.FuncMap {
 		"formatDate": func(date time.Time) string {
 			return date.Format("January 2006")
 		},
-		"disableIfEmpty": func(s string) string {
-			if s == "" {
-				return "disabled"
-			}
-			return ""
-		},
 		"isInvalidClass": func(invalid *bool) string {
 			if invalid == nil {
 				return ""

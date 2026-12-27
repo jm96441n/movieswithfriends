@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"log/slog"
 	"math/rand"
+	"net/url"
 	"time"
 
 	"github.com/jm96441n/movieswithfriends/metrics"
@@ -28,14 +29,15 @@ type PartyService struct {
 	db     store.PartyRepository
 }
 
+// PartyMovie has zero values for details of the movie that are not known.
 type PartyMovie struct {
-	ID          int       `json:"id_movie"`
-	Title       string    `json:"title"`
+	ID    int    `json:"id_movie"`
+	Title string `json:"title"`
+	// ReleaseDate is formatted as YYYY-MM-DD.
 	ReleaseDate string    `json:"release_date"`
 	TrailerURL  string    `json:"trailer_url"`
 	PosterURL   string    `json:"poster_url"`
 	Runtime     int       `json:"runtime"`
-	Rating      float64   `json:"vote_average"`
 	Tagline     string    `json:"tagline"`
 	Genres      []string  `json:"genres"`
 	WatchDate   time.Time `json:"watch_date"`
@@ -287,6 +289,12 @@ func (p Party) DeclineInvite(ctx context.Context, logger *slog.Logger, watcherID
 	return declined, nil
 }
 
+// isWebURL reports whether the URL is an absolute http or https URL.
+func isWebURL(rawURL string) bool {
+	u, err := url.Parse(rawURL)
+	return err == nil && (u.Scheme == "http" || u.Scheme == "https") && u.Host != ""
+}
+
 func (p Party) GetMoviesByStatus(ctx context.Context, logger *slog.Logger) (MoviesByStatus, error) {
 	ctx, span, _ := metrics.SpanFromContext(ctx, "Party.GetMoviesByStatus")
 	defer span.End()
@@ -314,6 +322,9 @@ func (p Party) GetMoviesByStatus(ctx context.Context, logger *slog.Logger) (Movi
 			}
 			if len(selectedMovies) > 0 {
 				moviesByStatus.SelectedMovie = selectedMovies[0]
+				if !isWebURL(selectedMovies[0].TrailerURL) {
+					moviesByStatus.SelectedMovie.TrailerURL = ""
+				}
 			}
 		case store.WatchStatusWatched:
 			err := json.Unmarshal(movieJSON, &moviesByStatus.WatchedMovies)
