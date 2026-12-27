@@ -58,7 +58,10 @@ func Routes(logger *slog.Logger, assets fs.FS, authMiddlewares AuthMiddlewares, 
 	}
 
 	// Rejects state-changing requests that browsers report as coming from another origin.
-	return newCrossOriginProtection(logger).Handler(router)
+	handler := newCrossOriginProtection(logger).Handler(router)
+
+	// Compresses outside the handlers of the routes, so their telemetry records sizes before compression.
+	return compress(handler)
 }
 
 // newCrossOriginProtection responds to rejected requests like the default does, but also logs them.
