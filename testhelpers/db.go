@@ -3,6 +3,7 @@ package testhelpers
 import (
 	"context"
 	"database/sql"
+	"errors"
 	"fmt"
 	"os"
 	"path/filepath"
@@ -55,7 +56,7 @@ func SetupConnPool(ctx context.Context, t *testing.T, schemaName string) *pgxpoo
 		t.Fatal(err)
 	}
 
-	err = runMigrations(connString)
+	err = runMigrations(ctx, connString)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -86,16 +87,11 @@ func setupDBContainer(ctx context.Context, t *testing.T) {
 	})
 }
 
-func runMigrations(connString string) error {
+// runMigrations uses a goose provider because goose's package-level functions share global state, which parallel tests
+// would race on.
+func runMigrations(ctx context.Context, connString string) (err error) {
 	path, err := os.Getwd()
 	if err != nil {
-		return err
-	}
-
-	migrationPath := getMigrationPath(path)
-	goose.SetBaseFS(os.DirFS(migrationPath))
-
-	if err := goose.SetDialect("postgres"); err != nil {
 		return err
 	}
 
@@ -103,18 +99,17 @@ func runMigrations(connString string) error {
 	if err != nil {
 		return err
 	}
+	defer func() {
+		err = errors.Join(err, db.Close())
+	}()
 
-	err = goose.Up(db, ".")
+	provider, err := goose.NewProvider(goose.DialectPostgres, db, os.DirFS(getMigrationPath(path)))
 	if err != nil {
 		return err
 	}
 
-	err = db.Close()
-	if err != nil {
-		return err
-	}
-
-	return nil
+	_, err = provider.Up(ctx)
+	return err
 }
 
 // recurse up the current path until you hit the root of the module which is where the migrations are stored
