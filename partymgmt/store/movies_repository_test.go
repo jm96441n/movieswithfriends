@@ -36,3 +36,55 @@ func TestCreateMovie_LongText(t *testing.T) {
 		})
 	}
 }
+
+func TestGetMovie_NullDetails(t *testing.T) {
+	t.Parallel()
+
+	ctx := t.Context()
+	connPool := testhelpers.SetupConnPool(ctx, t, baseSchemaName+"_get_movie_null_details_schema")
+	t.Cleanup(connPool.Close)
+	repo := store.NewMoviesRepository(connPool)
+
+	budget := 60000000
+	complete := store.GetMovieResult{
+		Title: "Heat", ReleaseDate: "1995-12-15", TrailerURL: "https://www.youtube.com/watch?v=heat", Runtime: 170, Genres: []string{"Crime"}, Budget: &budget,
+	}
+	tests := map[string]struct {
+		// set is applied to a movie that has all details.
+		set string
+		// clear removes the same details from the expected result.
+		clear func(*store.GetMovieResult)
+	}{
+		"complete":     {"title = title", func(*store.GetMovieResult) {}},
+		"release date": {"release_date = null", func(res *store.GetMovieResult) { res.ReleaseDate = "" }},
+		"trailer URL":  {"trailer_url = null", func(res *store.GetMovieResult) { res.TrailerURL = "" }},
+		"runtime":      {"runtime = null", func(res *store.GetMovieResult) { res.Runtime = 0 }},
+		"genres":       {"genres = null", func(res *store.GetMovieResult) { res.Genres = nil }},
+		"budget":       {"budget = null", func(res *store.GetMovieResult) { res.Budget = nil }},
+	}
+
+	tmdbID := 0
+	for name, tc := range tests {
+		tmdbID++
+		t.Run(name, func(t *testing.T) {
+			id, err := repo.CreateMovie(ctx, store.CreateMovieParams{
+				Title: complete.Title, ReleaseDate: complete.ReleaseDate, TrailerURL: complete.TrailerURL, Runtime: complete.Runtime, Genres: complete.Genres, Budget: budget, TMDBID: tmdbID,
+			})
+			testhelpers.Ok(t, err, "failed to create movie")
+			_, err = connPool.Exec(ctx, "update movies set "+tc.set+" where id_movie = $1", id)
+			testhelpers.Ok(t, err, "failed to set details")
+
+			want := complete
+			want.ID, want.TMDBID = id, tmdbID
+			tc.clear(&want)
+
+			var got store.GetMovieResult
+			assign := func(res *store.GetMovieResult) { got = *res }
+			testhelpers.Ok(t, repo.GetMovieByID(ctx, id, assign), "failed to get movie by ID")
+			testhelpers.Equals(t, want, got)
+			got = store.GetMovieResult{}
+			testhelpers.Ok(t, repo.GetMovieByTMDBID(ctx, tmdbID, assign), "failed to get movie by TMDB ID")
+			testhelpers.Equals(t, want, got)
+		})
+	}
+}

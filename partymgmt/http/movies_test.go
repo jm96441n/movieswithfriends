@@ -6,6 +6,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"net/url"
+	"slices"
 	"strings"
 	"testing"
 
@@ -82,6 +83,59 @@ func TestMoviesCreateHandler_TMDBFails(t *testing.T) {
 			testhelpers.Equals(t, tc.wantWarns, strings.Count(app.infoLog.String(), "level=WARN"))
 			testhelpers.Equals(t, tc.wantErrors, strings.Count(app.errorLog.String(), "level=ERROR"))
 			testhelpers.Equals(t, "[]", databaseState(ctx, t, connPool)["movies"])
+		})
+	}
+}
+
+func TestMoviesShowHandler_UnknownDetails(t *testing.T) {
+	t.Parallel()
+
+	ctx := context.Background()
+	connPool := testhelpers.SetupConnPool(ctx, t, "partymgmt_http_show_movie_schema")
+	t.Cleanup(connPool.Close)
+	app := newPartyApp(t, connPool)
+
+	// The icons are in the quick info row and the labels in the Details card.
+	date := []string{"fa-calendar", ">Release Date<"}
+	runtime := []string{"fa-clock", ">Runtime<", "2h 50m"}
+	genres := []string{"fa-film", "Crime, Drama"}
+	trailer := []string{"Watch Trailer"}
+	all := slices.Concat(date, runtime, genres, trailer)
+
+	tests := map[string]struct {
+		// set is applied to a movie that has all details.
+		set         string
+		wantMissing []string
+	}{
+		"complete":        {"title = title", nil},
+		"all null":        {"runtime = null, release_date = null, genres = null, trailer_url = null, budget = null", all},
+		"null date":       {"release_date = null", date},
+		"null runtime":    {"runtime = null", runtime},
+		"runtime of zero": {"runtime = 0", runtime},
+		"null genres":     {"genres = null", genres},
+		"no genres":       {"genres = '{}'", genres},
+		"null trailer":    {"trailer_url = null", trailer},
+	}
+	for name, tc := range tests {
+		t.Run(name, func(t *testing.T) {
+			var id int
+			err := connPool.QueryRow(ctx, `insert into movies (title, poster_url, tmdb_id, overview, tagline, runtime, release_date, genres, trailer_url)
+				values ('Heat', '', 1, '', '', 170, '1995-06-15', '{Crime,Drama}', 'https://www.youtube.com/watch?v=heat') returning id_movie`).Scan(&id)
+			testhelpers.Ok(t, err, "failed to insert movie")
+			_, err = connPool.Exec(ctx, "update movies set "+tc.set+" where id_movie = $1", id)
+			testhelpers.Ok(t, err, "failed to set details")
+
+			rec := app.send(1, http.MethodGet, fmt.Sprintf("/movies/%d", id), nil, false)
+			testhelpers.Equals(t, http.StatusOK, rec.Code)
+			// The navigation and footer have some of the same icons.
+			_, body, foundStart := strings.Cut(rec.Body.String(), `id="movie-header"`)
+			body, _, foundEnd := strings.Cut(body, `id="addToPartyModalContainer"`)
+			testhelpers.Assert(t, foundStart && foundEnd, "expected the movie on the page")
+			for _, text := range all {
+				want := !slices.Contains(tc.wantMissing, text)
+				testhelpers.Assert(t, strings.Contains(body, text) == want, "expected presence of %q to be %t", text, want)
+			}
+			testhelpers.Assert(t, !strings.Contains(body, "0h 0m"), "unexpected runtime of zero")
 		})
 	}
 }

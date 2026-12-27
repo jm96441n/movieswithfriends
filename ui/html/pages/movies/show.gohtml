@@ -31,17 +31,23 @@
 
             <!-- Quick Info -->
             <div class="d-flex flex-wrap gap-3 mb-4 text-light">
-              <div>
-                <i aria-hidden="true" class="fas fa-calendar me-2"></i
-                >{{ formatStringDate .Movie.ReleaseDate }}
-              </div>
-              <div>
-                <i aria-hidden="true" class="fas fa-clock me-2"></i
-                >{{ timeToDuration .Movie.Runtime }}
-              </div>
-              <div>
-                <i aria-hidden="true" class="fas fa-film me-2"></i>{{ join .Movie.Genres ", " }}
-              </div>
+              {{ with .Movie.ReleaseDate }}
+                <div>
+                  <i aria-hidden="true" class="fas fa-calendar me-2"></i
+                  >{{ formatStringDate . }}
+                </div>
+              {{ end }}
+              {{ with .Movie.Runtime }}
+                <div>
+                  <i aria-hidden="true" class="fas fa-clock me-2"></i
+                  >{{ timeToDuration . }}
+                </div>
+              {{ end }}
+              {{ with .Movie.Genres }}
+                <div>
+                  <i aria-hidden="true" class="fas fa-film me-2"></i>{{ join . ", " }}
+                </div>
+              {{ end }}
               <!-- <div><i aria-hidden="true" class="fas fa-star me-2"></i>PG-13</div> -->
             </div>
 
@@ -156,14 +162,18 @@
               <!-- <span class="text-muted">Writers</span> -->
               <!-- <span>Writer Name</span> -->
               <!-- </div> -->
-              <div class="d-flex justify-content-between mb-2">
-                <span class="text-muted">Release Date</span>
-                <span>{{ formatStringDate .Movie.ReleaseDate }}</span>
-              </div>
-              <div class="d-flex justify-content-between mb-2">
-                <span class="text-muted">Runtime</span>
-                <span>{{ timeToDuration .Movie.Runtime }}</span>
-              </div>
+              {{ with .Movie.ReleaseDate }}
+                <div class="d-flex justify-content-between mb-2">
+                  <span class="text-muted">Release Date</span>
+                  <span>{{ formatStringDate . }}</span>
+                </div>
+              {{ end }}
+              {{ with .Movie.Runtime }}
+                <div class="d-flex justify-content-between mb-2">
+                  <span class="text-muted">Runtime</span>
+                  <span>{{ timeToDuration . }}</span>
+                </div>
+              {{ end }}
               <div class="d-flex justify-content-between">
                 <span class="text-muted">Budget</span>
                 <span>{{ formatBudget .Movie.Budget }}</span>

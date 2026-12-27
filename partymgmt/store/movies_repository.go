@@ -24,9 +24,11 @@ type FullName struct {
 	LastName  string `json:"last_name"`
 }
 
+// GetMovieResult has zero values for details of the movie that are not known.
 type GetMovieResult struct {
-	ID          int
-	Title       string
+	ID    int
+	Title string
+	// ReleaseDate is formatted as YYYY-MM-DD.
 	ReleaseDate string
 	Overview    string
 	Tagline     string
@@ -44,13 +46,13 @@ const (
   SELECT 
     id_movie, 
     title, 
-    release_date, 
+    coalesce(to_char(release_date, 'YYYY-MM-DD'), ''),
     overview, 
     tagline, 
     poster_url, 
     tmdb_id, 
-    trailer_url,
-    runtime,
+    coalesce(trailer_url, ''),
+    coalesce(runtime, 0),
     genres,
     budget
   FROM movies WHERE %s = $1`
@@ -80,8 +82,7 @@ func (p *MoviesRepository) getMovieBySomeID(ctx context.Context, id int, assignF
 	row := p.db.QueryRow(ctx, query, id)
 
 	res := &GetMovieResult{}
-	var releaseDate time.Time
-	err := row.Scan(&res.ID, &res.Title, &releaseDate, &res.Overview, &res.Tagline, &res.PosterURL, &res.TMDBID, &res.TrailerURL, &res.Runtime, &res.Genres, &res.Budget)
+	err := row.Scan(&res.ID, &res.Title, &res.ReleaseDate, &res.Overview, &res.Tagline, &res.PosterURL, &res.TMDBID, &res.TrailerURL, &res.Runtime, &res.Genres, &res.Budget)
 	if err != nil {
 		if errors.Is(err, pgx.ErrNoRows) {
 			return ErrNoRecord
@@ -90,7 +91,6 @@ func (p *MoviesRepository) getMovieBySomeID(ctx context.Context, id int, assignF
 		return err
 	}
 
-	res.ReleaseDate = releaseDate.Format("2006-01-02")
 	assignFn(res)
 
 	return nil
