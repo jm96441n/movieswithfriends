@@ -23,7 +23,7 @@ func SetupDBContainer(ctx context.Context, t *testing.T) *postgres.PostgresConta
 		postgres.WithSQLDriver("pgx"),
 		testcontainers.WithWaitStrategy(
 			wait.ForLog("database system is ready to accept connections").
-				WithOccurrence(2).WithStartupTimeout(10*time.Second)),
+				WithOccurrence(2).WithStartupTimeout(60*time.Second)),
 	)
 
 	testcontainers.CleanupContainer(t, dbCtr)

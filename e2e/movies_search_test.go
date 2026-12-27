@@ -8,7 +8,7 @@ import (
 
 	"github.com/jackc/pgx/v5/pgxpool"
 	"github.com/jm96441n/movieswithfriends/e2e/internal/helpers"
-	"github.com/playwright-community/playwright-go"
+	"github.com/mxschmitt/playwright-go"
 )
 
 func TestMovieSearch(t *testing.T) {
@@ -121,11 +121,15 @@ func testSearchSuccessfulSearchAndAddMovieToPartyWhenLoggedIn(ctx context.Contex
 		}
 		unwatchedCount := partyCfg.NumMovies - partyCfg.NumWatchedMovies
 		for title, locator := range cases {
-			err = locator.Locator(fmt.Sprintf("text='Add to %s'", partyName)).Click()
+			err = locator.Locator("button:has-text('Add to Party')").Click()
 			helpers.Ok(t, err, "could not click Add to Party button for '%s'", title)
 
-			addedButton := locator.Locator(".btn-outline-secondary")
-			helpers.Ok(t, asserter.Locator(addedButton).ToHaveText(fmt.Sprintf("Added to %s", partyName)), "could not find 'Added to %s' button", partyName)
+			modal := page.Locator("#addToPartiesModal")
+			err = modal.Locator(fmt.Sprintf("label:has-text('%s') input[type=checkbox]", partyName)).Check()
+			helpers.Ok(t, err, "could not select '%s' in the add to party modal", partyName)
+
+			helpers.Ok(t, modal.Locator("button:has-text('Done')").Click(), "could not submit the add to party modal")
+			helpers.Ok(t, asserter.Locator(modal).ToBeHidden(), "add to party modal did not close after adding '%s'", title)
 			unwatchedCount += 1
 
 			page.Goto(fmt.Sprintf("http://localhost:%s/parties/%d", appPort, partyID))

@@ -2,10 +2,11 @@ package helpers
 
 import (
 	"context"
+	"regexp"
 	"testing"
 
 	"github.com/jackc/pgx/v5/pgxpool"
-	"github.com/playwright-community/playwright-go"
+	"github.com/mxschmitt/playwright-go"
 	"github.com/testcontainers/testcontainers-go/modules/postgres"
 )
 
@@ -37,10 +38,29 @@ func SetupSuite(ctx context.Context, t *testing.T) (*pgxpool.Pool, playwright.Pa
 
 	page, err := browser.NewPage()
 	Ok(t, err, "could not create page")
+	proxyExternalRequests(t, page)
 
 	connPool := SetupDBConnPool(ctx, t, dbCtr)
 
 	return connPool, page, port.Port()
+}
+
+// proxyExternalRequests fetches CDN assets through the playwright driver rather than chromium. Containers starting and
+// stopping in parallel tests change the host's network interfaces, which makes chromium abort in-flight external requests
+// with ERR_NETWORK_CHANGED and leaves the page without bootstrap or htmx.
+func proxyExternalRequests(t *testing.T, page playwright.Page) {
+	t.Helper()
+
+	external := regexp.MustCompile(`^https://`)
+	err := page.Context().Route(external, func(route playwright.Route) {
+		resp, err := route.Fetch()
+		if err != nil {
+			_ = route.Abort()
+			return
+		}
+		_ = route.Fulfill(playwright.RouteFulfillOptions{Response: resp})
+	})
+	Ok(t, err, "could not route external requests")
 }
 
 func SetupDBConnPool(ctx context.Context, t *testing.T, ctr *postgres.PostgresContainer) *pgxpool.Pool {
