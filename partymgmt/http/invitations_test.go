@@ -6,6 +6,7 @@ import (
 	"log/slog"
 	"net/http"
 	"net/http/httptest"
+	"net/url"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -318,4 +319,45 @@ func insertProfile(ctx context.Context, t *testing.T, conn *pgxpool.Pool, firstN
 	err := conn.QueryRow(ctx, "insert into profiles (first_name, last_name) values ($1, 'Test') returning id_profile", firstName).Scan(&id)
 	testhelpers.Ok(t, err, "failed to insert profile")
 	return id
+}
+
+func TestCreateInviteHandler(t *testing.T) {
+	t.Parallel()
+
+	ctx := context.Background()
+	connPool := testhelpers.SetupConnPool(ctx, t, "partymgmt_http_create_invite_schema")
+	t.Cleanup(connPool.Close)
+	app := newPartyApp(t, connPool)
+
+	idOwner := insertProfile(ctx, t, connPool, "Olive")
+	idRegistered := insertProfile(ctx, t, connPool, "Ingrid")
+	_, err := connPool.Exec(ctx, `with account as (insert into accounts (email, password) values ('ingrid@example.com', 'hash') returning id_account)
+		update profiles set id_account = account.id_account from account where id_profile = $1`, idRegistered)
+	testhelpers.Ok(t, err, "failed to insert account")
+
+	invite := func(t *testing.T, shortID, email string) (body string, idProfile *int) {
+		t.Helper()
+		idParty, err := store.NewPartyRepository(connPool).CreateParty(ctx, idOwner, "Movie Club", shortID)
+		testhelpers.Ok(t, err, "failed to create party")
+
+		rec := app.send(idOwner, http.MethodPost, "/invitations", url.Values{"email": {email}, "partyID": {fmt.Sprint(idParty)}}, true)
+		testhelpers.Equals(t, http.StatusOK, rec.Code)
+
+		var stored string
+		err = connPool.QueryRow(ctx, "select email, id_profile from invitations where id_party = $1", idParty).Scan(&stored, &idProfile)
+		testhelpers.Ok(t, err, "failed to get invitation")
+		testhelpers.Equals(t, strings.TrimSpace(email), stored)
+
+		// Only the address and the party may differ between responses.
+		body = strings.ReplaceAll(rec.Body.String(), stored, "EMAIL")
+		return strings.ReplaceAll(body, fmt.Sprintf(`value="%d"`, idParty), "PARTY"), idProfile
+	}
+
+	registeredBody, idProfile := invite(t, "party1", " Ingrid@Example.com ")
+	testhelpers.Equals(t, &idRegistered, idProfile)
+	unregisteredBody, idProfile := invite(t, "party2", "sam@example.com")
+	testhelpers.Equals(t, (*int)(nil), idProfile)
+
+	testhelpers.Assert(t, strings.Contains(registeredBody, "EMAIL"), "expected the pending invitation in the response")
+	testhelpers.Equals(t, registeredBody, unregisteredBody)
 }

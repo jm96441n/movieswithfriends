@@ -381,11 +381,14 @@ func (p *WatcherRepository) WatcherOwnsParty(ctx context.Context, idWatcher, idP
 	return isOwner, nil
 }
 
+// Accounts can differ only in the case of their email, so an exact match goes first.
 const getWatcherByEmailQuery = `
   SELECT p.id_profile
   FROM profiles p
   JOIN accounts a ON a.id_account = p.id_account
-  WHERE a.email = $1;
+  WHERE lower(trim(a.email)) = lower(trim($1))
+  ORDER BY a.email = $1 DESC, a.id_account
+  LIMIT 1;
 `
 
 type assignIDFn func(int)

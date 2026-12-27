@@ -1,0 +1,119 @@
+package http_test
+
+import (
+	"context"
+	"errors"
+	"log/slog"
+	"net/http"
+	"net/http/httptest"
+	"net/url"
+	"strings"
+	"testing"
+
+	"github.com/jackc/pgx/v5"
+	"github.com/jackc/pgx/v5/pgxpool"
+	"github.com/jm96441n/movieswithfriends/identityaccess"
+	identityaccesshttp "github.com/jm96441n/movieswithfriends/identityaccess/http"
+	"github.com/jm96441n/movieswithfriends/identityaccess/store"
+	"github.com/jm96441n/movieswithfriends/metrics"
+	"github.com/jm96441n/movieswithfriends/partymgmt"
+	partymgmtstore "github.com/jm96441n/movieswithfriends/partymgmt/store"
+	"github.com/jm96441n/movieswithfriends/testhelpers"
+	"github.com/jm96441n/movieswithfriends/web"
+)
+
+// signupTelemetry only supports counting signups.
+type signupTelemetry struct{ metrics.TelemetryProvider }
+
+func (signupTelemetry) IncreaseUserRegisteredCounter(context.Context, *slog.Logger) {}
+
+type failingLinker struct{}
+
+func (failingLinker) LinkInvitations(context.Context, pgx.Tx, int, string) error {
+	return errors.New("linking failed")
+}
+
+func TestSignUpHandler_PendingInvitations(t *testing.T) {
+	t.Parallel()
+
+	ctx := context.Background()
+	connPool := testhelpers.SetupConnPool(ctx, t, "identityaccess_http_signup_invitations_schema")
+	t.Cleanup(connPool.Close)
+
+	logger := slog.New(slog.DiscardHandler)
+	partyRepo := partymgmtstore.NewPartyRepository(connPool)
+	partySvc := partymgmt.NewPartyService(logger, partyRepo)
+	watcherSvc := partymgmt.NewWatcherService(partymgmtstore.NewWatcherRepository(connPool))
+	invitationsRepo := partymgmtstore.NewInvitationsRepository(connPool)
+	invitationsSvc := partymgmt.NewInvitationsService(invitationsRepo)
+
+	var idOwner int
+	err := connPool.QueryRow(ctx, "insert into profiles (first_name, last_name) values ('Olive', 'Test') returning id_profile").Scan(&idOwner)
+	testhelpers.Ok(t, err, "failed to insert owner")
+	for shortID, emails := range map[string][]string{
+		"party1": {"ingrid@example.com", "Ingrid@Example.com"},
+		"party2": {" INGRID@example.com "},
+		"party3": {"sam@example.com"},
+	} {
+		idParty, err := partyRepo.CreateParty(ctx, idOwner, shortID, shortID)
+		testhelpers.Ok(t, err, "failed to create party")
+		for _, email := range emails {
+			testhelpers.Ok(t, invitationsSvc.CreateInvite(ctx, watcherSvc, idParty, email), "failed to invite")
+		}
+	}
+
+	signUp := func(linker identityaccess.InvitationLinker) *httptest.ResponseRecorder {
+		cookieStore := web.NewCookieStore([]byte("test-key"))
+		handlers := identityaccesshttp.NewHandlers(
+			serverErrorRenderer{}, web.NewFlashMessager(logger, cookieStore), web.NewSessionAccessor(cookieStore, logger), nil,
+			identityaccess.NewProfileService(store.NewProfileRepository(connPool), linker), nil, nil, signupTelemetry{}, logger,
+		)
+		form := url.Values{"email": {"ingrid@example.com"}, "password": {"1Password"}, "firstName": {"Ingrid"}, "lastName": {"Test"}}
+		req := httptest.NewRequest(http.MethodPost, "/signup", strings.NewReader(form.Encode()))
+		req.Header.Set("Content-Type", "application/x-www-form-urlencoded")
+		rec := httptest.NewRecorder()
+		handlers.SignUpHandler(rec, req)
+		return rec
+	}
+
+	// A failure leaves no account behind, so that signing up again works.
+	testhelpers.Equals(t, http.StatusInternalServerError, signUp(failingLinker{}).Code)
+	testhelpers.Equals(t, 0, countAll(ctx, t, connPool, "accounts"))
+	testhelpers.Equals(t, 1, countAll(ctx, t, connPool, "profiles"))
+
+	rec := signUp(invitationsRepo)
+	testhelpers.Equals(t, http.StatusSeeOther, rec.Code)
+	testhelpers.Equals(t, "/login", rec.Header().Get("Location"))
+
+	profile, err := store.NewProfileRepository(connPool).GetProfileByEmail(ctx, "ingrid@example.com")
+	testhelpers.Ok(t, err, "failed to get the new profile")
+	watcher, err := watcherSvc.NewWatcher(ctx, profile.ID)
+	testhelpers.Ok(t, err, "failed to get watcher")
+	parties, invited, err := watcher.GetPartiesAndInvitedParties(ctx, partySvc)
+	testhelpers.Ok(t, err, "failed to get parties")
+	testhelpers.Equals(t, 0, len(parties))
+
+	// The party that sent two invitations is listed once, and accepting uses up both.
+	names := map[string]partymgmt.Party{}
+	for _, party := range invited {
+		names[party.Name] = party
+	}
+	testhelpers.Equals(t, 2, len(invited))
+	party, ok := names["party1"]
+	testhelpers.Assert(t, ok, "expected an invitation to party1, got %v", names)
+	_, ok = names["party2"]
+	testhelpers.Assert(t, ok, "expected an invitation to party2, got %v", names)
+
+	joined, err := party.AcceptInvite(ctx, logger, profile.ID)
+	testhelpers.Ok(t, err, "failed to accept")
+	testhelpers.Assert(t, joined, "expected to join the party")
+	testhelpers.Equals(t, 2, countAll(ctx, t, connPool, "invitations"))
+}
+
+func countAll(ctx context.Context, t *testing.T, conn *pgxpool.Pool, table string) int {
+	t.Helper()
+
+	var count int
+	testhelpers.Ok(t, conn.QueryRow(ctx, "select count(*) from "+table).Scan(&count), "failed to count %s", table)
+	return count
+}

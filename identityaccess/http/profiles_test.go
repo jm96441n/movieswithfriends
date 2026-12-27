@@ -20,6 +20,7 @@ import (
 	"github.com/jm96441n/movieswithfriends/identityaccess"
 	identityaccesshttp "github.com/jm96441n/movieswithfriends/identityaccess/http"
 	"github.com/jm96441n/movieswithfriends/identityaccess/store"
+	partymgmtstore "github.com/jm96441n/movieswithfriends/partymgmt/store"
 	"github.com/jm96441n/movieswithfriends/testhelpers"
 	"github.com/jm96441n/movieswithfriends/web"
 )
@@ -67,7 +68,7 @@ func newProfileEditEnv(t *testing.T, schemaName string) *profileEditEnv {
 
 	return &profileEditEnv{
 		connPool:     connPool,
-		profileSvc:   identityaccess.NewProfileService(store.NewProfileRepository(connPool)),
+		profileSvc:   identityaccess.NewProfileService(store.NewProfileRepository(connPool), partymgmtstore.NewInvitationsRepository(connPool)),
 		cookieStore:  cookieStore,
 		sessionStore: web.NewSessionAccessor(cookieStore, slog.New(slog.DiscardHandler)),
 		loader:       loader,

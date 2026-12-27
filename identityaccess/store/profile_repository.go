@@ -136,7 +136,11 @@ type CreateProfileResult struct {
 	ProfileID int
 }
 
-func (p *ProfileRepository) CreateProfile(ctx context.Context, email, firstName, lastName string, password []byte) (CreateProfileResult, error) {
+// ProfileCreatedFunc runs in the transaction that creates a profile.
+type ProfileCreatedFunc func(ctx context.Context, txn pgx.Tx, idProfile int) error
+
+// CreateProfile creates an account with its profile. If onCreated is set and fails, neither is created.
+func (p *ProfileRepository) CreateProfile(ctx context.Context, email, firstName, lastName string, password []byte, onCreated ProfileCreatedFunc) (CreateProfileResult, error) {
 	ctx, span, _ := metrics.SpanFromContext(ctx, "profileRepository.CreateProfile")
 	defer span.End()
 	txn, err := p.db.BeginTx(ctx, pgx.TxOptions{})
@@ -156,6 +160,13 @@ func (p *ProfileRepository) CreateProfile(ctx context.Context, email, firstName,
 	res.ProfileID, err = p.createProfileWithTxn(ctx, txn, firstName, lastName, res.AccountID)
 	if err != nil {
 		return CreateProfileResult{}, err
+	}
+
+	if onCreated != nil {
+		err = onCreated(ctx, txn, res.ProfileID)
+		if err != nil {
+			return CreateProfileResult{}, err
+		}
 	}
 
 	err = txn.Commit(ctx)

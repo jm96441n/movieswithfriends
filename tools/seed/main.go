@@ -90,7 +90,7 @@ func seedAccountAndProfile(db *pgxpool.Pool, email, pw string) (iamstore.CreateP
 	profile, err := repo.GetProfileByEmail(context.Background(), email)
 
 	if errors.Is(err, iamstore.ErrNoRecord) {
-		result, err := repo.CreateProfile(context.Background(), email, "User1", "LastName1", hashed)
+		result, err := repo.CreateProfile(context.Background(), email, "User1", "LastName1", hashed, nil)
 		if err != nil {
 			return iamstore.CreateProfileResult{}, err
 		}

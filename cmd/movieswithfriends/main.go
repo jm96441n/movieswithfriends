@@ -242,7 +242,7 @@ func serve(ctx context.Context, telemetry metrics.TelemetryProvider) error {
 		watcherSvc,
 	)
 
-	profilesSvc := identityaccess.NewProfileService(profileRepo)
+	profilesSvc := identityaccess.NewProfileService(profileRepo, invitationsRepo)
 	auth := &identityaccess.Authenticator{
 		ProfileRepository: profileRepo,
 	}

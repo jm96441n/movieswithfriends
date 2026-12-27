@@ -184,7 +184,7 @@ func newProfileHandlers(connPool *pgxpool.Pool) (map[string]http.HandlerFunc, *w
 		web.NewFlashMessager(logger, cookieStore),
 		accessor,
 		nil,
-		identityaccess.NewProfileService(profileRepo),
+		identityaccess.NewProfileService(profileRepo, partymgmtstore.NewInvitationsRepository(connPool)),
 		services.NewProfileAggregatorService(
 			profileRepo,
 			watcherRepo,

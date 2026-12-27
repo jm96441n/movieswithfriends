@@ -147,7 +147,7 @@ func TestCreateProfile(t *testing.T) {
 			_, _, _ = seedProfile(ctx, tt, connPool, "FirstName", "LastName", "email@email.com", []byte("password"))
 			repo := store.NewProfileRepository(connPool)
 
-			actual, err := repo.CreateProfile(ctx, testCase.newProfileEmail, "FirstName", "LastName", []byte("password"))
+			actual, err := repo.CreateProfile(ctx, testCase.newProfileEmail, "FirstName", "LastName", []byte("password"), nil)
 
 			testhelpers.Assert(tt, errors.Is(err, testCase.expectedErr), "expected error %v, got %v", testCase.expectedErr, err)
 

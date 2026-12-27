@@ -12,6 +12,7 @@ import (
 
 	"github.com/jm96441n/movieswithfriends/identityaccess"
 	"github.com/jm96441n/movieswithfriends/identityaccess/store"
+	partymgmtstore "github.com/jm96441n/movieswithfriends/partymgmt/store"
 	"github.com/jm96441n/movieswithfriends/testhelpers"
 )
 
@@ -32,7 +33,7 @@ func TestProfileUpdate(t *testing.T) {
 	t.Cleanup(connPool.Close)
 
 	repo := store.NewProfileRepository(connPool)
-	svc := identityaccess.NewProfileService(repo)
+	svc := identityaccess.NewProfileService(repo, partymgmtstore.NewInvitationsRepository(connPool))
 	auth := &identityaccess.Authenticator{ProfileRepository: repo}
 
 	tests := map[string]struct {
@@ -158,7 +159,7 @@ func TestProfileUpdate_MalformedStoredPassword(t *testing.T) {
 	ctx := context.Background()
 	connPool := testhelpers.SetupConnPool(ctx, t, schemaName)
 	t.Cleanup(connPool.Close)
-	svc := identityaccess.NewProfileService(store.NewProfileRepository(connPool))
+	svc := identityaccess.NewProfileService(store.NewProfileRepository(connPool), partymgmtstore.NewInvitationsRepository(connPool))
 
 	for name, tc := range malformedStoredPasswords {
 		t.Run(name, func(t *testing.T) {

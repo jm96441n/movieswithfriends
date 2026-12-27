@@ -12,6 +12,7 @@ import (
 	"github.com/jm96441n/movieswithfriends/identityaccess"
 	identityaccesshttp "github.com/jm96441n/movieswithfriends/identityaccess/http"
 	"github.com/jm96441n/movieswithfriends/identityaccess/store"
+	partymgmtstore "github.com/jm96441n/movieswithfriends/partymgmt/store"
 	"github.com/jm96441n/movieswithfriends/testhelpers"
 	"github.com/jm96441n/movieswithfriends/web"
 )
@@ -31,7 +32,7 @@ func newSessionVersionEnv(connPool *pgxpool.Pool) *sessionVersionEnv {
 	accessor := web.NewSessionAccessor(cookieStore, logger)
 	flashMessager := web.NewFlashMessager(logger, cookieStore)
 	profileRepo := store.NewProfileRepository(connPool)
-	profileSvc := identityaccess.NewProfileService(profileRepo)
+	profileSvc := identityaccess.NewProfileService(profileRepo, partymgmtstore.NewInvitationsRepository(connPool))
 	auth := &identityaccess.Authenticator{ProfileRepository: profileRepo}
 
 	return &sessionVersionEnv{

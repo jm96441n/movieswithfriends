@@ -26,6 +26,7 @@ func TestCreateParty(t *testing.T) {
 		"testPartyPageAccess":         testPartyPageAccess(ctx, connPool, page, port),
 		"testPickMovie":               testPickMovie(ctx, connPool, page, port),
 		"testAcceptInvitation":        testAcceptInvitation(ctx, connPool, page, port),
+		"testInviteThenSignUp":        testInviteThenSignUp(ctx, connPool, page, port),
 		"testDeclineInvitation":       testDeclineInvitation(ctx, connPool, page, port),
 	}
 
@@ -161,6 +162,60 @@ func testAcceptInvitation(ctx context.Context, testConn *pgxpool.Pool, page play
 		helpers.Ok(t, asserter.Locator(accept).ToHaveCount(0), "expected the invitation to be gone")
 		helpers.Ok(t, asserter.Locator(page.GetByText(partyName)).ToBeVisible(), "expected to be in the party")
 		assertAcceptedCount(1)
+	}
+}
+
+func testInviteThenSignUp(ctx context.Context, testConn *pgxpool.Pool, page playwright.Page, appPort string) func(*testing.T) {
+	return func(t *testing.T) {
+		helpers.Setup(ctx, t, testConn, page)
+		owner := helpers.SeedAccountWithProfile(ctx, t, testConn, helpers.TestAccountInfo{Email: "santa@santa.com", Password: "anotherpassword", FirstName: "Santa", LastName: "Claus"})
+		cfg := helpers.PartyConfig{NumMovies: 1, CurrentAccount: owner, CurrentUserOwns: true}
+		acceptedName, acceptedID := helpers.SeedPartyWithUsersAndMovies(ctx, t, testConn, cfg)
+		declinedName, declinedID := helpers.SeedPartyWithUsersAndMovies(ctx, t, testConn, cfg)
+		helpers.LoginAs(t, page, owner)
+
+		asserter := playwright.NewPlaywrightAssertions()
+		for _, partyID := range []int{acceptedID, declinedID} {
+			_, err := page.Goto(fmt.Sprintf("http://localhost:%s/parties/%d", appPort, partyID))
+			helpers.Ok(t, err, "could not goto party page")
+			helpers.Ok(t, page.GetByRole("button", playwright.PageGetByRoleOptions{Name: "Invite", Exact: playwright.Bool(true)}).Click(), "could not open the invite modal")
+			helpers.Ok(t, asserter.Locator(page.GetByText("They'll see the invitation when they log in or sign up with this address.")).ToBeVisible(), "expected an explanation")
+			helpers.FillInField(t, helpers.FormField{Label: "Email Address", Value: "Buddy@Santa.com"}, page)
+			helpers.Ok(t, page.GetByRole("button", playwright.PageGetByRoleOptions{Name: "Send Invite"}).Click(), "could not send the invite")
+			helpers.Ok(t, asserter.Locator(page.Locator("#invite-modal-body").GetByText("Buddy@Santa.com")).ToBeVisible(), "expected the pending invite")
+		}
+
+		buddy := helpers.NewIsolatedPage(t, page)
+		buddy.OnDialog(func(dialog playwright.Dialog) { _ = dialog.Accept() })
+		_, err := buddy.Goto(fmt.Sprintf("http://localhost:%s/signup", appPort))
+		helpers.Ok(t, err, "could not goto signup page")
+		helpers.FillInField(t, helpers.FormField{Label: "First Name", Value: "Buddy"}, buddy)
+		helpers.FillInField(t, helpers.FormField{Label: "Last Name", Value: "TheElf"}, buddy)
+		helpers.FillInField(t, helpers.FormField{Label: "Email", Value: "buddy@santa.com"}, buddy)
+		helpers.FillInField(t, helpers.FormField{Label: "Password", Value: "1Password"}, buddy)
+		helpers.Ok(t, buddy.Locator("button:has-text('Create Account')").Click(), "could not create the account")
+
+		helpers.Ok(t, asserter.Locator(buddy.GetByText("Successfully signed up! Please log in.")).ToBeVisible(), "expected to be signed up")
+		helpers.FillInField(t, helpers.FormField{Label: "Email Address", Value: "buddy@santa.com"}, buddy)
+		helpers.FillInField(t, helpers.FormField{Label: "Password", Value: "1Password"}, buddy)
+		helpers.Ok(t, buddy.Locator("button:has-text('Sign In')").Click(), "could not log in")
+		helpers.Ok(t, asserter.Page(buddy).ToHaveURL(regexp.MustCompile(`/profile`)), "expected to be logged in")
+
+		_, err = buddy.Goto(fmt.Sprintf("http://localhost:%s/parties", appPort))
+		helpers.Ok(t, err, "could not goto parties page")
+		card := func(partyName string) playwright.Locator {
+			return buddy.Locator(".party-card").Filter(playwright.LocatorFilterOptions{HasText: partyName})
+		}
+		button := func(partyName, name string) playwright.Locator {
+			return card(partyName).GetByRole("button", playwright.LocatorGetByRoleOptions{Name: name})
+		}
+		helpers.Ok(t, asserter.Locator(button(acceptedName, "Accept")).ToHaveCount(1), "expected the first invitation")
+		helpers.Ok(t, asserter.Locator(button(declinedName, "Decline")).ToHaveCount(1), "expected the second invitation")
+
+		helpers.Ok(t, button(declinedName, "Decline").Click(), "could not decline")
+		helpers.Ok(t, asserter.Locator(card(declinedName)).ToHaveCount(0), "expected the declined invitation to be gone")
+		helpers.Ok(t, button(acceptedName, "Accept").Click(), "could not accept")
+		helpers.Ok(t, asserter.Locator(card(acceptedName).GetByRole("link", playwright.LocatorGetByRoleOptions{Name: "View Party"})).ToBeVisible(), "expected to be in the party")
 	}
 }
 

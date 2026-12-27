@@ -7,6 +7,7 @@ import (
 	"log/slog"
 	"time"
 
+	"github.com/jackc/pgx/v5"
 	"github.com/jm96441n/movieswithfriends/identityaccess/store"
 	"github.com/jm96441n/movieswithfriends/metrics"
 	"golang.org/x/crypto/bcrypt"
@@ -56,12 +57,19 @@ type ProfileStats struct {
 	MoviesWatched   int
 }
 
-type ProfileService struct {
-	db *store.ProfileRepository
+// InvitationLinker gives a new profile the party invitations that were sent to its email before it existed. Invitations
+// belong to partymgmt, which implements this. It gets the signup transaction so that both succeed or fail together.
+type InvitationLinker interface {
+	LinkInvitations(ctx context.Context, txn pgx.Tx, idProfile int, email string) error
 }
 
-func NewProfileService(db *store.ProfileRepository) *ProfileService {
-	return &ProfileService{db: db}
+type ProfileService struct {
+	db          *store.ProfileRepository
+	invitations InvitationLinker
+}
+
+func NewProfileService(db *store.ProfileRepository, invitations InvitationLinker) *ProfileService {
+	return &ProfileService{db: db, invitations: invitations}
 }
 
 func (p *ProfileService) GetProfileByID(ctx context.Context, profileID int) (*Profile, error) {
@@ -94,7 +102,13 @@ func (p *ProfileService) CreateProfile(ctx context.Context, logger *slog.Logger,
 		return Profile{}, err
 	}
 
-	res, err := p.db.CreateProfile(ctx, req.Email, req.FirstName, req.LastName, hashedPassword)
+	res, err := p.db.CreateProfile(ctx, req.Email, req.FirstName, req.LastName, hashedPassword, func(ctx context.Context, txn pgx.Tx, idProfile int) error {
+		err := p.invitations.LinkInvitations(ctx, txn, idProfile, req.Email)
+		if err != nil {
+			return fmt.Errorf("failed to link invitations: %w", err)
+		}
+		return nil
+	})
 	if err != nil {
 		if errors.Is(err, store.ErrDuplicateEmailAddress) {
 			logger.DebugContext(ctx, "email exists for account")

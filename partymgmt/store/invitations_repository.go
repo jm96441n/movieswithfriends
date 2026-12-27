@@ -4,7 +4,9 @@ import (
 	"context"
 	"time"
 
+	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgxpool"
+	"github.com/jm96441n/movieswithfriends/metrics"
 )
 
 // TODO: this should be in the party repository
@@ -65,5 +67,19 @@ INSERT INTO invitations (id_party, id_profile, email) VALUES ($1, $2, $3)
 
 func (i InvitationsRepository) CreateInviteForWatcher(ctx context.Context, idParty, idWatcher int, email string) error {
 	_, err := i.db.Exec(ctx, createInviteForWatcherQuery, idParty, idWatcher, email)
+	return err
+}
+
+const linkInvitationsQuery = `
+  UPDATE invitations
+  SET id_profile = $1
+  WHERE id_profile IS NULL AND lower(trim(email)) = lower(trim($2))`
+
+// LinkInvitations assigns the invitations sent to the email before it had an account to the profile. It runs in the
+// transaction that creates the profile.
+func (i InvitationsRepository) LinkInvitations(ctx context.Context, txn pgx.Tx, idProfile int, email string) error {
+	ctx, span, _ := metrics.SpanFromContext(ctx, "InvitationsRepository.LinkInvitations")
+	defer span.End()
+	_, err := txn.Exec(ctx, linkInvitationsQuery, idProfile, email)
 	return err
 }
