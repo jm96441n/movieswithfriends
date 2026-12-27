@@ -49,7 +49,11 @@
       <div class="mwf-empty">
         {{ if .SearchValue }}
           <i aria-hidden="true" class="fas fa-search d-block mb-2"></i>
-          No movies found for &ldquo;{{ .SearchValue }}&rdquo;
+          <p>
+            No movies found for &ldquo;{{ .SearchValue }}&rdquo;. Check the
+            spelling or try fewer words.
+          </p>
+          <a href="/movies" class="btn btn-outline-primary">Clear Search</a>
         {{ else }}
           <i aria-hidden="true" class="fas fa-film d-block mb-2"></i>
           Start typing above to find movies to add to your parties

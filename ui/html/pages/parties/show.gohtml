@@ -110,7 +110,7 @@
                 </div>
               </div>
             </div>
-          {{ else }}
+          {{ else if .UnwatchedMovies }}
             <!-- When movie is not selected -->
             <div class="text-center py-5">
               <div class="display-1 text-muted mb-4">
@@ -125,6 +125,20 @@
                   <i aria-hidden="true" class="fas fa-random me-2"></i>Pick a Movie
                 </button>
               </form>
+            </div>
+          {{ else }}
+            <!-- When there is nothing to pick from -->
+            <div class="text-center py-5">
+              <div class="display-1 text-muted mb-4">
+                <i aria-hidden="true" class="fas fa-film"></i>
+              </div>
+              <h2 class="h4 mb-3">Nothing to Pick From</h2>
+              <p class="text-muted mb-4">
+                Add a few movies and let the app choose what to watch next
+              </p>
+              <a href="/movies" class="btn btn-primary btn-lg">
+                <i aria-hidden="true" class="fas fa-search me-2"></i>Find Movies
+              </a>
             </div>
           {{ end }}
         </div>
@@ -314,8 +328,10 @@
                 {{ else }}
                   <div class="mwf-empty">
                     <i aria-hidden="true" class="fas fa-film d-block mb-2"></i>
-                    No movies yet — add some from the
-                    <a href="/movies">search page</a>
+                    <p>No movies waiting to be watched.</p>
+                    <a href="/movies" class="btn btn-outline-primary"
+                      >Add Movies</a
+                    >
                   </div>
                 {{ end }}
               </div>
@@ -351,7 +367,16 @@
                 {{ else }}
                   <div class="mwf-empty">
                     <i aria-hidden="true" class="fas fa-check-circle d-block mb-2"></i>
-                    Nothing watched yet
+                    <p class="mb-0">
+                      Nothing watched yet.
+                      {{ if $party.MoviesByStatus.SelectedMovie }}
+                        Mark
+                        {{ $party.MoviesByStatus.SelectedMovie.Title }}
+                        as watched after movie night.
+                      {{ else }}
+                        Pick a movie for your first movie night.
+                      {{ end }}
+                    </p>
                   </div>
                 {{ end }}
               </div>

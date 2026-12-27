@@ -1,91 +1,102 @@
 {{ define "watch_list" }}
   <div class="table-responsive" id="movies-table">
-    <table class="table table-hover mb-0">
-      <thead>
-        <tr>
-          <th class="bg-body-tertiary">Movie</th>
-          <th class="bg-body-tertiary">Date Watched</th>
-          <th class="bg-body-tertiary">Party</th>
-          <!-- <th>Your Rating</th> -->
-        </tr>
-      </thead>
-      <tbody>
-        {{ range .WatchedMovies }}
-          <tr class="recently-watched-movie">
-            <td>
-              <div class="d-flex align-items-center">
-                <!-- <img src="https://placehold.co/48x48?text=" class="rounded me-2" alt="Movie"> -->
-                <div>
-                  <h6 class="mb-0">{{ .Title }}</h6>
-                  <small class="text-muted">2h 15m</small>
-                </div>
-              </div>
-            </td>
-            <td>{{ formatFullDate .WatchDate }}</td>
-            <td>{{ .PartyName }}</td>
-            <!-- TODO: uncomment when we add ratings
-                                <td>
-                                    <div class="text-warning">
-                                        <i aria-hidden="true" class="fas fa-star"></i>
-                                        <i aria-hidden="true" class="fas fa-star"></i>
-                                        <i aria-hidden="true" class="fas fa-star"></i>
-                                        <i aria-hidden="true" class="fas fa-star"></i>
-                                        <i aria-hidden="true" class="far fa-star"></i>
-                                    </div>
-                                </td>
-                -->
+    {{ if .NumPages }}
+      <table class="table table-hover mb-0">
+        <thead>
+          <tr>
+            <th class="bg-body-tertiary">Movie</th>
+            <th class="bg-body-tertiary">Date Watched</th>
+            <th class="bg-body-tertiary">Party</th>
+            <!-- <th>Your Rating</th> -->
           </tr>
-        {{ end }}
-      </tbody>
-    </table>
+        </thead>
+        <tbody>
+          {{ range .WatchedMovies }}
+            <tr class="recently-watched-movie">
+              <td>
+                <div class="d-flex align-items-center">
+                  <!-- <img src="https://placehold.co/48x48?text=" class="rounded me-2" alt="Movie"> -->
+                  <div>
+                    <h6 class="mb-0">{{ .Title }}</h6>
+                    <small class="text-muted">2h 15m</small>
+                  </div>
+                </div>
+              </td>
+              <td>{{ formatFullDate .WatchDate }}</td>
+              <td>{{ .PartyName }}</td>
+              <!-- TODO: uncomment when we add ratings
+                                  <td>
+                                      <div class="text-warning">
+                                          <i aria-hidden="true" class="fas fa-star"></i>
+                                          <i aria-hidden="true" class="fas fa-star"></i>
+                                          <i aria-hidden="true" class="fas fa-star"></i>
+                                          <i aria-hidden="true" class="fas fa-star"></i>
+                                          <i aria-hidden="true" class="far fa-star"></i>
+                                      </div>
+                                  </td>
+                  -->
+            </tr>
+          {{ end }}
+        </tbody>
+      </table>
 
-    <!--- TODO: only show pagination if there are more than 5 watched movies --->
-    <nav aria-label="Recently watched movies pagination">
-      <ul class="pagination justify-content-center">
-        <li class="page-item">
-          <a
-            hx-get="/profile/watched?page=1"
-            class="page-link"
-            hx-trigger="click"
-            hx-target="#movies-table"
-            hx-swap="outerHTML"
-            href="#"
-          >
-            First
-          </a>
-        </li>
-        {{ range $n := pageNums .CurPage .NumPages }}
-          <li
-            class="page-item {{ activeIfCurrentPageForPagination $.CurPage $n }}"
-          >
+      <!--- TODO: only show pagination if there are more than 5 watched movies --->
+      <nav aria-label="Recently watched movies pagination">
+        <ul class="pagination justify-content-center">
+          <li class="page-item">
             <a
-              hx-get="/profile/watched?page={{ $n }}"
+              hx-get="/profile/watched?page=1"
               class="page-link"
               hx-trigger="click"
               hx-target="#movies-table"
               hx-swap="outerHTML"
               href="#"
             >
-              {{ $n }}
+              First
             </a>
           </li>
-        {{ end }}
+          {{ range $n := pageNums .CurPage .NumPages }}
+            <li
+              class="page-item {{ activeIfCurrentPageForPagination $.CurPage $n }}"
+            >
+              <a
+                hx-get="/profile/watched?page={{ $n }}"
+                class="page-link"
+                hx-trigger="click"
+                hx-target="#movies-table"
+                hx-swap="outerHTML"
+                href="#"
+              >
+                {{ $n }}
+              </a>
+            </li>
+          {{ end }}
 
 
-        <li class="page-item">
-          <a
-            hx-get="/profile/watched?page={{ .NumPages }}"
-            class="page-link"
-            hx-trigger="click"
-            hx-target="#movies-table"
-            hx-swap="outerHTML"
-            href="#"
-          >
-            Last
-          </a>
-        </li>
-      </ul>
-    </nav>
+          <li class="page-item">
+            <a
+              hx-get="/profile/watched?page={{ .NumPages }}"
+              class="page-link"
+              hx-trigger="click"
+              hx-target="#movies-table"
+              hx-swap="outerHTML"
+              href="#"
+            >
+              Last
+            </a>
+          </li>
+        </ul>
+      </nav>
+    {{ else }}
+      <div class="mwf-empty">
+        <i aria-hidden="true" class="fas fa-film d-block mb-2"></i>
+        <p>
+          Nothing watched yet. Pick a movie in one of your parties and mark it as
+          watched after movie night.
+        </p>
+        <a href="/parties" class="btn btn-outline-primary">Go to My Parties</a>
+      </div>
+    {{ end }}
   </div>
 {{ end }}
 
