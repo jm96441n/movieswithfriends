@@ -3,6 +3,7 @@ package e2e_test
 import (
 	"context"
 	"fmt"
+	"regexp"
 	"strings"
 	"sync"
 	"testing"
@@ -53,7 +54,17 @@ func TestVendoredAssetsAreSelfHosted(t *testing.T) {
 		}
 	})
 
-	_, err := page.Goto(origin + "login")
+	// Skip the remote pictures, so that waiting for a page to load does not depend on them.
+	err := page.Route(regexp.MustCompile(`^https://`), func(route playwright.Route) {
+		if route.Request().ResourceType() == "image" {
+			_ = route.Abort()
+			return
+		}
+		_ = route.Fallback()
+	})
+	helpers.Ok(t, err, "could not route remote pictures")
+
+	_, err = page.Goto(origin + "login")
 	helpers.Ok(t, err, "could not goto login page")
 
 	// Each text needs a different font file.
@@ -82,8 +93,11 @@ func TestVendoredAssetsAreSelfHosted(t *testing.T) {
 	helpers.Ok(t, page.Locator("#user-nav-dropdown-btn").Click(), "could not open user menu")
 	helpers.Ok(t, playwright.NewPlaywrightAssertions().Locator(page.Locator("#user-dropdown .dropdown-menu")).ToBeVisible(), "user menu did not open")
 
-	// The home page has remote pictures, so don't wait for it to load completely.
-	_, err = page.Goto(origin, playwright.PageGotoOptions{WaitUntil: playwright.WaitUntilStateDomcontentloaded})
+	hints, err := page.Locator("link[rel~=preconnect], link[rel~=dns-prefetch]").Count()
+	helpers.Ok(t, err, "could not count the connection hints")
+	helpers.Equals(t, 0, hints)
+
+	_, err = page.Goto(origin)
 	helpers.Ok(t, err, "could not goto home page")
 	_, err = page.Evaluate(`async () => { await document.fonts.ready }`)
 	helpers.Ok(t, err, "could not wait for the home page fonts")

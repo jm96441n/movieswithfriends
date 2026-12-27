@@ -3,6 +3,7 @@ package helpers
 import (
 	"context"
 	"regexp"
+	"strings"
 	"testing"
 
 	"github.com/jackc/pgx/v5/pgxpool"
@@ -74,7 +75,12 @@ func proxyAssetRequests(t *testing.T, page playwright.Page) {
 
 	assets := regexp.MustCompile(`^(https://|http://localhost:\d+/dist/)`)
 	err := page.Context().Route(assets, func(route playwright.Route) {
-		resp, err := route.Fetch()
+		var opts playwright.RouteFetchOptions
+		if !strings.HasPrefix(route.Request().URL(), "https://") {
+			// Leave redirects of our own files to chromium, so that tests see where they lead.
+			opts.MaxRedirects = playwright.Int(0)
+		}
+		resp, err := route.Fetch(opts)
 		if err != nil {
 			_ = route.Abort()
 			return
