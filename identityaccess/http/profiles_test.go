@@ -105,7 +105,7 @@ func (e *profileEditEnv) submit(t *testing.T, logger *slog.Logger, profileID int
 
 	loginRec := httptest.NewRecorder()
 	loginReq := httptest.NewRequest(http.MethodGet, "/login", nil)
-	err = e.sessionStore.SetProfileSessionValues(context.Background(), loginRec, loginReq, 0, profileID, "", "")
+	err = e.sessionStore.SetProfileSessionValues(context.Background(), loginRec, loginReq, 0, 0, profileID, "", "")
 	testhelpers.Ok(t, err, "failed to create session")
 
 	req := httptest.NewRequest(http.MethodPost, "/profile", strings.NewReader(form.Encode()))

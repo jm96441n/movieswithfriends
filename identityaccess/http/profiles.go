@@ -137,6 +137,15 @@ func (h *Handlers) ProfileEditHandler(w http.ResponseWriter, r *http.Request) {
 
 	}
 
+	// Changing the password ends every session of the account, so renew the one that made the change.
+	if req.NewPassword != "" {
+		err = h.setProfileSession(w, r, profile)
+		if err != nil {
+			h.renderer.ServerError(w, r, err)
+			return
+		}
+	}
+
 	h.flashMessager.SetInfoFlashMessage(w, r, "Edited your profile!")
 	http.Redirect(w, r, "/profile", http.StatusSeeOther)
 }

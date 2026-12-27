@@ -16,6 +16,9 @@ type Account struct {
 	ID       int
 	Email    string
 	Password []byte
+	// SessionVersion is stored in every session of the account. It increases when the password changes, which ends the
+	// sessions holding an older version.
+	SessionVersion int
 }
 
 type Profile struct {
@@ -148,7 +151,7 @@ func (p *Profile) Update(ctx context.Context, logger *slog.Logger, req ProfileUp
 		updateAccountAttrs.Password = pw
 	}
 
-	err = p.db.UpdateProfile(ctx, updateAccountAttrs, updateProfileAttrs)
+	sessionVersion, err := p.db.UpdateProfile(ctx, updateAccountAttrs, updateProfileAttrs)
 	if err != nil {
 		logger.ErrorContext(ctx, "error updating profile and account", slog.Any("error", err))
 		return err
@@ -157,6 +160,7 @@ func (p *Profile) Update(ctx context.Context, logger *slog.Logger, req ProfileUp
 	p.FirstName = req.FirstName
 	p.LastName = req.LastName
 	p.Account.Email = req.Email
+	p.Account.SessionVersion = sessionVersion
 
 	logger.InfoContext(ctx, "updated profile")
 
@@ -260,9 +264,10 @@ func convertGetProfileResultToProfile(ctx context.Context, res store.GetProfileR
 		LastName:  res.LastName,
 		CreatedAt: res.CreatedAt,
 		Account: Account{
-			ID:       res.AccountID,
-			Email:    res.AccountEmail,
-			Password: res.AccountPassword,
+			ID:             res.AccountID,
+			Email:          res.AccountEmail,
+			Password:       res.AccountPassword,
+			SessionVersion: res.SessionVersion,
 		},
 	}
 }

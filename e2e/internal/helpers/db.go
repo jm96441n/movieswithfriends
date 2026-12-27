@@ -14,6 +14,7 @@ import (
 type TestAccountInfo struct {
 	AccountID      int
 	ProfileID      int
+	SessionVersion int
 	Email          string
 	Password       string
 	FirstName      string
@@ -32,7 +33,7 @@ func SeedAccountWithProfile(ctx context.Context, t *testing.T, conn *pgxpool.Poo
 	hashedPassword, err := bcrypt.GenerateFromPassword([]byte(accountInfo.Password), bcrypt.DefaultCost)
 	Ok(t, err, "failed to hash password")
 
-	err = txn.QueryRow(ctx, "INSERT INTO accounts (email, password) VALUES ($1, $2) returning id_account", accountInfo.Email, hashedPassword).Scan(&accountInfo.AccountID)
+	err = txn.QueryRow(ctx, "INSERT INTO accounts (email, password) VALUES ($1, $2) returning id_account, session_version", accountInfo.Email, hashedPassword).Scan(&accountInfo.AccountID, &accountInfo.SessionVersion)
 	Ok(t, err, "failed to insert account")
 
 	err = txn.QueryRow(ctx, "INSERT INTO profiles (first_name, last_name, id_account) VALUES ($1, $2, $3) returning id_profile", accountInfo.FirstName, accountInfo.LastName, accountInfo.AccountID).Scan(&accountInfo.ProfileID)

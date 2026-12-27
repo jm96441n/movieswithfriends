@@ -35,6 +35,7 @@ type GetProfileResult struct {
 	AccountID       int
 	AccountEmail    string
 	AccountPassword []byte
+	SessionVersion  int
 }
 
 const getProfileByIDQuery = `
@@ -45,7 +46,8 @@ const getProfileByIDQuery = `
     profiles.created_at,
     accounts.id_account,
     accounts.email,
-    accounts.password
+    accounts.password,
+    accounts.session_version
   from profiles
   join accounts on profiles.id_account = accounts.id_account
   where profiles.id_profile = $1`
@@ -56,7 +58,7 @@ func (p *ProfileRepository) GetProfileByID(ctx context.Context, profileID int) (
 	res := GetProfileResult{}
 
 	err := p.db.QueryRow(ctx, getProfileByIDQuery, profileID).
-		Scan(&res.ID, &res.FirstName, &res.LastName, &res.CreatedAt, &res.AccountID, &res.AccountEmail, &res.AccountPassword)
+		Scan(&res.ID, &res.FirstName, &res.LastName, &res.CreatedAt, &res.AccountID, &res.AccountEmail, &res.AccountPassword, &res.SessionVersion)
 	if err != nil {
 		if errors.Is(err, pgx.ErrNoRows) {
 			return GetProfileResult{}, ErrNoRecord
@@ -76,7 +78,8 @@ const getProfileByEmailQuery = `
     profiles.created_at,
     accounts.id_account,
     accounts.email,
-  accounts.password
+    accounts.password,
+    accounts.session_version
   from profiles
   join accounts on profiles.id_account = accounts.id_account
   where accounts.email = $1`
@@ -86,7 +89,7 @@ func (p *ProfileRepository) GetProfileByEmail(ctx context.Context, email string)
 	defer span.End()
 	res := GetProfileResult{}
 	err := p.db.QueryRow(ctx, getProfileByEmailQuery, email).
-		Scan(&res.ID, &res.FirstName, &res.LastName, &res.CreatedAt, &res.AccountID, &res.AccountEmail, &res.AccountPassword)
+		Scan(&res.ID, &res.FirstName, &res.LastName, &res.CreatedAt, &res.AccountID, &res.AccountEmail, &res.AccountPassword, &res.SessionVersion)
 	if err != nil {
 		if err == pgx.ErrNoRows {
 			return GetProfileResult{}, ErrNoRecord
@@ -192,16 +195,17 @@ func (p *ProfileRepository) createAccountWithTxn(ctx context.Context, txn pgx.Tx
 	return accountID, nil
 }
 
-const accountExistsQuery = `SELECT EXISTS(select 1 from accounts where id_account = $1)`
+const isSessionCurrentQuery = `SELECT EXISTS(select 1 from accounts where id_account = $1 and session_version = $2)`
 
-func (p *ProfileRepository) AccountExists(ctx context.Context, id int) (bool, error) {
-	ctx, span, _ := metrics.SpanFromContext(ctx, "profileRepository.AccountExists")
+// IsSessionCurrent reports whether the account exists and still has the given session version.
+func (p *ProfileRepository) IsSessionCurrent(ctx context.Context, accountID, sessionVersion int) (bool, error) {
+	ctx, span, _ := metrics.SpanFromContext(ctx, "profileRepository.IsSessionCurrent")
 	defer span.End()
-	var exists bool
+	var current bool
 
-	err := p.db.QueryRow(ctx, accountExistsQuery, id).Scan(&exists)
+	err := p.db.QueryRow(ctx, isSessionCurrentQuery, accountID, sessionVersion).Scan(&current)
 
-	return exists, err
+	return current, err
 }
 
 type AccountUpdateAttrs struct {
@@ -216,51 +220,64 @@ type ProfileUpdateAttrs struct {
 	LastName  string
 }
 
-func (p *ProfileRepository) UpdateProfile(ctx context.Context, accountAttrs AccountUpdateAttrs, profileAttrs ProfileUpdateAttrs) error {
+// UpdateProfile updates the account and profile and returns the account's session version, which increases when the
+// password is updated.
+func (p *ProfileRepository) UpdateProfile(ctx context.Context, accountAttrs AccountUpdateAttrs, profileAttrs ProfileUpdateAttrs) (int, error) {
 	ctx, span, _ := metrics.SpanFromContext(ctx, "profileRepository.UpdateProfile")
 	defer span.End()
 	txn, err := p.db.BeginTx(ctx, pgx.TxOptions{})
 	if err != nil {
-		return err
+		return 0, err
 	}
 
 	defer txn.Rollback(ctx)
 
-	err = updateAccount(ctx, txn, accountAttrs)
+	sessionVersion, err := updateAccount(ctx, txn, accountAttrs)
 	if err != nil {
-		return err
+		return 0, err
 	}
 
 	err = updateProfile(ctx, txn, profileAttrs)
 	if err != nil {
-		return err
+		return 0, err
 	}
 
 	err = txn.Commit(ctx)
 	if err != nil {
-		return err
+		return 0, err
 	}
 
-	return nil
+	return sessionVersion, nil
 }
 
-func updateAccount(ctx context.Context, txn pgx.Tx, attrs AccountUpdateAttrs) error {
+const updateAccountQuery = `update accounts set email = $1 where id_account = $2 returning session_version`
+
+const updateAccountAndPasswordQuery = `
+  update accounts
+  set email = $1, password = $2, session_version = session_version + 1
+  where id_account = $3
+  returning session_version`
+
+// updateAccount returns the account's session version after the update.
+func updateAccount(ctx context.Context, txn pgx.Tx, attrs AccountUpdateAttrs) (int, error) {
 	ctx, span, _ := metrics.SpanFromContext(ctx, "profileRepository.updateAccount")
 	defer span.End()
-	if len(attrs.Password) == 0 {
-		_, err := txn.Exec(ctx, `update accounts set email = $1 where id_account = $2`, attrs.Email, attrs.ID)
-		if err != nil {
-			return handleUniqueConstraintForEmail(err)
-		}
-		return nil
+
+	query, args := updateAccountQuery, []any{attrs.Email, attrs.ID}
+	if len(attrs.Password) > 0 {
+		query, args = updateAccountAndPasswordQuery, []any{attrs.Email, attrs.Password, attrs.ID}
 	}
 
-	_, err := txn.Exec(ctx, `update accounts set email = $1, password = $2 where id_account = $3`, attrs.Email, attrs.Password, attrs.ID)
+	var sessionVersion int
+	err := txn.QueryRow(ctx, query, args...).Scan(&sessionVersion)
 	if err != nil {
-		return handleUniqueConstraintForEmail(err)
+		if errors.Is(err, pgx.ErrNoRows) {
+			return 0, ErrNoRecord
+		}
+		return 0, handleUniqueConstraintForEmail(err)
 	}
 
-	return nil
+	return sessionVersion, nil
 }
 
 func handleUniqueConstraintForEmail(err error) error {

@@ -160,9 +160,9 @@ func TestCreateProfile(t *testing.T) {
 	}
 }
 
-func TestAccountExists(t *testing.T) {
+func TestIsSessionCurrent(t *testing.T) {
 	t.Parallel()
-	schemaName := fmt.Sprintf("%s_account_exists_schema", baseSchemaName)
+	schemaName := fmt.Sprintf("%s_is_session_current_schema", baseSchemaName)
 	ctx := context.Background()
 	connPool := testhelpers.SetupConnPool(ctx, t, schemaName)
 	t.Cleanup(func() { testhelpers.CleanupAndResetDB(ctx, t, connPool, schemaName) })
@@ -170,16 +170,29 @@ func TestAccountExists(t *testing.T) {
 	_, existingAccountID, _ := seedProfile(ctx, t, connPool, "FirstName", "LastName", "email@email.com", []byte("password"))
 
 	testCases := map[string]struct {
-		want      bool
-		accountID int
+		want           bool
+		accountID      int
+		sessionVersion int
 	}{
-		"accountExists": {
-			want:      true,
-			accountID: existingAccountID,
+		"currentVersion": {
+			want:           true,
+			accountID:      existingAccountID,
+			sessionVersion: 1,
+		},
+		"otherVersion": {
+			want:           false,
+			accountID:      existingAccountID,
+			sessionVersion: 2,
+		},
+		"zeroVersion": {
+			want:           false,
+			accountID:      existingAccountID,
+			sessionVersion: 0,
 		},
 		"accountDoesNotExist": {
-			want:      false,
-			accountID: 0,
+			want:           false,
+			accountID:      0,
+			sessionVersion: 1,
 		},
 	}
 
@@ -187,9 +200,9 @@ func TestAccountExists(t *testing.T) {
 		t.Run(name, func(t *testing.T) {
 			repo := store.NewProfileRepository(connPool)
 
-			got, err := repo.AccountExists(ctx, testCase.accountID)
+			got, err := repo.IsSessionCurrent(ctx, testCase.accountID, testCase.sessionVersion)
 
-			testhelpers.Ok(t, err, "failed to check if account exists")
+			testhelpers.Ok(t, err, "failed to check the session version")
 			testhelpers.Assert(t, got == testCase.want, "expected %v, got %v", testCase.want, got)
 		})
 	}
@@ -230,6 +243,7 @@ func TestUpdateProfile(t *testing.T) {
 				LastName:        newLastName,
 				AccountEmail:    newEmail,
 				AccountPassword: originalPassword,
+				SessionVersion:  1,
 			},
 		},
 		"updateSucceedsWithPasswordChange": {
@@ -247,6 +261,7 @@ func TestUpdateProfile(t *testing.T) {
 				LastName:        newLastName,
 				AccountEmail:    newEmail,
 				AccountPassword: newPassword,
+				SessionVersion:  2,
 			},
 		},
 		"updateFailsWithoutPasswordDupeEmail": {
@@ -263,6 +278,7 @@ func TestUpdateProfile(t *testing.T) {
 				LastName:        originalLastName,
 				AccountEmail:    originalEmail,
 				AccountPassword: originalPassword,
+				SessionVersion:  1,
 			},
 		},
 		"updateFailsWithPasswordDupeEmail": {
@@ -280,6 +296,7 @@ func TestUpdateProfile(t *testing.T) {
 				LastName:        originalLastName,
 				AccountEmail:    originalEmail,
 				AccountPassword: originalPassword,
+				SessionVersion:  1,
 			},
 		},
 	}
@@ -305,11 +322,16 @@ func TestUpdateProfile(t *testing.T) {
 
 			repo := store.NewProfileRepository(connPool)
 
-			err := repo.UpdateProfile(ctx, testCase.accountUpdateAttrs, testCase.profileUpdateAttrs)
+			sessionVersion, err := repo.UpdateProfile(ctx, testCase.accountUpdateAttrs, testCase.profileUpdateAttrs)
 			testhelpers.Assert(tt, errors.Is(err, testCase.expectedErr), "expected %v error, got %v", testCase.expectedErr, err)
 
 			got, err := repo.GetProfileByID(ctx, existingProfileID)
 			testhelpers.Ok(tt, err, "failed to get updated profile")
+
+			testhelpers.Assert(tt, got.SessionVersion == testCase.want.SessionVersion, "expected session version %v, got %v", testCase.want.SessionVersion, got.SessionVersion)
+			if testCase.expectedErr == nil {
+				testhelpers.Assert(tt, sessionVersion == got.SessionVersion, "expected the update to return session version %v, got %v", got.SessionVersion, sessionVersion)
+			}
 
 			testhelpers.Assert(tt, got.FirstName == testCase.want.FirstName, "expected %v, got %v", testCase.want.FirstName, got.FirstName)
 			testhelpers.Assert(tt, got.LastName == testCase.want.LastName, "expected %v, got %v", testCase.want.LastName, got.LastName)

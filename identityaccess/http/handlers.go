@@ -26,7 +26,8 @@ type renderer interface {
 type sessionStore interface {
 	GetProfileIDFromSession(ctx context.Context, r *http.Request) (int, error)
 	GetAccountIDFromSession(ctx context.Context, r *http.Request) (int, error)
-	SetProfileSessionValues(ctx context.Context, w http.ResponseWriter, r *http.Request, accountID, profileID int, fullName, email string) error
+	GetSessionVersionFromSession(ctx context.Context, r *http.Request) (int, error)
+	SetProfileSessionValues(ctx context.Context, w http.ResponseWriter, r *http.Request, accountID, sessionVersion, profileID int, fullName, email string) error
 	Logout(w http.ResponseWriter, r *http.Request) error
 }
 

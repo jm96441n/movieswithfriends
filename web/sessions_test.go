@@ -19,7 +19,7 @@ func TestSessionAccessor_Logout(t *testing.T) {
 	flashMessager := web.NewFlashMessager(logger, cookieStore)
 
 	req := httptest.NewRequest(http.MethodPost, "/logout", nil)
-	err := accessor.SetProfileSessionValues(req.Context(), httptest.NewRecorder(), req, 1, 2, "Jane Doe", "jane@example.com")
+	err := accessor.SetProfileSessionValues(req.Context(), httptest.NewRecorder(), req, 1, 1, 2, "Jane Doe", "jane@example.com")
 	if err != nil {
 		t.Fatalf("failed to create session: %v", err)
 	}
@@ -52,4 +52,47 @@ func TestSessionAccessor_Logout(t *testing.T) {
 	if len(session.Values) != 0 {
 		t.Errorf("expected an empty session, got %v", session.Values)
 	}
+}
+
+func TestSessionAccessor_GetSessionVersionFromSession(t *testing.T) {
+	t.Parallel()
+
+	accessor := web.NewSessionAccessor(web.NewCookieStore([]byte("test-key")), slog.New(slog.DiscardHandler))
+
+	t.Run("returns the version the session was created with", func(t *testing.T) {
+		t.Parallel()
+
+		req := httptest.NewRequest(http.MethodGet, "/", nil)
+		err := accessor.SetProfileSessionValues(req.Context(), httptest.NewRecorder(), req, 1, 3, 2, "Jane Doe", "jane@example.com")
+		if err != nil {
+			t.Fatalf("failed to create session: %v", err)
+		}
+
+		got, err := accessor.GetSessionVersionFromSession(req.Context(), req)
+		if err != nil {
+			t.Fatalf("failed to get session version: %v", err)
+		}
+		if got != 3 {
+			t.Errorf("expected session version 3, got %d", got)
+		}
+	})
+
+	t.Run("fails without a session", func(t *testing.T) {
+		t.Parallel()
+
+		req := httptest.NewRequest(http.MethodGet, "/", nil)
+		if _, err := accessor.GetSessionVersionFromSession(req.Context(), req); !errors.Is(err, web.ErrFailedToGetSessionVersion) {
+			t.Errorf("expected ErrFailedToGetSessionVersion, got %v", err)
+		}
+	})
+
+	t.Run("fails for an undecodable cookie", func(t *testing.T) {
+		t.Parallel()
+
+		req := httptest.NewRequest(http.MethodGet, "/", nil)
+		req.AddCookie(&http.Cookie{Name: "moviesWithFriendsCookie", Value: "stale"})
+		if _, err := accessor.GetSessionVersionFromSession(req.Context(), req); !errors.Is(err, web.ErrFailedToGetSessionVersion) {
+			t.Errorf("expected ErrFailedToGetSessionVersion, got %v", err)
+		}
+	})
 }

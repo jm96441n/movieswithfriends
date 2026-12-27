@@ -56,40 +56,53 @@ func (a *AuthMiddlewares) AuthenticateMiddleware() func(http.HandlerFunc) http.H
 					return
 				}
 				logger.ErrorContext(ctx, "error getting account id from session, logging user out", slog.Any("error", err))
-				if err := a.sessionStore.Logout(w, req); err != nil {
-					logger.ErrorContext(ctx, "failed to log user out", slog.Any("error", err))
-				}
-				// This also wraps /login, so redirecting there could loop. Continue unauthenticated instead:
-				// AuthenticatedMiddleware redirects the routes that need a login.
-				next.ServeHTTP(w, req)
+				a.continueLoggedOut(w, req, next)
 				return
 			}
 
-			exists, err := a.auth.AccountExists(req.Context(), id)
+			sessionVersion, err := a.sessionStore.GetSessionVersionFromSession(ctx, req)
 			if err != nil {
-				logger.ErrorContext(ctx, "error fetching id", slog.Any("error", err))
+				logger.InfoContext(ctx, "session has no version, logging user out", slog.Int("accountID", id), slog.Any("error", err))
+				a.continueLoggedOut(w, req, next)
+				return
+			}
+
+			current, err := a.auth.IsSessionCurrent(req.Context(), id, sessionVersion)
+			if err != nil {
+				logger.ErrorContext(ctx, "error checking session version", slog.Any("error", err))
 				a.renderer.ServerError(w, req, err)
 				return
 			}
 
-			if exists {
-				profile, err := a.getProfileFromSession(req)
-				if err != nil {
-					logger.ErrorContext(ctx, "error fetching profile", slog.Any("error", err))
-					a.renderer.ServerError(w, req, err)
-					return
-				}
-
-				ctx := context.WithValue(req.Context(), web.IsAuthenticatedContextKey, true)
-				ctx = context.WithValue(ctx, web.EmailContextKey, profile.Account.Email)
-				ctx = context.WithValue(ctx, web.FullNameContextKey, profile.FirstName+" "+profile.LastName)
-
-				req = req.WithContext(ctx)
+			if !current {
+				logger.InfoContext(ctx, "session is no longer valid, logging user out", slog.Int("accountID", id))
+				a.continueLoggedOut(w, req, next)
+				return
 			}
 
-			next.ServeHTTP(w, req)
+			profile, err := a.getProfileFromSession(req)
+			if err != nil {
+				logger.ErrorContext(ctx, "error fetching profile", slog.Any("error", err))
+				a.renderer.ServerError(w, req, err)
+				return
+			}
+
+			authCtx := context.WithValue(req.Context(), web.IsAuthenticatedContextKey, true)
+			authCtx = context.WithValue(authCtx, web.EmailContextKey, profile.Account.Email)
+			authCtx = context.WithValue(authCtx, web.FullNameContextKey, profile.FirstName+" "+profile.LastName)
+
+			next.ServeHTTP(w, req.WithContext(authCtx))
 		})
 	}
+}
+
+// continueLoggedOut clears the session and serves the request unauthenticated. AuthenticateMiddleware also wraps /login, so
+// redirecting there could loop: AuthenticatedMiddleware redirects the routes that need a login.
+func (a *AuthMiddlewares) continueLoggedOut(w http.ResponseWriter, req *http.Request, next http.HandlerFunc) {
+	if err := a.sessionStore.Logout(w, req); err != nil {
+		a.logger.ErrorContext(req.Context(), "failed to log user out", slog.Any("error", err))
+	}
+	next.ServeHTTP(w, req)
 }
 
 func (a *AuthMiddlewares) getProfileFromSession(r *http.Request) (*identityaccess.Profile, error) {

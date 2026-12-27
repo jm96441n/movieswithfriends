@@ -156,10 +156,10 @@ func TestAuthenticator_Authenticate(t *testing.T) {
 	}
 }
 
-func TestAccountExists(t *testing.T) {
+func TestIsSessionCurrent(t *testing.T) {
 	t.Parallel()
 	ctx := context.Background()
-	schemaName := "identityaccess_authenticator_account_exists_schema"
+	schemaName := "identityaccess_authenticator_is_session_current_schema"
 	connPool := testhelpers.SetupConnPool(ctx, t, schemaName)
 
 	t.Cleanup(func() { testhelpers.CleanupAndResetDB(ctx, t, connPool, schemaName) })
@@ -176,22 +176,30 @@ func TestAccountExists(t *testing.T) {
 	}
 
 	testCases := map[string]struct {
-		want      bool
-		accountID int
+		want           bool
+		accountID      int
+		sessionVersion int
 	}{
-		"accountExists": {
-			want:      true,
-			accountID: existingAccountID,
+		"currentVersion": {
+			want:           true,
+			accountID:      existingAccountID,
+			sessionVersion: 1,
+		},
+		"otherVersion": {
+			want:           false,
+			accountID:      existingAccountID,
+			sessionVersion: 2,
 		},
 		"accountDoesNotExist": {
-			want:      false,
-			accountID: 0,
+			want:           false,
+			accountID:      0,
+			sessionVersion: 1,
 		},
 	}
 
 	for name, tc := range testCases {
 		t.Run(name, func(tt *testing.T) {
-			got, err := authenticator.AccountExists(ctx, tc.accountID)
+			got, err := authenticator.IsSessionCurrent(ctx, tc.accountID, tc.sessionVersion)
 			testhelpers.Ok(t, err, "expected not error, got %v", err)
 			testhelpers.Assert(t, got == tc.want, "expected %v, got %v", tc.want, got)
 		})

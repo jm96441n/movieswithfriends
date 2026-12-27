@@ -41,13 +41,22 @@ func (h *Handlers) LoginHandler(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	err = h.sessionStore.SetProfileSessionValues(ctx, w, r, profile.Account.ID, profile.ID, profile.FirstName+" "+profile.LastName, profile.Account.Email)
+	err = h.setProfileSession(w, r, profile)
 	if err != nil {
 		h.renderer.ServerError(w, r, err)
 		return
 	}
 
 	http.Redirect(w, r, "/profile", http.StatusSeeOther)
+}
+
+// setProfileSession logs the request's session in as the given profile.
+func (h *Handlers) setProfileSession(w http.ResponseWriter, r *http.Request, profile *identityaccess.Profile) error {
+	return h.sessionStore.SetProfileSessionValues(
+		r.Context(), w, r,
+		profile.Account.ID, profile.Account.SessionVersion, profile.ID,
+		profile.FirstName+" "+profile.LastName, profile.Account.Email,
+	)
 }
 
 // LogoutHandler logs out the current user.

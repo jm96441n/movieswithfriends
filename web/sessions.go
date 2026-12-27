@@ -3,6 +3,7 @@ package web
 import (
 	"context"
 	"errors"
+	"fmt"
 	"log/slog"
 	"net/http"
 
@@ -29,6 +30,7 @@ var (
 	ErrFailedToGetProfileIDFromSession = errors.New("failed to get profile id from session")
 	ErrFailedToGetPartyIDFromSession   = errors.New("failed to get current party id from session")
 	ErrFailedToGetAccountIDFromSession = errors.New("failed to get accountl id from session")
+	ErrFailedToGetSessionVersion       = errors.New("failed to get session version from session")
 )
 
 // NewCookieStore returns the store backing the session cookie. The cookie is hidden from JavaScript and is not sent on
@@ -126,7 +128,26 @@ func (s *SessionAccessor) GetAccountIDFromSession(ctx context.Context, r *http.R
 	return accountID, nil
 }
 
-func (s *SessionAccessor) SetProfileSessionValues(ctx context.Context, w http.ResponseWriter, r *http.Request, accountID int, profileID int, fullName string, email string) error {
+// GetSessionVersionFromSession retrieves the account's session version at the time the session was created. Sessions from
+// before versions were introduced do not have one.
+func (s *SessionAccessor) GetSessionVersionFromSession(ctx context.Context, r *http.Request) (int, error) {
+	_, span, _ := metrics.SpanFromContext(ctx, "getSessionVersionFromSession")
+	defer span.End()
+
+	session, err := s.sessionStore.Get(r, sessionName)
+	if err != nil {
+		return 0, fmt.Errorf("%w: %w", ErrFailedToGetSessionVersion, err)
+	}
+
+	sessionVersion, ok := session.Values["sessionVersion"].(int)
+	if !ok {
+		return 0, ErrFailedToGetSessionVersion
+	}
+
+	return sessionVersion, nil
+}
+
+func (s *SessionAccessor) SetProfileSessionValues(ctx context.Context, w http.ResponseWriter, r *http.Request, accountID int, sessionVersion int, profileID int, fullName string, email string) error {
 	session, err := s.sessionStore.Get(r, sessionName)
 	if err != nil {
 		// stale/undecodable cookie: Get returns a fresh session we can still use
@@ -134,6 +155,7 @@ func (s *SessionAccessor) SetProfileSessionValues(ctx context.Context, w http.Re
 	}
 
 	session.Values["accountID"] = accountID
+	session.Values["sessionVersion"] = sessionVersion
 	session.Values["profileID"] = profileID
 	session.Values["fullName"] = fullName
 	session.Values["email"] = email

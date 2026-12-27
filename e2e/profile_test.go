@@ -17,8 +17,9 @@ func TestProfile(t *testing.T) {
 	connPool, page, port := helpers.SetupSuite(ctx, t)
 
 	tests := map[string]func(*testing.T){
-		"testCanViewProfile": testCanViewProfile(ctx, connPool, page, port),
-		"testCanEditProfile": testCanEditProfile(ctx, connPool, page, port),
+		"testCanViewProfile":                  testCanViewProfile(ctx, connPool, page, port),
+		"testCanEditProfile":                  testCanEditProfile(ctx, connPool, page, port),
+		"testPasswordChangeEndsOtherSessions": testPasswordChangeEndsOtherSessions(ctx, connPool, page, port),
 	}
 
 	for name, testFn := range tests {
@@ -210,6 +211,47 @@ func testCanEditProfile(ctx context.Context, testConn *pgxpool.Pool, page playwr
 
 		// login with the new email
 		loginThroughUI(t, page, newEmail, newPassword)
+	}
+}
+
+func testPasswordChangeEndsOtherSessions(ctx context.Context, testConn *pgxpool.Pool, page playwright.Page, appPort string) func(t *testing.T) {
+	return func(t *testing.T) {
+		helpers.Setup(ctx, t, testConn, page)
+		helpers.SeedAccountWithProfile(ctx, t, testConn, helpers.TestAccountInfo{Email: "buddy@santa.com", Password: "anotherpassword", FirstName: "Buddy", LastName: "TheElf"})
+
+		loginURL := fmt.Sprintf("http://localhost:%s/login", appPort)
+		profileURL := fmt.Sprintf("http://localhost:%s/profile", appPort)
+		pageAssertions := playwright.NewPlaywrightAssertions()
+
+		otherPage := helpers.NewIsolatedPage(t, page)
+
+		for _, p := range []playwright.Page{page, otherPage} {
+			_, err := p.Goto(loginURL)
+			helpers.Ok(t, err, "could not goto login page")
+			loginThroughUI(t, p, "buddy@santa.com", "anotherpassword")
+		}
+
+		newPassword := "1NewPassword"
+		helpers.Ok(t, page.Locator("text=Edit Profile").Click(), "failed to click the 'Edit Profile' link")
+		helpers.FillInField(t, helpers.FormField{Value: "anotherpassword", Label: "Current Password"}, page)
+		helpers.FillInField(t, helpers.FormField{Value: newPassword, Label: "New Password"}, page, playwright.PageGetByLabelOptions{Exact: playwright.Bool(true)})
+		helpers.FillInField(t, helpers.FormField{Value: newPassword, Label: "Confirm New Password"}, page)
+		helpers.Ok(t, page.Locator("button:has-text('Save Changes')").Click(), "Could not click the 'Save Changes' button")
+
+		// the session that changed the password stays logged in
+		helpers.Ok(t, pageAssertions.Page(page).ToHaveURL(profileURL), "expected to be on the profile page")
+		helpers.InfoFlashMessageShouldBe(t, page, pageAssertions, "Edited your profile!")
+		_, err := page.Reload()
+		helpers.Ok(t, err, "could not reload profile page")
+		helpers.Ok(t, pageAssertions.Page(page).ToHaveURL(profileURL), "expected to still be logged in")
+
+		// the other one has to log in again
+		_, err = otherPage.Goto(profileURL)
+		helpers.Ok(t, err, "could not goto profile page")
+		helpers.Ok(t, pageAssertions.Page(otherPage).ToHaveURL(loginURL), "expected the other session to be logged out")
+		helpers.Ok(t, pageAssertions.Locator(otherPage.Locator(".alert-danger")).ToHaveText("Please log in first."), "expected to be asked to log in")
+
+		loginThroughUI(t, otherPage, "buddy@santa.com", newPassword)
 	}
 }
 

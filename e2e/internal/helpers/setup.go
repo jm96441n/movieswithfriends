@@ -45,6 +45,23 @@ func SetupSuite(ctx context.Context, t *testing.T) (*pgxpool.Pool, playwright.Pa
 	return connPool, page, port.Port()
 }
 
+// NewIsolatedPage opens a page that shares no cookies with the given one, like a second browser.
+func NewIsolatedPage(t *testing.T, page playwright.Page) playwright.Page {
+	t.Helper()
+
+	browserCtx, err := page.Context().Browser().NewContext()
+	Ok(t, err, "could not create browser context")
+	t.Cleanup(func() {
+		Ok(t, browserCtx.Close(), "could not close browser context")
+	})
+
+	isolated, err := browserCtx.NewPage()
+	Ok(t, err, "could not create page")
+	proxyExternalRequests(t, isolated)
+
+	return isolated
+}
+
 // proxyExternalRequests fetches CDN assets through the playwright driver rather than chromium. Containers starting and
 // stopping in parallel tests change the host's network interfaces, which makes chromium abort in-flight external requests
 // with ERR_NETWORK_CHANGED and leaves the page without bootstrap or htmx.

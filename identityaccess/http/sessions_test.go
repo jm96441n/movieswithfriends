@@ -27,7 +27,7 @@ func newLoggedInRequest(t *testing.T, accessor *web.SessionAccessor, method, tar
 
 	rec := httptest.NewRecorder()
 	loginReq := httptest.NewRequest(http.MethodPost, "/login", nil)
-	err := accessor.SetProfileSessionValues(context.Background(), rec, loginReq, 1, profileID, "Jane Doe", "jane@example.com")
+	err := accessor.SetProfileSessionValues(context.Background(), rec, loginReq, 1, 1, profileID, "Jane Doe", "jane@example.com")
 	testhelpers.Ok(t, err, "failed to create session")
 
 	return followUpRequest(method, target, rec)

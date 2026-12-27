@@ -132,12 +132,14 @@ func (a *Authenticator) Authenticate(ctx context.Context, logger *slog.Logger, e
 	return profile, nil
 }
 
-func (a *Authenticator) AccountExists(ctx context.Context, accountID int) (bool, error) {
-	ctx, span, _ := metrics.SpanFromContext(ctx, "authenticator.AccountExists")
+// IsSessionCurrent reports whether a session with the given version may still be used for the account. It may not once the
+// password has changed or the account is gone.
+func (a *Authenticator) IsSessionCurrent(ctx context.Context, accountID, sessionVersion int) (bool, error) {
+	ctx, span, _ := metrics.SpanFromContext(ctx, "authenticator.IsSessionCurrent")
 	defer span.End()
-	found, err := a.ProfileRepository.AccountExists(ctx, accountID)
+	current, err := a.ProfileRepository.IsSessionCurrent(ctx, accountID, sessionVersion)
 	if err != nil {
 		return false, err
 	}
-	return found, nil
+	return current, nil
 }
