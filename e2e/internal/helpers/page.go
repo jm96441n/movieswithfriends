@@ -8,7 +8,7 @@ import (
 	"testing"
 
 	"github.com/gorilla/securecookie"
-	"github.com/playwright-community/playwright-go"
+	"github.com/mxschmitt/playwright-go"
 )
 
 func WaitForInput(t *testing.T) {
