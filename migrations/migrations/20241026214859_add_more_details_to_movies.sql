@@ -12,7 +12,7 @@ ALTER table movies
 -- +goose StatementBegin
 SELECT 'down SQL query';
 ALTER table movies 
-  DROP COLUMN runtime INT, 
-  DROP COLUMN rating FLOAT,
-  DROP COLUMN genres TEXT[];
+  DROP COLUMN runtime, 
+  DROP COLUMN rating,
+  DROP COLUMN genres;
 -- +goose StatementEnd

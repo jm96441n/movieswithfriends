@@ -7,5 +7,5 @@ ALTER TABLE accounts ADD CONSTRAINT unique_email_addresses UNIQUE(email);
 -- +goose Down
 -- +goose StatementBegin
 SELECT 'down SQL query';
-ALTER TABLE accounts DROP CONSTRAINT unique_email_addresses UNIQUE(email);
+ALTER TABLE accounts DROP CONSTRAINT unique_email_addresses;
 -- +goose StatementEnd

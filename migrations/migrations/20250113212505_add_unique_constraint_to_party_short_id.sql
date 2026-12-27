@@ -7,5 +7,5 @@ ALTER TABLE parties ADD CONSTRAINT unique_parties_short_id UNIQUE(short_id);
 -- +goose Down
 -- +goose StatementBegin
 SELECT 'down SQL query';
-ALTER TABLE parties DROP CONSTRAINT unique_parties_short_id UNIQUE(short_id);
+ALTER TABLE parties DROP CONSTRAINT unique_parties_short_id;
 -- +goose StatementEnd

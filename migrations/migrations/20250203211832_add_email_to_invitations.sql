@@ -11,5 +11,6 @@ ALTER TABLE invitations ADD CONSTRAINT fk_invitations_party FOREIGN KEY(id_party
 -- +goose StatementBegin
 SELECT 'down SQL query';
 -- +goose StatementEnd
+-- id_profile stays nullable, because invitations to people without an account have no profile.
 ALTER TABLE invitations DROP COLUMN email;
 ALTER TABLE invitations DROP COLUMN id_party;
