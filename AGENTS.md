@@ -4,7 +4,7 @@ This document provides essential information for AI coding agents working in thi
 
 ## Project Overview
 
-**Tech Stack:** Go 1.23, PostgreSQL 17, htmx, Bootstrap 5, OpenTelemetry  
+**Tech Stack:** Go 1.27, PostgreSQL 17, htmx, Bootstrap 5, OpenTelemetry  
 **Architecture:** Domain-Driven Design with clear bounded contexts  
 **Domains:** `identityaccess` (users/auth), `partymgmt` (parties/movies)
 
