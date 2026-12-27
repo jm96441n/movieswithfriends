@@ -30,13 +30,18 @@ type Renderer struct {
 
 // NewRenderer builds a Renderer, returning an error if any template fails to parse.
 func NewRenderer(logger *slog.Logger, sessionStore *SessionAccessor, loader *Loader) (*Renderer, error) {
+	return newRenderer(ui.TemplateFS, logger, sessionStore, loader)
+}
+
+// newRenderer is NewRenderer with the templates read from filesystem, so that tests can supply broken ones.
+func newRenderer(filesystem fs.FS, logger *slog.Logger, sessionStore *SessionAccessor, loader *Loader) (*Renderer, error) {
 	r := Renderer{
 		sessionStore: sessionStore,
 		assetLoader:  loader,
 		logger:       logger,
 	}
 
-	if err := r.initTemplateCache(ui.TemplateFS); err != nil {
+	if err := r.initTemplateCache(filesystem); err != nil {
 		return nil, fmt.Errorf("failed to initialize template cache: %w", err)
 	}
 

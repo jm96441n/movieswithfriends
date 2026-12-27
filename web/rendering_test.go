@@ -62,3 +62,24 @@ func TestInitTemplateCacheReturnsErrors(t *testing.T) {
 		t.Run(name, test)
 	}
 }
+
+func TestNewRendererReturnsTemplateErrors(t *testing.T) {
+	t.Parallel()
+
+	filesystem := fstest.MapFS{
+		"html/base.gohtml":         {Data: []byte(`{{ define "base" }}{{ end }}`)},
+		"html/partials/nav.gohtml": {Data: []byte(`{{ define "nav" }}{{ end }}`)},
+		"html/pages/broken.gohtml": {Data: []byte(`{{ if }}`)},
+	}
+
+	renderer, err := newRenderer(filesystem, nil, nil, nil)
+	if err == nil {
+		t.Fatal("expected an error for a template that does not parse")
+	}
+	if !strings.Contains(err.Error(), "html/pages/broken.gohtml") {
+		t.Errorf("expected error to name the broken template, got: %v", err)
+	}
+	if renderer != nil {
+		t.Error("expected no renderer to be returned with the error")
+	}
+}
