@@ -76,6 +76,12 @@ func assertLoginRedirect(t *testing.T, rec *httptest.ResponseRecorder, flashKey,
 	if loc := rec.Header().Get("Location"); loc != "/login" {
 		t.Errorf("expected redirect to /login, got %q", loc)
 	}
+	assertOnlyFlash(t, rec, flashKey, wantFlash)
+}
+
+// assertOnlyFlash checks that the next page shows wantFlash and no other message.
+func assertOnlyFlash(t *testing.T, rec *httptest.ResponseRecorder, flashKey, wantFlash string) {
+	t.Helper()
 
 	session, err := web.NewCookieStore([]byte("test-key")).Get(followUpRequest(http.MethodGet, "/login", rec), sessionCookieName)
 	testhelpers.Ok(t, err, "failed to read session")

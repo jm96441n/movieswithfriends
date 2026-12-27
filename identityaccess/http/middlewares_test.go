@@ -11,6 +11,7 @@ import (
 	"github.com/gorilla/sessions"
 
 	identityaccesshttp "github.com/jm96441n/movieswithfriends/identityaccess/http"
+	"github.com/jm96441n/movieswithfriends/testhelpers"
 	"github.com/jm96441n/movieswithfriends/web"
 )
 
@@ -44,7 +45,7 @@ func TestAuthenticateMiddleware_UnreadableSession(t *testing.T) {
 	logger := slog.New(slog.DiscardHandler)
 
 	// Serves a request from a logged in user through both middlewares, as web.Routes does for authenticated routes.
-	serve := func(t *testing.T, authenticatedRoute bool) (*httptest.ResponseRecorder, *web.SessionAccessor, bool) {
+	serve := func(t *testing.T, authenticatedRoute, htmx bool) (*httptest.ResponseRecorder, *web.SessionAccessor, bool) {
 		t.Helper()
 
 		cookieStore := web.NewCookieStore([]byte("test-key"))
@@ -64,8 +65,12 @@ func TestAuthenticateMiddleware_UnreadableSession(t *testing.T) {
 			handler = mw.AuthenticatedMiddleware()(handler)
 		}
 
+		req := newLoggedInRequest(t, accessor, http.MethodGet, "/", 1)
+		if htmx {
+			req.Header.Set("HX-Request", "true")
+		}
 		rec := httptest.NewRecorder()
-		mw.AuthenticateMiddleware()(handler)(rec, newLoggedInRequest(t, accessor, http.MethodGet, "/", 1))
+		mw.AuthenticateMiddleware()(handler)(rec, req)
 		return rec, accessor, called
 	}
 
@@ -73,7 +78,7 @@ func TestAuthenticateMiddleware_UnreadableSession(t *testing.T) {
 		"public routes are served without redirecting": func(t *testing.T) {
 			t.Parallel()
 
-			rec, accessor, called := serve(t, false)
+			rec, accessor, called := serve(t, false, false)
 
 			if !called {
 				t.Error("expected the handler to be called")
@@ -86,12 +91,25 @@ func TestAuthenticateMiddleware_UnreadableSession(t *testing.T) {
 		"authenticated routes redirect to login": func(t *testing.T) {
 			t.Parallel()
 
-			rec, accessor, called := serve(t, true)
+			rec, accessor, called := serve(t, true, false)
 
 			if called {
 				t.Error("expected the protected handler not to be called")
 			}
 			assertLoginRedirect(t, rec, web.FlashErrorKey, "Please log in first.")
+			assertLoggedOut(t, accessor, rec)
+		},
+		"authenticated routes make htmx open login": func(t *testing.T) {
+			t.Parallel()
+
+			rec, accessor, called := serve(t, true, true)
+
+			if called {
+				t.Error("expected the protected handler not to be called")
+			}
+			testhelpers.Equals(t, http.StatusOK, rec.Code)
+			testhelpers.Equals(t, "/login", rec.Header().Get("HX-Redirect"))
+			assertOnlyFlash(t, rec, web.FlashErrorKey, "Please log in first.")
 			assertLoggedOut(t, accessor, rec)
 		},
 	}

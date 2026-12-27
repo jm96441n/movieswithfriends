@@ -15,6 +15,10 @@ var Headless bool
 func Setup(ctx context.Context, t *testing.T, testConn *pgxpool.Pool, page playwright.Page) {
 	t.Helper()
 	t.Cleanup(func() {
+		// Leave the page first: once the account is gone, its pending htmx requests would open the login page, which
+		// interrupts the navigation of the next test.
+		_, err := page.Goto("about:blank")
+		Ok(t, err, "could not leave the page")
 		cleanupAndResetDB(ctx, t, testConn)
 		Ok(t, page.Context().ClearCookies(), "faild to clear browser cookies")
 	})
