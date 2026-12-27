@@ -119,7 +119,11 @@ function linkErrorMessages(form) {
     }
 
     input.setAttribute('aria-invalid', invalid)
-    input.setAttribute('aria-describedby', describedBy.join(' '))
+    if (describedBy.length > 0) {
+      input.setAttribute('aria-describedby', describedBy.join(' '))
+    } else {
+      input.removeAttribute('aria-describedby')
+    }
   }
 }
 

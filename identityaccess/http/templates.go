@@ -100,10 +100,6 @@ func (s *SignupTemplateData) InitHasErrorFields() {
 	s.HasLastNameError = new(bool)
 }
 
-func (s *SignupTemplateData) GetErrorFields() (email, firstName, lastName **bool) {
-	return &s.HasEmailError, &s.HasFirstNameError, &s.HasLastNameError
-}
-
 func (h *Handlers) NewSignupTemplateData(r *http.Request, w http.ResponseWriter, path string) *SignupTemplateData {
 	return &SignupTemplateData{
 		BaseTemplateData: h.newBaseTemplateData(r, w, path),

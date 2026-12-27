@@ -48,20 +48,17 @@ func (h *Handlers) SignUpHandler(w http.ResponseWriter, r *http.Request) {
 			data.InitHasErrorFields()
 			data.setLengthErrors(signupErr.FirstNameError, signupErr.LastNameError, signupErr.EmailError)
 
-			// Get pointers to error fields
-			email, firstName, lastName := data.GetErrorFields()
-
 			if signupErr.EmailError != nil {
-				**email = true
+				*data.HasEmailError = true
 			}
 			if signupErr.PasswordError != nil {
 				data.HasPasswordError = new(true)
 			}
 			if signupErr.FirstNameError != nil {
-				**firstName = true
+				*data.HasFirstNameError = true
 			}
 			if signupErr.LastNameError != nil {
-				**lastName = true
+				*data.HasLastNameError = true
 			}
 
 			h.renderer.Render(w, r, http.StatusBadRequest, "signup/show.gohtml", data)
