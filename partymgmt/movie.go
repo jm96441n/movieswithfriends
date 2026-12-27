@@ -117,7 +117,7 @@ func (m MovieID) validate() error {
 
 var ErrMovieDoesNotExist = errors.New("Movie cannot be found")
 
-func (m *MovieService) GetMovie(ctx context.Context, logger *slog.Logger, movieID MovieID) (Movie, error) {
+func (m *MovieService) GetMovie(ctx context.Context, movieID MovieID) (Movie, error) {
 	ctx, span, labeler := metrics.SpanFromContext(ctx, "MovieService.GetMovie")
 	defer span.End()
 	movie := Movie{}
@@ -140,38 +140,35 @@ func (m *MovieService) GetMovie(ctx context.Context, logger *slog.Logger, movieI
 	}
 
 	if err != nil {
-		logger.ErrorContext(ctx, "Failed to get movie", slog.Any("err", err))
 		labeler.Add(metrics.ErrorOccurredAttribute())
-		return Movie{}, err
+		return Movie{}, fmt.Errorf("failed to get movie: %w", err)
 	}
 
 	return movie, nil
 }
 
+// GetOrCreateMovie returns the ID of the movie, after saving it if only TMDB knows it. A MovieID that is set is returned
+// without checking that the movie exists. Errors are not logged, that is up to the caller.
 func (m *MovieService) GetOrCreateMovie(ctx context.Context, logger *slog.Logger, movieID MovieID) (int, error) {
 	ctx, span, labeler := metrics.SpanFromContext(ctx, "MovieService.GetOrCreateMovie")
 	defer span.End()
 	err := movieID.validate()
 	if err != nil {
-		logger.ErrorContext(ctx, "Invalid movie id", slog.Any("err", err))
 		labeler.Add(metrics.ErrorOccurredAttribute())
 		return 0, err
 	}
 
-	// if we have the actual id of the movie then we know it exists
 	if movieID.MovieID != nil {
-		logger.InfoContext(ctx, "Movie exists")
 		return *movieID.MovieID, nil
 	}
 
 	// this is racy, it's very possible that we duplicate the create movie path
 	// this is fine for now
-	movie, err := m.GetMovie(ctx, logger, movieID)
+	movie, err := m.GetMovie(ctx, movieID)
 	if errors.Is(err, ErrMovieDoesNotExist) {
 		// we know tmdbid is set from the validate call earlier
 		id, err := m.CreateMovie(ctx, logger, *movieID.TMDBID)
 		if err != nil {
-			logger.ErrorContext(ctx, "Failed to create movie", slog.Any("err", err))
 			labeler.Add(metrics.ErrorOccurredAttribute())
 			return 0, err
 		}
@@ -180,7 +177,6 @@ func (m *MovieService) GetOrCreateMovie(ctx context.Context, logger *slog.Logger
 	}
 
 	if err != nil {
-		logger.ErrorContext(ctx, "Failed to get movie", slog.Any("err", err))
 		labeler.Add(metrics.ErrorOccurredAttribute())
 		return 0, err
 	}
@@ -212,6 +208,7 @@ func convertGetResultToMovie(ctx context.Context, movie *Movie) store.GetAssignF
 	}
 }
 
+// CreateMovie does not log its errors, that is up to the caller.
 func (m *MovieService) CreateMovie(ctx context.Context, logger *slog.Logger, tmdbID int) (int, error) {
 	// TODO: refactor to use upserts
 	ctx, span, _ := metrics.SpanFromContext(ctx, "MovieService.CreateMovie")
@@ -225,22 +222,17 @@ func (m *MovieService) CreateMovie(ctx context.Context, logger *slog.Logger, tmd
 	}
 
 	if !errors.Is(err, store.ErrNoRecord) {
-		logger.ErrorContext(ctx, "Failed to get movie by tmdbid", slog.Any("err", err), slog.Any("tmdbID", tmdbID))
-		return 0, err
+		return 0, fmt.Errorf("failed to get movie by TMDB ID %d: %w", tmdbID, err)
 	}
 
-	err = nil
-
 	tmdbMovie, err := m.tmdbClient.GetMovie(ctx, tmdbID)
-	if err != nil || tmdbMovie == nil {
-		logger.ErrorContext(ctx, "Failed to get movie from tmdb", slog.Any("err", err), slog.Any("tmdbID", tmdbID))
-		return 0, err
+	if err != nil {
+		return 0, fmt.Errorf("failed to get movie %d from TMDB: %w", tmdbID, err)
 	}
 
 	movieID, err := m.db.CreateMovie(ctx, tmdbMovie.ToStoreMovie())
 	if err != nil {
-		logger.ErrorContext(ctx, "Failed to create movie", slog.Any("err", err), slog.Any("movie", tmdbMovie.Title))
-		return 0, err
+		return 0, fmt.Errorf("failed to create movie %q: %w", tmdbMovie.Title, err)
 	}
 	logger.InfoContext(ctx, "movie created in db", slog.Any("movieID", movieID))
 

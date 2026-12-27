@@ -10,6 +10,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/jackc/pgx/v5/pgconn"
 	"github.com/jackc/pgx/v5/pgxpool"
 	"github.com/jm96441n/movieswithfriends/partymgmt/store"
 	"github.com/jm96441n/movieswithfriends/testhelpers"
@@ -543,7 +544,7 @@ func TestGetMoviesForParty_Details(t *testing.T) {
 	// This is how a movie is saved when TMDB does not know its details.
 	empty, err := store.NewMoviesRepository(connPool).CreateMovie(ctx, store.CreateMovieParams{Title: "Empty", Genres: []string{}})
 	testhelpers.Ok(t, err, "failed to create movie")
-	testhelpers.Ok(t, repo.CreatePartyMovie(ctx, idParty, empty, idProfile), "failed to add movie")
+	testhelpers.Ok(t, repo.AddMovieToParties(ctx, []int{idParty}, empty, idProfile), "failed to add movie")
 
 	type details struct {
 		ID          int      `json:"id_movie"`
@@ -570,4 +571,121 @@ func TestGetMoviesForParty_Details(t *testing.T) {
 		nulls:    {ID: nulls},
 		empty:    {ID: empty, Runtime: &zero, TrailerURL: &noTrailer, Genres: []string{}},
 	}, got)
+}
+
+func TestAddMovieToParties(t *testing.T) {
+	t.Parallel()
+
+	ctx := context.Background()
+	schemaName := baseSchemaName + "_add_movie_to_parties_schema"
+	connPool := testhelpers.SetupConnPool(ctx, t, schemaName)
+	t.Cleanup(func() { testhelpers.CleanupAndResetDB(ctx, t, connPool, schemaName) })
+	repo := store.NewPartyRepository(connPool)
+	idProfile, idOtherProfile := seedProfile(ctx, t, connPool), seedProfile(ctx, t, connPool)
+
+	const missing = 999999
+	isForeignKeyViolation := func(err error) bool {
+		var pgErr *pgconn.PgError
+		return errors.As(err, &pgErr) && pgErr.Code == "23503"
+	}
+	unwatched, watched := store.WatchStatusUnwatched, store.WatchStatusWatched
+
+	tests := map[string]struct {
+		// parties returns the parties to add the movie to. The movie is new to a and b, and already watched in c.
+		parties    func(a, b, c int) []int
+		movie      int
+		addedBy    int
+		wantErr    func(error) bool
+		wantStatus [3]store.WatchStatusEnum
+	}{
+		"all parties": {
+			parties:    func(a, b, _ int) []int { return []int{b, a} },
+			wantStatus: [3]store.WatchStatusEnum{unwatched, unwatched, watched},
+		},
+		"already added to one": {
+			parties:    func(a, b, c int) []int { return []int{c, a, b} },
+			wantStatus: [3]store.WatchStatusEnum{unwatched, unwatched, watched},
+		},
+		"the same party twice": {
+			parties:    func(a, _, _ int) []int { return []int{a, a} },
+			wantStatus: [3]store.WatchStatusEnum{unwatched, "", watched},
+		},
+		"no parties": {
+			parties:    func(_, _, _ int) []int { return nil },
+			wantStatus: [3]store.WatchStatusEnum{"", "", watched},
+		},
+		"one missing party saves none": {
+			parties:    func(a, b, _ int) []int { return []int{a, b, missing} },
+			wantErr:    isForeignKeyViolation,
+			wantStatus: [3]store.WatchStatusEnum{"", "", watched},
+		},
+		"missing member": {
+			parties:    func(a, b, _ int) []int { return []int{a, b} },
+			addedBy:    missing,
+			wantErr:    isForeignKeyViolation,
+			wantStatus: [3]store.WatchStatusEnum{"", "", watched},
+		},
+		"missing movie": {
+			parties:    func(a, b, _ int) []int { return []int{a, b} },
+			movie:      missing,
+			wantErr:    func(err error) bool { return errors.Is(err, store.ErrNoRecord) },
+			wantStatus: [3]store.WatchStatusEnum{"", "", watched},
+		},
+	}
+
+	for name, tc := range tests {
+		t.Run(name, func(t *testing.T) {
+			var ids [3]int
+			for i := range ids {
+				ids[i] = seedParty(ctx, t, connPool, "test-party", fmt.Sprintf("party%d", i))
+			}
+			t.Cleanup(func() {
+				_, err := connPool.Exec(ctx, "truncate parties cascade")
+				testhelpers.Ok(t, err, "failed to remove parties")
+			})
+			idMovie := seedPartyMovie(ctx, t, connPool, ids[2], idOtherProfile, watched)
+
+			toAdd, addedBy := idMovie, idProfile
+			if tc.movie != 0 {
+				toAdd = tc.movie
+			}
+			if tc.addedBy != 0 {
+				addedBy = tc.addedBy
+			}
+			err := repo.AddMovieToParties(ctx, tc.parties(ids[0], ids[1], ids[2]), toAdd, addedBy)
+			if tc.wantErr == nil {
+				testhelpers.Ok(t, err, "failed to add movie")
+			} else {
+				testhelpers.Assert(t, tc.wantErr(err), "unexpected error %v", err)
+			}
+
+			var got [3]store.WatchStatusEnum
+			for i, id := range ids {
+				got[i] = getMovieStatuses(ctx, t, connPool, id)[idMovie]
+			}
+			testhelpers.Equals(t, tc.wantStatus, got)
+
+			// The member who added the movie first is kept.
+			var idAddedBy int
+			err = connPool.QueryRow(ctx, "select id_added_by from party_movies where id_party = $1", ids[2]).Scan(&idAddedBy)
+			testhelpers.Ok(t, err, "failed to get the member")
+			testhelpers.Equals(t, idOtherProfile, idAddedBy)
+		})
+	}
+
+	t.Run("does not wait for a pick", func(t *testing.T) {
+		idParty := seedParty(ctx, t, connPool, "test-party", "picked")
+		idMovie := seedPartyMovie(ctx, t, connPool, seedParty(ctx, t, connPool, "test-party", "others"), idProfile, unwatched)
+
+		// The lock that SelectMovieForParty holds.
+		txn, err := connPool.Begin(ctx)
+		testhelpers.Ok(t, err, "failed to begin transaction")
+		defer txn.Rollback(ctx)
+		_, err = txn.Exec(ctx, "select 1 from parties where id_party = $1 for no key update", idParty)
+		testhelpers.Ok(t, err, "failed to lock party")
+
+		addCtx, cancel := context.WithTimeout(ctx, 5*time.Second)
+		defer cancel()
+		testhelpers.Ok(t, repo.AddMovieToParties(addCtx, []int{idParty}, idMovie, idProfile), "expected the movie to be added during a pick")
+	})
 }

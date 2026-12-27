@@ -177,19 +177,38 @@ func testInviteThenSignUp(ctx context.Context, testConn *pgxpool.Pool, page play
 		helpers.LoginAs(t, page, owner)
 
 		asserter := playwright.NewPlaywrightAssertions()
+		openInvite := page.GetByRole("button", playwright.PageGetByRoleOptions{Name: "Invite", Exact: playwright.Bool(true)})
+		sendInvite := page.GetByRole("button", playwright.PageGetByRoleOptions{Name: "Send Invite"})
+
+		// An error is shown in the dialog, and is gone when the dialog is opened again.
+		_, err := page.Goto(fmt.Sprintf("http://localhost:%s/parties/%d", appPort, acceptedID))
+		helpers.Ok(t, err, "could not goto party page")
+		helpers.Ok(t, page.Route("**/invitations", func(route playwright.Route) { _ = route.Abort() }), "could not block requests")
+		helpers.Ok(t, openInvite.Click(), "could not open the invite modal")
+		helpers.FillInField(t, helpers.FormField{Label: "Email Address", Value: "Buddy@Santa.com"}, page)
+		helpers.Ok(t, sendInvite.Click(), "could not send the invite")
+		inviteModal := page.Locator("#inviteModal")
+		helpers.Ok(t, asserter.Locator(inviteModal.GetByRole("alert")).ToHaveText("Something went wrong, please try again."), "expected an error in the dialog")
+		helpers.Ok(t, inviteModal.Locator(".modal-header .btn-close").Click(), "could not close the invite modal")
+		helpers.Ok(t, asserter.Locator(inviteModal).ToBeHidden(), "expected the invite modal to close")
+		helpers.Ok(t, openInvite.Click(), "could not open the invite modal again")
+		helpers.Ok(t, asserter.Locator(sendInvite).ToBeVisible(), "expected the invite modal")
+		helpers.Ok(t, asserter.Locator(page.Locator("#htmx-error")).ToHaveCount(0), "expected the error to be gone")
+		helpers.Ok(t, page.Unroute("**/invitations"), "could not unblock requests")
+
 		for _, partyID := range []int{acceptedID, declinedID} {
 			_, err := page.Goto(fmt.Sprintf("http://localhost:%s/parties/%d", appPort, partyID))
 			helpers.Ok(t, err, "could not goto party page")
-			helpers.Ok(t, page.GetByRole("button", playwright.PageGetByRoleOptions{Name: "Invite", Exact: playwright.Bool(true)}).Click(), "could not open the invite modal")
+			helpers.Ok(t, openInvite.Click(), "could not open the invite modal")
 			helpers.Ok(t, asserter.Locator(page.GetByText("They'll see the invitation when they log in or sign up with this address.")).ToBeVisible(), "expected an explanation")
 			helpers.FillInField(t, helpers.FormField{Label: "Email Address", Value: "Buddy@Santa.com"}, page)
-			helpers.Ok(t, page.GetByRole("button", playwright.PageGetByRoleOptions{Name: "Send Invite"}).Click(), "could not send the invite")
+			helpers.Ok(t, sendInvite.Click(), "could not send the invite")
 			helpers.Ok(t, asserter.Locator(page.Locator("#invite-modal-body").GetByText("Buddy@Santa.com")).ToBeVisible(), "expected the pending invite")
 		}
 
 		buddy := helpers.NewIsolatedPage(t, page)
 		buddy.OnDialog(func(dialog playwright.Dialog) { _ = dialog.Accept() })
-		_, err := buddy.Goto(fmt.Sprintf("http://localhost:%s/signup", appPort))
+		_, err = buddy.Goto(fmt.Sprintf("http://localhost:%s/signup", appPort))
 		helpers.Ok(t, err, "could not goto signup page")
 		helpers.FillInField(t, helpers.FormField{Label: "First Name", Value: "Buddy"}, buddy)
 		helpers.FillInField(t, helpers.FormField{Label: "Last Name", Value: "TheElf"}, buddy)

@@ -19,6 +19,7 @@ func TestMovieSearch(t *testing.T) {
 	tests := map[string]func(*testing.T){
 		"testSearchSuccessfulSearchFromSearchPage":                 testSearchSuccessfulSearchFromSearchPage(ctx, connPool, page, port),
 		"testSearchSuccessfulSearchAndAddMovieToPartyWhenLoggedIn": testSearchSuccessfulSearchAndAddMovieToPartyWhenLoggedIn(ctx, connPool, page, port),
+		"testAddMovieToPartiesShowsErrors":                         testAddMovieToPartiesShowsErrors(ctx, connPool, page, port),
 	}
 
 	for name, testFn := range tests {
@@ -146,5 +147,78 @@ func testSearchSuccessfulSearchAndAddMovieToPartyWhenLoggedIn(ctx context.Contex
 			curURL = page.URL()
 			helpers.Assert(t, strings.Contains(curURL, "/movies"), "expected to be on movie search page, got %s", curURL)
 		}
+	}
+}
+
+func testAddMovieToPartiesShowsErrors(ctx context.Context, testConn *pgxpool.Pool, page playwright.Page, appPort string) func(t *testing.T) {
+	return func(t *testing.T) {
+		helpers.Setup(ctx, t, testConn, page)
+		account := helpers.SeedAccountWithProfile(ctx, t, testConn, helpers.TestAccountInfo{Email: "buddy@santa.com", Password: "anotherpassword", FirstName: "Buddy", LastName: "TheElf"})
+		cfg := helpers.PartyConfig{CurrentAccount: account, CurrentUserOwns: true}
+		firstName, firstID := helpers.SeedPartyWithUsersAndMovies(ctx, t, testConn, cfg)
+		secondName, secondID := helpers.SeedPartyWithUsersAndMovies(ctx, t, testConn, cfg)
+		otherName, _ := helpers.SeedPartyWithUsersAndMovies(ctx, t, testConn, cfg)
+		movieID := helpers.SeedMovie(ctx, t, testConn, "Heat", 170)
+		_, err := testConn.Exec(ctx, `UPDATE movies SET release_date = '1995-12-15', trailer_url = '', genres = '{}'`)
+		helpers.Ok(t, err, "failed to complete the movie")
+		helpers.LoginAs(t, page, account)
+		_, err = page.Goto(fmt.Sprintf("http://localhost:%s/movies/%d", appPort, movieID))
+		helpers.Ok(t, err, "could not goto movie page")
+
+		asserter := playwright.NewPlaywrightAssertions()
+		addToParty := page.Locator("button:has-text('Add to Party')")
+		modal := page.Locator("#addToPartiesModal")
+		done := modal.GetByRole("button", playwright.LocatorGetByRoleOptions{Name: "Done"})
+		party := func(name string) playwright.Locator {
+			return modal.Locator(fmt.Sprintf("label:has-text('%s') input[type=checkbox]", name))
+		}
+		failure := page.GetByText("Something went wrong, please try again.")
+		expectOneErrorInDialog := func() {
+			t.Helper()
+			helpers.Ok(t, asserter.Locator(modal.GetByRole("alert")).ToHaveText("Something went wrong, please try again."), "expected an error in the dialog")
+			helpers.Ok(t, asserter.Locator(failure).ToHaveCount(1), "expected a single error")
+			helpers.Ok(t, asserter.Locator(failure).ToBeInViewport(), "expected the error to be in view")
+			helpers.Ok(t, asserter.Locator(modal).ToBeVisible(), "expected the dialog to stay open")
+			helpers.Ok(t, asserter.Locator(party(firstName)).ToBeChecked(), "expected the first party to stay ticked")
+			helpers.Ok(t, asserter.Locator(party(secondName)).ToBeChecked(), "expected the second party to stay ticked")
+			helpers.Ok(t, asserter.Locator(party(otherName)).Not().ToBeChecked(), "expected the other party to stay unticked")
+		}
+
+		helpers.Ok(t, addToParty.Click(), "could not open the dialog")
+		helpers.Ok(t, party(firstName).Check(), "could not tick the first party")
+		helpers.Ok(t, party(secondName).Check(), "could not tick the second party")
+
+		// The server cannot save the movie.
+		_, err = testConn.Exec(ctx, `ALTER TABLE party_movies RENAME TO party_movies_gone`)
+		helpers.Ok(t, err, "failed to break the database")
+		clickErr := done.Click()
+		failureErr := asserter.Locator(failure).ToBeVisible()
+		_, err = testConn.Exec(ctx, `ALTER TABLE party_movies_gone RENAME TO party_movies`)
+		helpers.Ok(t, err, "failed to repair the database")
+		helpers.Ok(t, clickErr, "could not click Done")
+		helpers.Ok(t, failureErr, "expected an error message")
+		expectOneErrorInDialog()
+
+		// No response arrives, after the earlier error was closed.
+		helpers.Ok(t, modal.GetByRole("alert").GetByRole("button").Click(), "could not close the error")
+		helpers.Ok(t, asserter.Locator(failure).ToHaveCount(0), "expected the error to be closed")
+		helpers.Ok(t, page.Route("**/party_movies", func(route playwright.Route) { _ = route.Abort() }), "could not block requests")
+		helpers.Ok(t, done.Click(), "could not click Done")
+		expectOneErrorInDialog()
+		helpers.Ok(t, page.Unroute("**/party_movies"), "could not unblock requests")
+
+		helpers.Ok(t, done.Click(), "could not click Done")
+		helpers.Ok(t, asserter.Locator(modal).ToBeHidden(), "expected the dialog to close")
+		helpers.Ok(t, asserter.Locator(failure).ToHaveCount(0), "expected the error to be gone")
+		var idParties []int
+		err = testConn.QueryRow(ctx, `SELECT array_agg(id_party ORDER BY id_party) FROM party_movies WHERE id_movie = $1`, movieID).Scan(&idParties)
+		helpers.Ok(t, err, "failed to get the parties with the movie")
+		helpers.Equals(t, []int{firstID, secondID}, idParties)
+
+		// A failure to open the dialog again is shown on the page, not in the closed dialog.
+		helpers.Ok(t, page.Route("**/modal?*", func(route playwright.Route) { _ = route.Abort() }), "could not block requests")
+		helpers.Ok(t, addToParty.Click(), "could not click Add to Party")
+		helpers.Ok(t, asserter.Locator(failure).ToBeInViewport(), "expected an error on the page")
+		helpers.Ok(t, page.Unroute("**/modal?*"), "could not unblock requests")
 	}
 }

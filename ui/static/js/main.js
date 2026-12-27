@@ -47,7 +47,7 @@ function addHtmxErrorAlertListener() {
     }
     document.getElementById('htmx-error')?.remove()
     if (evt.detail.xhr.status >= 400) {
-      showHtmxErrorAlert()
+      showHtmxErrorAlert(evt.detail.elt)
     }
   })
 
@@ -55,22 +55,42 @@ function addHtmxErrorAlertListener() {
   for (const name of ['htmx:sendError', 'htmx:timeout']) {
     document.body.addEventListener(name, function (evt) {
       if (isUserAction(evt)) {
-        showHtmxErrorAlert()
+        showHtmxErrorAlert(evt.detail.elt)
       }
     })
   }
 }
 
-function showHtmxErrorAlert() {
+// Shows the alert in the open dialog that contains the element, if there is one: screen readers ignore the page behind it
+function showHtmxErrorAlert(elt) {
   const alert = document.createElement('div')
   alert.id = 'htmx-error'
-  alert.className =
-    'alert alert-danger alert-dismissible position-fixed top-0 start-50 translate-middle-x mt-3'
-  // Above an open modal
-  alert.style.zIndex = '1090'
+  alert.className = 'alert alert-danger alert-dismissible'
   alert.setAttribute('role', 'alert')
   alert.innerHTML =
     'Something went wrong, please try again. <button type="button" class="btn-close" data-bs-dismiss="alert" aria-label="Close"></button>'
+
+  const dialog = elt.closest('.modal.show')
+  if (dialog) {
+    alert.classList.add('m-3')
+    dialog.querySelector('.modal-body').after(alert)
+    alert.scrollIntoView({ block: 'nearest' })
+    // Otherwise it would still be there when the dialog is opened again
+    dialog.addEventListener('hidden.bs.modal', () => alert.remove(), {
+      once: true,
+    })
+    return
+  }
+
+  alert.classList.add(
+    'position-fixed',
+    'top-0',
+    'start-50',
+    'translate-middle-x',
+    'mt-3'
+  )
+  // Above an open modal
+  alert.style.zIndex = '1090'
   document.body.append(alert)
 }
 

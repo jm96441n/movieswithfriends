@@ -4,7 +4,10 @@ import "errors"
 
 type WatchStatusEnum string
 
-const pgUniqueViolationCode = "23505"
+const (
+	pgForeignKeyViolationCode = "23503"
+	pgUniqueViolationCode     = "23505"
+)
 
 // errors
 var (

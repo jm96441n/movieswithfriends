@@ -89,7 +89,7 @@ func (h *Handlers) MoviesShowHandler(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	movie, err := h.moviesService.GetMovie(ctx, logger, partymgmt.MovieID{MovieID: &id})
+	movie, err := h.moviesService.GetMovie(ctx, partymgmt.MovieID{MovieID: &id})
 	if err != nil {
 		if errors.Is(err, partymgmt.ErrMovieDoesNotExist) {
 			logger.ErrorContext(ctx, "did not find movie in db", "id", id)

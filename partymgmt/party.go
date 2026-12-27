@@ -181,6 +181,22 @@ func (s PartyService) RenameParty(ctx context.Context, idParty int, name string)
 	return nil
 }
 
+// AddMovieToParties adds the movie to all of the parties or, when it fails, to none. Parties that already have the movie
+// are skipped. It does not check who is asking, see RequireMember. It returns ErrMovieDoesNotExist for an unknown movie.
+func (s PartyService) AddMovieToParties(ctx context.Context, idWatcher, idMovie int, idParties []int) error {
+	ctx, span, _ := metrics.SpanFromContext(ctx, "PartyService.AddMovieToParties")
+	defer span.End()
+
+	err := s.db.AddMovieToParties(ctx, idParties, idMovie, idWatcher)
+	if errors.Is(err, store.ErrNoRecord) {
+		return ErrMovieDoesNotExist
+	}
+	if err != nil {
+		return fmt.Errorf("failed to add movie to parties: %w", err)
+	}
+	return nil
+}
+
 // RequireMember returns ErrPartyNotFound unless the watcher is a member of the party. Being invited is not enough.
 func (s PartyService) RequireMember(ctx context.Context, idWatcher, idParty int) error {
 	ctx, span, _ := metrics.SpanFromContext(ctx, "PartyService.RequireMember")
@@ -382,17 +398,6 @@ func (p Party) GetMoviesByStatus(ctx context.Context, logger *slog.Logger) (Movi
 	}
 
 	return moviesByStatus, nil
-}
-
-func (p Party) AddMovie(ctx context.Context, watcherID, idMovie int) error {
-	ctx, span, _ := metrics.SpanFromContext(ctx, "Party.AddMovie")
-	defer span.End()
-
-	err := p.db.CreatePartyMovie(ctx, p.ID, idMovie, watcherID)
-	if err != nil {
-		return err
-	}
-	return nil
 }
 
 func (p Party) HasMovieAdded(ctx context.Context, movieID int) (bool, error) {

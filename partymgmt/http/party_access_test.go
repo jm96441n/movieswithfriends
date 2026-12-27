@@ -1,6 +1,7 @@
 package http_test
 
 import (
+	"bytes"
 	"context"
 	"fmt"
 	"log/slog"
@@ -24,6 +25,7 @@ import (
 
 const (
 	missingPartyID = 999999
+	brokenTMDBID   = 535353
 	pendingEmail   = "ingrid@example.com"
 )
 
@@ -286,13 +288,15 @@ func TestPartyRoutes_DatabaseFailureIsNotReportedAsNotFound(t *testing.T) {
 type partyApp struct {
 	handlerFor       func(idWatcher int) http.Handler
 	tmdbMovieLookups *atomic.Int64
+	errorLog         *bytes.Buffer
 	flash            *recordingFlash
 }
 
 func newPartyApp(t *testing.T, conn *pgxpool.Pool) partyApp {
 	t.Helper()
 
-	logger := slog.New(slog.DiscardHandler)
+	errorLog := &bytes.Buffer{}
+	logger := slog.New(slog.NewTextHandler(errorLog, &slog.HandlerOptions{Level: slog.LevelError}))
 	loader, err := web.NewLoader(fstest.MapFS{"manifest.json": {Data: []byte("{}")}}, "manifest.json")
 	testhelpers.Ok(t, err, "failed to create asset loader")
 	renderer, err := web.NewRenderer(logger, nil, loader)
@@ -302,6 +306,10 @@ func newPartyApp(t *testing.T, conn *pgxpool.Pool) partyApp {
 	tmdb := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if strings.Contains(r.URL.Path, "424242") {
 			lookups.Add(1)
+		}
+		if strings.Contains(r.URL.Path, fmt.Sprint(brokenTMDBID)) {
+			fmt.Fprint(w, "not JSON")
+			return
 		}
 		fmt.Fprint(w, "{}")
 	}))
@@ -314,6 +322,7 @@ func newPartyApp(t *testing.T, conn *pgxpool.Pool) partyApp {
 	return partyApp{
 		flash:            flash,
 		tmdbMovieLookups: lookups,
+		errorLog:         errorLog,
 		handlerFor: func(idWatcher int) http.Handler {
 			handlers := partymgmthttp.NewHandlers(partymgmthttp.Config{
 				Renderer:      renderer,
@@ -376,7 +385,7 @@ func seedPartyFixture(ctx context.Context, t *testing.T, conn *pgxpool.Pool) par
 	testhelpers.Ok(t, err, "failed to create party")
 	testhelpers.Ok(t, repo.CreatePartyMember(ctx, f.idMember, f.idParty), "failed to add member")
 	for _, idMovie := range []int{f.idSelected, f.idUnwatched} {
-		testhelpers.Ok(t, repo.CreatePartyMovie(ctx, f.idParty, idMovie, f.idMember), "failed to add movie")
+		testhelpers.Ok(t, repo.AddMovieToParties(ctx, []int{f.idParty}, idMovie, f.idMember), "failed to add movie")
 	}
 	_, err = conn.Exec(ctx, "update party_movies set watch_status = 'selected' where id_party = $1 and id_movie = $2", f.idParty, f.idSelected)
 	testhelpers.Ok(t, err, "failed to select movie")
@@ -442,7 +451,7 @@ func TestPartyPage_SelectedMovieDetails(t *testing.T) {
 				_, err := connPool.Exec(ctx, "update movies set "+set+" where id_movie = $1", f.idSelected)
 				testhelpers.Ok(t, err, "failed to set details")
 			}
-			testhelpers.Ok(t, store.NewPartyRepository(connPool).CreatePartyMovie(ctx, f.idParty, f.idOtherMovie, f.idMember), "failed to add movie")
+			testhelpers.Ok(t, store.NewPartyRepository(connPool).AddMovieToParties(ctx, []int{f.idParty}, f.idOtherMovie, f.idMember), "failed to add movie")
 			_, err := connPool.Exec(ctx, "update party_movies set watch_status = 'watched', watch_date = '2024-03-15 12:00:00+00' where id_party = $1 and id_movie = $2", f.idParty, f.idOtherMovie)
 			testhelpers.Ok(t, err, "failed to mark movie as watched")
 

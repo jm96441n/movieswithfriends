@@ -1,6 +1,7 @@
 package http
 
 import (
+	"errors"
 	"log/slog"
 	"net/http"
 	"strconv"
@@ -8,59 +9,60 @@ import (
 	"github.com/jm96441n/movieswithfriends/partymgmt"
 )
 
-// addMovieToParties handles adding a movie to multiple parties.
+// addMovieToParties adds a movie to all of the parties or, when it fails, to none.
 func (h *Handlers) addMovieToParties(w http.ResponseWriter, r *http.Request, parties partyRequest) {
 	ctx := r.Context()
 	logger := h.logger.With("handler", "addMovieToParties")
 
-	formMovieID := r.FormValue("movie_id")
-	formTMDBID := r.FormValue("tmdb_id")
-	if formMovieID == "" && formTMDBID == "" {
-		logger.ErrorContext(ctx, "no movie id or tmdb id")
-		h.renderer.ClientError(w, r, http.StatusBadRequest, "no movie id or tmdb id")
-		return
-	}
-
-	logger.InfoContext(ctx, "party ids", slog.Any("party_ids", parties.idParties))
-
-	var mgmtMovieID partymgmt.MovieID
-
-	if formMovieID != "" {
-		id, err := strconv.Atoi(formMovieID)
-		if err != nil {
-			logger.ErrorContext(ctx, "failed to convert movie id to int", slog.Any("error", err))
-			h.renderer.ClientError(w, r, http.StatusBadRequest, "no movie id or tmdb id")
-			return
-		}
-		mgmtMovieID.MovieID = &id
-	}
-
-	if formTMDBID != "" {
-		id, err := strconv.Atoi(formTMDBID)
-		if err != nil {
-			logger.ErrorContext(ctx, "failed to convert tmdb id to int", slog.Any("error", err))
-			h.renderer.ClientError(w, r, http.StatusBadRequest, "no movie id or tmdb id")
-			return
-		}
-		mgmtMovieID.TMDBID = &id
-	}
-
-	movieID, err := h.moviesService.GetOrCreateMovie(ctx, logger, mgmtMovieID)
+	mgmtMovieID, err := movieIDFromForm(r)
 	if err != nil {
-		logger.ErrorContext(ctx, "failed to get or create movie", slog.Any("error", err))
-		h.renderer.ClientError(w, r, http.StatusBadRequest, "error creating movie")
+		logger.WarnContext(ctx, "invalid movie", slog.Any("error", err))
+		h.renderer.ClientError(w, r, http.StatusBadRequest, "invalid movie")
 		return
 	}
 
-	for _, id := range parties.idParties {
-		party := h.partyService.NewParty(ctx, id, "", 0, 0, 0)
-		party.ID = id
-		party.AddMovie(ctx, parties.idWatcher, movieID)
+	// Without a party there is nothing to save, and the dialog closes.
+	if len(parties.idParties) > 0 {
+		movieID, err := h.moviesService.GetOrCreateMovie(ctx, logger, mgmtMovieID)
+		if err != nil {
+			h.renderer.ServerError(w, r, err)
+			return
+		}
+
+		err = h.partyService.AddMovieToParties(ctx, parties.idWatcher, movieID, parties.idParties)
+		if errors.Is(err, partymgmt.ErrMovieDoesNotExist) {
+			logger.WarnContext(ctx, "movie does not exist", slog.Int("movie_id", movieID))
+			h.renderer.ClientError(w, r, http.StatusNotFound, "movie not found")
+			return
+		}
+		if err != nil {
+			h.renderer.ServerError(w, r, err)
+			return
+		}
+		logger.InfoContext(ctx, "added movie to parties", slog.Int("movie_id", movieID), slog.Any("party_ids", parties.idParties))
 	}
 
 	w.Header().Set("HX-Trigger", "MovieAddedToParties")
+}
 
-	logger.InfoContext(ctx, "successfully added movie to parties")
+// movieIDFromForm reads the movie from either movie_id or tmdb_id.
+func movieIDFromForm(r *http.Request) (partymgmt.MovieID, error) {
+	formMovieID, formTMDBID := r.FormValue("movie_id"), r.FormValue("tmdb_id")
+	if (formMovieID == "") == (formTMDBID == "") {
+		return partymgmt.MovieID{}, errors.New("expected either a movie_id or a tmdb_id")
+	}
+
+	// Both are 32-bit in the database.
+	parsed, err := strconv.ParseInt(formMovieID+formTMDBID, 10, 32)
+	if err != nil {
+		return partymgmt.MovieID{}, err
+	}
+
+	id := int(parsed)
+	if formMovieID != "" {
+		return partymgmt.MovieID{MovieID: &id}, nil
+	}
+	return partymgmt.MovieID{TMDBID: &id}, nil
 }
 
 // GetAddMovieToPartyModal handles rendering the add movie to party modal.

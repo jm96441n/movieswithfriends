@@ -251,18 +251,6 @@ func (p PartyRepository) RenameParty(ctx context.Context, idParty int, name stri
 	return nil
 }
 
-const AddMovietoPartyQuery = `insert into party_movies (id_party, id_movie, id_added_by) values ($1, $2, $3)`
-
-func (p PartyRepository) AddMovieToParty(ctx context.Context, idParty, idMovie, id_added_by int) error {
-	ctx, span, _ := metrics.SpanFromContext(ctx, "PartyRepository.AddMovieToParty")
-	defer span.End()
-	_, err := p.db.Exec(ctx, AddMovietoPartyQuery, idParty, idMovie, id_added_by)
-	if err != nil {
-		return err
-	}
-	return nil
-}
-
 // MarkPartyMovieAsWatched returns ErrNoRecord when the movie is not in the party.
 func (p PartyRepository) MarkPartyMovieAsWatched(ctx context.Context, idParty, idMovie int) error {
 	ctx, span, _ := metrics.SpanFromContext(ctx, "PartyRepository.MarkPartyMovieAsWatched")
@@ -487,17 +475,25 @@ func (p PartyRepository) GetMoviesForParty(ctx context.Context, logger *slog.Log
 	return nil
 }
 
-const createPartyMovieQuery = `insert into party_movies (id_party, id_movie, id_added_by) values ($1, $2, $3)`
+// The parties are sorted so that overlapping requests wait for each other instead of deadlocking.
+const addMovieToPartiesQuery = `
+  INSERT INTO party_movies (id_party, id_movie, id_added_by)
+  SELECT id_party, $2, $3
+  FROM unnest($1::int[]) AS id_party
+  ORDER BY id_party
+  ON CONFLICT ON CONSTRAINT unique_movie_per_party DO NOTHING`
 
-// CreatePartMovie creates a movie within a party
-func (p PartyRepository) CreatePartyMovie(ctx context.Context, idParty, idMovie, idAddedBy int) error {
-	ctx, span, _ := metrics.SpanFromContext(ctx, "PartyRepository.CreatePartyMovie")
+// AddMovieToParties adds the movie to all of the parties or, when it fails, to none. Parties that already have the movie
+// are left as they are. It returns ErrNoRecord when the movie does not exist.
+func (p PartyRepository) AddMovieToParties(ctx context.Context, idParties []int, idMovie, idAddedBy int) error {
+	ctx, span, _ := metrics.SpanFromContext(ctx, "PartyRepository.AddMovieToParties")
 	defer span.End()
-	_, err := p.db.Exec(ctx, createPartyMovieQuery, idParty, idMovie, idAddedBy)
-	if err != nil {
-		return err
+	_, err := p.getQuerier(ctx).Exec(ctx, addMovieToPartiesQuery, idParties, idMovie, idAddedBy)
+	var pgErr *pgconn.PgError
+	if errors.As(err, &pgErr) && pgErr.Code == pgForeignKeyViolationCode && pgErr.ConstraintName == "fk_party_movies_movies" {
+		return ErrNoRecord
 	}
-	return nil
+	return err
 }
 
 const movieInPartyQuery = `SELECT EXISTS(select 1 from party_movies where id_movie = $1 and id_party = $2)`
