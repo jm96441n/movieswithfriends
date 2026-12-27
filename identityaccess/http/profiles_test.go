@@ -513,6 +513,7 @@ func TestPasswordRulesAreShownBeforeSubmitting(t *testing.T) {
 			body := rec.Body.String()
 			testhelpers.Equals(t, 1, strings.Count(body, `<div id="passwordRules" class="form-text">`))
 			testhelpers.Equals(t, 1, strings.Count(body, "At least 8 characters"))
+			testhelpers.Equals(t, 1, strings.Count(body, "At most 72 characters"))
 			for field, input := range parseInputs(body) {
 				testhelpers.Equals(t, "", input["aria-invalid"])
 				if field == tc.field {
@@ -533,7 +534,8 @@ func TestProfileEditHandler_UpdateErrorStatus(t *testing.T) {
 	_, err := env.connPool.Exec(ctx, `alter table profiles add constraint reject_name check (first_name <> 'Rejected')`)
 	testhelpers.Ok(t, err, "failed to add the failing constraint")
 
-	tooLong := strings.Repeat("aB3", 25)
+	tooLong := strings.Repeat("aB3", 24) + "a"
+	tooLongMultiByte := "aB345" + strings.Repeat("é", 34)
 
 	tests := map[string]struct {
 		storedPassword string
@@ -541,6 +543,8 @@ func TestProfileEditHandler_UpdateErrorStatus(t *testing.T) {
 		wantStatus     int
 		wantErrorLogs  int
 		wantDebugLog   string
+		// wantInvalid is the only password field that is marked invalid.
+		wantInvalid string
 	}{
 		"malformed stored password": {
 			storedPassword: "not-a-bcrypt-hash",
@@ -553,8 +557,14 @@ func TestProfileEditHandler_UpdateErrorStatus(t *testing.T) {
 			wantErrorLogs: 1,
 		},
 		"wrong current password": {
-			form:       url.Values{"currentPassword": {"wrong-secret"}},
-			wantStatus: http.StatusBadRequest,
+			form:        url.Values{"currentPassword": {"wrong-secret"}},
+			wantStatus:  http.StatusBadRequest,
+			wantInvalid: "currentPassword",
+		},
+		"current password too long for bcrypt": {
+			form:        url.Values{"currentPassword": {tooLong}},
+			wantStatus:  http.StatusBadRequest,
+			wantInvalid: "currentPassword",
 		},
 		"email of another account": {
 			form:         url.Values{"email": {"taken@example.com"}},
@@ -562,9 +572,14 @@ func TestProfileEditHandler_UpdateErrorStatus(t *testing.T) {
 			wantDebugLog: "email exists for another account",
 		},
 		"new password too long for bcrypt": {
-			form:         url.Values{"newPassword": {tooLong}, "confirmPassword": {tooLong}},
-			wantStatus:   http.StatusBadRequest,
-			wantDebugLog: "new password is too long",
+			form:        url.Values{"newPassword": {tooLong}, "confirmPassword": {tooLong}},
+			wantStatus:  http.StatusBadRequest,
+			wantInvalid: "newPassword",
+		},
+		"new multi-byte password too long for bcrypt": {
+			form:        url.Values{"newPassword": {tooLongMultiByte}, "confirmPassword": {tooLongMultiByte}},
+			wantStatus:  http.StatusBadRequest,
+			wantInvalid: "newPassword",
 		},
 	}
 
@@ -608,6 +623,9 @@ func TestProfileEditHandler_UpdateErrorStatus(t *testing.T) {
 			for _, field := range []string{"currentPassword", "newPassword", "confirmPassword"} {
 				if value := form.Get(field); value != "" && strings.Contains(body, value) {
 					t.Errorf("expected the submitted %s not to be echoed", field)
+				}
+				if got, want := slices.Contains(strings.Fields(inputs[field]["class"]), "is-invalid"), field == tc.wantInvalid; got != want {
+					t.Errorf("expected %s invalid marker to be %t, got %t", field, want, got)
 				}
 			}
 

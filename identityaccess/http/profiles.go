@@ -11,7 +11,6 @@ import (
 	"github.com/jm96441n/movieswithfriends/identityaccess/store"
 	"github.com/jm96441n/movieswithfriends/metrics"
 	"github.com/jm96441n/movieswithfriends/web"
-	"golang.org/x/crypto/bcrypt"
 )
 
 // ProfileShowHandler displays the user's profile page with their parties and watch history.
@@ -97,10 +96,6 @@ func (h *Handlers) ProfileEditHandler(w http.ResponseWriter, r *http.Request) {
 
 		// Update has already logged unexpected errors, so only the status is chosen here.
 		status := http.StatusInternalServerError
-		if errors.Is(err, bcrypt.ErrPasswordTooLong) {
-			status = http.StatusBadRequest
-		}
-
 		if errors.As(err, &editErr) {
 			status = http.StatusBadRequest
 

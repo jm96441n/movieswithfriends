@@ -96,8 +96,8 @@
                     id="password"
                     {{ fieldAria .HasPasswordError "passwordFeedback" "passwordRules" }}
                     required
-                    pattern="(?=.*\d)(?=.*[a-z])(?=.*[A-Z]).{8,}"
-                    title="Must contain at least one number and one uppercase and lowercase letter, and at least 8 or more characters"
+                    pattern="(?=.*\d)(?=.*[a-z])(?=.*[A-Z]).{8,{{ .MaxPasswordBytes }}}"
+                    title="Must contain at least one number and one uppercase and lowercase letter, and be 8 to {{ .MaxPasswordBytes }} characters long"
                   />
                   <button
                     class="btn btn-outline-secondary"
@@ -110,7 +110,7 @@
                     Password does not meet the requirements below
                   </div>
                 </div>
-                {{ template "password-rules" }}
+                {{ template "password-rules" . }}
               </div>
 
               <!-- Submit Button -->

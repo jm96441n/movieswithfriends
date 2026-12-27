@@ -27,6 +27,10 @@ func TestProfileUpdate(t *testing.T) {
 		newPassword = "1NewPassword"
 	)
 
+	// bcrypt hashes at most 72 bytes, and é takes two.
+	longest := strings.Repeat("aB3", 24)
+	longestMultiByte := "aB34" + strings.Repeat("é", 34)
+
 	ctx := context.Background()
 	logger := slog.New(slog.DiscardHandler)
 	connPool := testhelpers.SetupConnPool(ctx, t, schemaName)
@@ -54,6 +58,16 @@ func TestProfileUpdate(t *testing.T) {
 		"password change to a short password": {
 			email: email, current: password, new: "1Short", confirm: "1Short",
 			wantNewErrs: []error{identityaccess.ErrPasswordTooShort},
+		},
+		"password change to the longest password":            {email: email, current: password, new: longest, confirm: longest},
+		"password change to the longest multi-byte password": {email: email, current: password, new: longestMultiByte, confirm: longestMultiByte},
+		"password change to a too long password": {
+			email: email, current: password, new: longest + "a", confirm: longest + "a",
+			wantNewErrs: []error{identityaccess.ErrPasswordTooLong},
+		},
+		"password change to a too long multi-byte password": {
+			email: email, current: password, new: longestMultiByte + "a", confirm: longestMultiByte + "a",
+			wantNewErrs: []error{identityaccess.ErrPasswordTooLong},
 		},
 		"password change without a number": {
 			email: email, current: password, new: "NewPassword", confirm: "NewPassword",
@@ -111,7 +125,7 @@ func TestProfileUpdate(t *testing.T) {
 					t.Errorf("expected password error %v, got %v", tc.wantPasswordErr, editErr.PasswordError)
 				}
 				for _, rule := range []error{
-					identityaccess.ErrPasswordTooShort, identityaccess.ErrPasswordMissingNumber, identityaccess.ErrPasswordMissingUppercaseChar,
+					identityaccess.ErrPasswordTooShort, identityaccess.ErrPasswordTooLong, identityaccess.ErrPasswordMissingNumber, identityaccess.ErrPasswordMissingUppercaseChar,
 				} {
 					if got, want := errors.Is(editErr.NewPasswordError, rule), slices.Contains(tc.wantNewErrs, rule); got != want {
 						t.Errorf("expected new password error %q to be reported: %t, got %v", rule, want, editErr.NewPasswordError)
@@ -131,6 +145,38 @@ func TestProfileUpdate(t *testing.T) {
 			}
 		})
 	}
+}
+
+// bcrypt ignores everything after 72 bytes, so without a check of our own a longer password would match.
+func TestLongestPasswordWithTextAdded(t *testing.T) {
+	t.Parallel()
+
+	const email = "jane@example.com"
+	longest := strings.Repeat("aB3", 24)
+
+	ctx := context.Background()
+	logger := slog.New(slog.DiscardHandler)
+	connPool := testhelpers.SetupConnPool(ctx, t, "identityaccess_longest_password_schema")
+	t.Cleanup(connPool.Close)
+	repo := store.NewProfileRepository(connPool)
+	svc := identityaccess.NewProfileService(repo, partymgmtstore.NewInvitationsRepository(connPool))
+
+	created, err := svc.CreateProfile(ctx, logger, identityaccess.SignupReq{Email: email, Password: longest, FirstName: "Jane", LastName: "Doe"})
+	testhelpers.Ok(t, err, "failed to create profile")
+	profile, err := svc.GetProfileByID(ctx, created.ID)
+	testhelpers.Ok(t, err, "failed to get profile")
+
+	_, err = (&identityaccess.Authenticator{ProfileRepository: repo}).Authenticate(ctx, logger, email, longest+"a")
+	testhelpers.Assert(t, errors.Is(err, identityaccess.ErrInvalidCredentials), "expected invalid credentials, got %v", err)
+
+	req := identityaccess.ProfileUpdateReq{FirstName: "Jane", LastName: "Doe", Email: "new@example.com", CurrentPassword: longest + "a"}
+	var editErr *identityaccess.ProfileEditValidationError
+	err = profile.Update(ctx, logger, req)
+	testhelpers.Assert(t, errors.As(err, &editErr), "expected a validation error, got %v", err)
+	testhelpers.Equals(t, identityaccess.ErrCurrentPasswordIncorrect, editErr.PasswordError)
+
+	req.CurrentPassword = longest
+	testhelpers.Ok(t, profile.Update(ctx, logger, req), "expected the longest password to be accepted")
 }
 
 // malformedStoredPasswords are values bcrypt cannot read. It reports each with a different error, some of which quote the

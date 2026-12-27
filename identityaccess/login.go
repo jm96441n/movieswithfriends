@@ -20,6 +20,10 @@ const (
 	MaxEmailLength = 100
 )
 
+// MaxPasswordBytes is the longest password bcrypt can hash. Unlike the lengths above it counts bytes, so accented letters
+// and emoji use up more than one.
+const MaxPasswordBytes = 72
+
 type SignupReq struct {
 	Email     string `json:"email"`
 	Password  string `json:"password"`
@@ -50,6 +54,7 @@ func (s *SignupValidationError) Is(err error) bool {
 var (
 	ErrEmptyEmail                   = errors.New("email is required")
 	ErrPasswordTooShort             = errors.New("password must be at least 8 characters long")
+	ErrPasswordTooLong              = fmt.Errorf("password must be %d bytes or fewer", MaxPasswordBytes)
 	ErrPasswordMissingNumber        = errors.New("password must contain at least one number")
 	ErrPasswordMissingUppercaseChar = errors.New("password must contain at least one uppercase character")
 	ErrMissingFirstName             = errors.New("first name is required")
@@ -101,6 +106,10 @@ func validatePassword(password string) error {
 		err = errors.Join(err, ErrPasswordTooShort)
 	}
 
+	if len(password) > MaxPasswordBytes {
+		err = errors.Join(err, ErrPasswordTooLong)
+	}
+
 	if strings.ToLower(password) == password || strings.ToUpper(password) == password {
 		err = errors.Join(err, ErrPasswordMissingUppercaseChar)
 	}
@@ -120,6 +129,10 @@ func validatePassword(password string) error {
 // not. Its errors never contain parts of the stored value, so they are safe to log.
 func comparePassword(hash []byte, password string) error {
 	err := bcrypt.CompareHashAndPassword(hash, []byte(password))
+	if err == nil && len(password) > MaxPasswordBytes {
+		// bcrypt ignores everything after its limit, so only the start of the password matched.
+		return bcrypt.ErrMismatchedHashAndPassword
+	}
 	if err == nil || errors.Is(err, bcrypt.ErrMismatchedHashAndPassword) || errors.Is(err, bcrypt.ErrHashTooShort) {
 		return err
 	}

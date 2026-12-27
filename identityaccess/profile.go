@@ -160,10 +160,6 @@ func (p *Profile) Update(ctx context.Context, logger *slog.Logger, req ProfileUp
 	if req.NewPassword != "" {
 		pw, err := hashPassword(req.NewPassword)
 		if err != nil {
-			if errors.Is(err, bcrypt.ErrPasswordTooLong) {
-				logger.DebugContext(ctx, "new password is too long")
-				return err
-			}
 			logger.ErrorContext(ctx, "error hashing password", slog.Any("error", err))
 			return err
 		}
@@ -218,7 +214,7 @@ func (s *ProfileEditValidationError) IsNil() bool {
 	return s.EmailError == nil && s.PasswordError == nil && s.NewPasswordError == nil && s.NewPasswordMatchError == nil && s.FirstNameError == nil && s.LastNameError == nil
 }
 
-// validateUpdateRequest checks the required fields and their lengths, the strength of a new password if there is one and,
+// validateUpdateRequest checks the required fields and their lengths, the rules for a new password if there is one and,
 // when the email or password is changing, the current password.
 func (p *Profile) validateUpdateRequest(ctx context.Context, req ProfileUpdateReq) error {
 	_, span, _ := metrics.SpanFromContext(ctx, "validateUpdateRequest")

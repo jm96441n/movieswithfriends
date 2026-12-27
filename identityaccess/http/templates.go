@@ -20,6 +20,8 @@ func (lengthErrors) MaxNameLength() int { return identityaccess.MaxNameLength }
 
 func (lengthErrors) MaxEmailLength() int { return identityaccess.MaxEmailLength }
 
+func (lengthErrors) MaxPasswordBytes() int { return identityaccess.MaxPasswordBytes }
+
 func (l *lengthErrors) setLengthErrors(firstNameErr, lastNameErr, emailErr error) {
 	l.FirstNameTooLong = errors.Is(firstNameErr, identityaccess.ErrFirstNameTooLong)
 	l.LastNameTooLong = errors.Is(lastNameErr, identityaccess.ErrLastNameTooLong)

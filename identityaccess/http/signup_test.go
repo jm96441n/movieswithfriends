@@ -174,6 +174,59 @@ func TestSignUpHandler_ClearedPasswordIsNotMarkedValid(t *testing.T) {
 	}
 }
 
+func TestSignUpHandler_PasswordLength(t *testing.T) {
+	t.Parallel()
+
+	env := newProfileEditEnv(t, "identityaccess_http_signup_password_length_schema")
+	handlers := env.newHandlers(t, slog.New(slog.DiscardHandler))
+
+	post := func(handler http.HandlerFunc, form url.Values) *httptest.ResponseRecorder {
+		req := httptest.NewRequest(http.MethodPost, "/", strings.NewReader(form.Encode()))
+		req.Header.Set("Content-Type", "application/x-www-form-urlencoded")
+		rec := httptest.NewRecorder()
+		handler(rec, req)
+		return rec
+	}
+
+	// Signups have a time limit and hashing is slow, so they run one at a time to not slow each other down.
+	for name, tc := range map[string]struct {
+		password string
+		bytes    int
+	}{
+		"longest":             {password: strings.Repeat("aB3", 24), bytes: 72},
+		"longest multi-byte":  {password: "aB34" + strings.Repeat("é", 34), bytes: 72},
+		"too long":            {password: strings.Repeat("aB3", 24) + "a", bytes: 73},
+		"too long multi-byte": {password: "aB345" + strings.Repeat("é", 34), bytes: 73},
+	} {
+		t.Run(name, func(t *testing.T) {
+			testhelpers.Equals(t, tc.bytes, len(tc.password))
+
+			email := strings.ReplaceAll(name, " ", "-") + "@example.com"
+			rec := post(handlers.SignUpHandler, url.Values{
+				"firstName": {"Jane"}, "lastName": {"Doe"}, "email": {email}, "password": {tc.password},
+			})
+
+			if tc.bytes > 72 {
+				testhelpers.Equals(t, http.StatusBadRequest, rec.Code)
+				body := rec.Body.String()
+				testhelpers.Equals(t, "form-control is-invalid", parseInputs(body)["password"]["class"])
+				testhelpers.Assert(t, !strings.Contains(body, tc.password), "expected the password not to be echoed")
+				return
+			}
+			testhelpers.Equals(t, http.StatusSeeOther, rec.Code)
+
+			login := func(password string) *httptest.ResponseRecorder {
+				return post(handlers.LoginHandler, url.Values{"email": {email}, "password": {password}})
+			}
+			right, wrong, longer := login(tc.password), login("1WrongPassword"), login(tc.password+"a")
+			testhelpers.Equals(t, "/profile", right.Header().Get("Location"))
+			testhelpers.Assert(t, wrong.Header().Get("Location") != "/profile", "expected a wrong password to be rejected")
+			testhelpers.Equals(t, wrong.Code, longer.Code)
+			testhelpers.Equals(t, wrong.Header().Get("Location"), longer.Header().Get("Location"))
+		})
+	}
+}
+
 func countAll(ctx context.Context, t *testing.T, conn *pgxpool.Pool, table string) int {
 	t.Helper()
 

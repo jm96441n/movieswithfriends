@@ -148,5 +148,13 @@ func testSignupFailsWithFormValidations(ctx context.Context, testConn *pgxpool.P
 			helpers.Ok(t, checker.Locator(field).ToHaveAttribute("aria-invalid", "false"), "expected the field to be valid")
 			expectedMsgs = expectedMsgs[1:]
 		}
+
+		// the browser applies the longest password length too, without cutting the password off
+		checker := playwright.NewPlaywrightAssertions()
+		for password, invalid := range map[string]string{strings.Repeat("aB3", 24): "false", strings.Repeat("aB3", 24) + "a": "true"} {
+			helpers.FillInField(t, helpers.FormField{Label: "Password", Value: password}, page)
+			helpers.Ok(t, checker.Locator(page.Locator("#password")).ToHaveValue(password), "expected the whole password to be kept")
+			helpers.Ok(t, checker.Locator(page.Locator("#password")).ToHaveAttribute("aria-invalid", invalid), "unexpected validity of a password of %d bytes", len(password))
+		}
 	}
 }
