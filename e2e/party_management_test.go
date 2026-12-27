@@ -147,6 +147,14 @@ func testAcceptInvitation(ctx context.Context, testConn *pgxpool.Pool, page play
 		helpers.Ok(t, failureErr, "expected an error message")
 		assertAcceptedCount(0)
 
+		// So is a request that gets no response, after an earlier message was closed.
+		helpers.Ok(t, page.Locator("#htmx-error").GetByRole("button").Click(), "could not close the error message")
+		helpers.Ok(t, asserter.Locator(failure).ToHaveCount(0), "expected the error message to be closed")
+		helpers.Ok(t, page.Route("**/party_members", func(route playwright.Route) { _ = route.Abort() }), "could not block requests")
+		helpers.Ok(t, accept.Click(), "could not click Accept")
+		helpers.Ok(t, asserter.Locator(failure).ToHaveCount(1), "expected an error message")
+		helpers.Ok(t, page.Unroute("**/party_members"), "could not unblock requests")
+
 		helpers.Ok(t, accept.Click(), "could not click Accept")
 		helpers.Ok(t, asserter.Locator(failure).ToHaveCount(0), "expected the error message to be gone")
 		helpers.Ok(t, asserter.Locator(accept).ToHaveCount(0), "expected the invitation to be gone")

@@ -147,7 +147,7 @@ func TestErrorResponses_WithDatabase(t *testing.T) {
 	f := seedPartyFixture(ctx, t, connPool)
 	serverError := errorResponse{status: http.StatusInternalServerError}
 
-	// Each step breaks more of the database, so they run in order.
+	// The steps rename tables in one shared schema, so they must not run in parallel.
 	t.Run("a missing movie redirects to the search", func(t *testing.T) {
 		assertErrorResponse(t, connPool, fixedSession{}, http.MethodGet, "/movies/999999", nil,
 			errorResponse{redirect: "/movies", flash: "Could not find the requested movie in the database, try again"})
@@ -156,15 +156,21 @@ func TestErrorResponses_WithDatabase(t *testing.T) {
 	t.Run("the list cannot be loaded after declining", func(t *testing.T) {
 		_, err := connPool.Exec(ctx, "alter table party_members rename to party_members_gone")
 		testhelpers.Ok(t, err, "failed to rename table")
+		t.Cleanup(func() {
+			_, err := connPool.Exec(ctx, "alter table party_members_gone rename to party_members")
+			testhelpers.Ok(t, err, "failed to restore table")
+		})
 		assertErrorResponse(t, connPool, fixedSession{f.idInvited}, http.MethodDelete, fmt.Sprintf("/invitations?partyID=%d", f.idParty), nil, serverError)
 		testhelpers.Equals(t, 0, countRows(ctx, t, connPool, "invitations", f.idParty))
-		_, err = connPool.Exec(ctx, "alter table party_members_gone rename to party_members")
-		testhelpers.Ok(t, err, "failed to restore table")
 	})
 
 	t.Run("the owner's pending invitations cannot be loaded", func(t *testing.T) {
 		_, err := connPool.Exec(ctx, "alter table invitations rename to invitations_gone")
 		testhelpers.Ok(t, err, "failed to rename table")
+		t.Cleanup(func() {
+			_, err := connPool.Exec(ctx, "alter table invitations_gone rename to invitations")
+			testhelpers.Ok(t, err, "failed to restore table")
+		})
 		target := fmt.Sprintf("/parties/%d", f.idParty)
 		assertErrorResponse(t, connPool, fixedSession{f.idOwner}, http.MethodGet, target, nil, serverError)
 		// Other members do not need them.
