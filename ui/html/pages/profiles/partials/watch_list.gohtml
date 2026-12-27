@@ -18,7 +18,9 @@
                   <!-- <img src="https://placehold.co/48x48?text=" class="rounded me-2" alt="Movie"> -->
                   <div>
                     <h6 class="mb-0">{{ .Title }}</h6>
-                    <small class="text-muted">2h 15m</small>
+                    {{ with .Runtime }}
+                      <small class="text-muted">{{ timeToDuration . }}</small>
+                    {{ end }}
                   </div>
                 </div>
               </td>

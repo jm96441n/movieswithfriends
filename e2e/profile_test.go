@@ -63,6 +63,11 @@ func testCanViewProfile(ctx context.Context, testConn *pgxpool.Pool, page playwr
 		err = pageAssertions.Locator(recentlyWatchedMovies).ToHaveCount(5)
 		helpers.Ok(t, err, "expected 5 recently watched movies, got %v", err)
 
+		// the parties are seeded one after another, so the 3 movies of party3 are the newest, followed by those of party2
+		runtimes := recentlyWatchedMovies.Locator("small")
+		err = pageAssertions.Locator(runtimes).ToHaveText([]string{"1h 34m", "1h 34m", "1h 34m", "2h 0m", "2h 0m"})
+		helpers.Ok(t, err, "expected each movie's own runtime, got %v", err)
+
 		// check the pagination shows correctly
 		pagination := page.Locator(".pagination")
 		helpers.Assert(t, pagination != nil, "could not find pagination in .pagination")
@@ -87,6 +92,10 @@ func testCanViewProfile(ctx context.Context, testConn *pgxpool.Pool, page playwr
 
 		err = pageAssertions.Locator(recentlyWatchedMovies).ToHaveCount(1)
 		helpers.Ok(t, err, "expected 1 recently watched movies, got %v", err)
+
+		// the oldest movie is from party1
+		err = pageAssertions.Locator(runtimes).ToHaveText([]string{"2h 5m"})
+		helpers.Ok(t, err, "expected the runtime to be updated with the page, got %v", err)
 
 		// click the First button and show that pagination shows correctly
 		helpers.Ok(t, pagination.Locator("text=First").Click(), "could not click 'First' button in pagination")

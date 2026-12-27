@@ -212,6 +212,7 @@ func (p *ProfileAggregatorService) GetWatchPaginatedHistory(ctx context.Context,
 		movies = append(movies, partymgmt.PartyMovie{
 			ID:        movie.IDMovie,
 			Title:     movie.Title,
+			Runtime:   movie.Runtime,
 			WatchDate: movie.WatchDate,
 			PartyName: movie.PartyName,
 		})

@@ -20,8 +20,10 @@ func NewWatcherRepository(db *pgxpool.Pool) *WatcherRepository {
 }
 
 type WatchedMoviesForWatcherResult struct {
-	IDMovie   int
-	Title     string
+	IDMovie int
+	Title   string
+	// Runtime is in minutes, or 0 if it is not known.
+	Runtime   int
 	WatchDate time.Time
 	PartyName string
 }
@@ -30,6 +32,7 @@ const getWatchedMoviesForWatcher = `
   SELECT
     movies.id_movie,
     movies.title,
+    coalesce(movies.runtime, 0),
     party_movies.watch_date ,
     parties.name
   FROM party_movies
@@ -55,7 +58,7 @@ func (p *WatcherRepository) GetWatchedMoviesForWatcher(ctx context.Context, idWa
 	var movies []WatchedMoviesForWatcherResult
 	for rows.Next() {
 		var movie WatchedMoviesForWatcherResult
-		err := rows.Scan(&movie.IDMovie, &movie.Title, &movie.WatchDate, &movie.PartyName)
+		err := rows.Scan(&movie.IDMovie, &movie.Title, &movie.Runtime, &movie.WatchDate, &movie.PartyName)
 		if err != nil {
 			return nil, err
 		}

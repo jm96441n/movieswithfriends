@@ -20,7 +20,9 @@ import (
 	"github.com/jackc/pgx/v5/pgxpool"
 	"github.com/jm96441n/movieswithfriends/identityaccess"
 	identityaccesshttp "github.com/jm96441n/movieswithfriends/identityaccess/http"
+	"github.com/jm96441n/movieswithfriends/identityaccess/services"
 	"github.com/jm96441n/movieswithfriends/identityaccess/store"
+	"github.com/jm96441n/movieswithfriends/partymgmt"
 	partymgmtstore "github.com/jm96441n/movieswithfriends/partymgmt/store"
 	"github.com/jm96441n/movieswithfriends/testhelpers"
 	"github.com/jm96441n/movieswithfriends/web"
@@ -95,14 +97,23 @@ func (e *profileEditEnv) newHandlers(t *testing.T, logger *slog.Logger) *identit
 	renderer, err := web.NewRenderer(logger, e.sessionStore.SessionAccessor, e.loader)
 	testhelpers.Ok(t, err, "failed to create renderer")
 
+	profileRepo := store.NewProfileRepository(e.connPool)
+	watcherRepo := partymgmtstore.NewWatcherRepository(e.connPool)
+	aggregator := services.NewProfileAggregatorService(
+		profileRepo,
+		watcherRepo,
+		partymgmt.NewPartyService(logger, partymgmtstore.NewPartyRepository(e.connPool)),
+		partymgmt.NewWatcherService(watcherRepo),
+	)
+
 	return identityaccesshttp.NewHandlers(
 		renderer,
 		web.NewFlashMessager(logger, e.cookieStore),
 		e.sessionStore,
 		web.NewBaseTemplateDataFactory(e.sessionStore.SessionAccessor),
 		e.profileSvc,
-		nil,
-		&identityaccess.Authenticator{ProfileRepository: store.NewProfileRepository(e.connPool)},
+		aggregator,
+		&identityaccess.Authenticator{ProfileRepository: profileRepo},
 		signupTelemetry{},
 		logger,
 	)
@@ -684,5 +695,70 @@ func TestLoginHandler_MalformedStoredPassword(t *testing.T) {
 		if strings.Contains(rec.Body.String(), secret) {
 			t.Errorf("response contains %q: %s", secret, rec.Body.String())
 		}
+	}
+}
+
+var watchedMovieRegex = regexp.MustCompile(`(?s)<tr class="recently-watched-movie">.*?</td>`)
+
+func TestWatchHistory_ShowsRuntimeOfEachMovie(t *testing.T) {
+	t.Parallel()
+
+	ctx := context.Background()
+	env := newProfileEditEnv(t, "identityaccess_http_watch_history_schema")
+	handlers := env.newHandlers(t, slog.New(slog.DiscardHandler))
+	profile := env.createProfile(t, "jane@example.com")
+
+	idParty, err := partymgmtstore.NewPartyRepository(env.connPool).CreateParty(ctx, profile.ID, "Movie Club", "abcdef")
+	testhelpers.Ok(t, err, "failed to create party")
+
+	// The newest is listed first, so the last movie is on the second page.
+	unknown, zero, short, hour, long, other := (*int)(nil), new(0), new(45), new(60), new(170), new(96)
+	for i, runtime := range []*int{unknown, zero, short, hour, long, other} {
+		_, err := env.connPool.Exec(ctx, `with movie as (
+				insert into movies (title, poster_url, tmdb_id, overview, tagline, runtime) values ($1, '', 1, '', '', $2) returning id_movie
+			)
+			insert into party_movies (id_party, id_movie, id_added_by, watch_status, watch_date)
+			select $3, id_movie, $4, 'watched', now() - $5 * interval '1 day' from movie`,
+			fmt.Sprintf("Movie %d", i), runtime, idParty, profile.ID, i)
+		testhelpers.Ok(t, err, "failed to add watched movie")
+	}
+
+	loginRec := httptest.NewRecorder()
+	err = env.sessionStore.SetProfileSessionValues(ctx, loginRec, httptest.NewRequest(http.MethodGet, "/login", nil), 0, 0, profile.ID, "", "")
+	testhelpers.Ok(t, err, "failed to create session")
+
+	firstPage := []string{"Movie 0", "Movie 1", "Movie 2 0h 45m", "Movie 3 1h 0m", "Movie 4 2h 50m"}
+	tests := map[string]struct {
+		handler http.HandlerFunc
+		target  string
+		want    []string
+	}{
+		"profile page":          {handler: handlers.ProfileShowHandler, target: "/profile", want: firstPage},
+		"first page over htmx":  {handler: handlers.GetPaginatedWatchHistoryHandler, target: "/profile/watched?page=1", want: firstPage},
+		"second page over htmx": {handler: handlers.GetPaginatedWatchHistoryHandler, target: "/profile/watched?page=2", want: []string{"Movie 5 1h 36m"}},
+	}
+
+	tagRegex := regexp.MustCompile(`(?s)<!--.*?-->|<[^>]*>`)
+	for name, tc := range tests {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+
+			req := httptest.NewRequest(http.MethodGet, tc.target, nil)
+			if strings.Contains(tc.target, "watched") {
+				req.Header.Set("HX-Request", "true")
+			}
+			for _, c := range loginRec.Result().Cookies() {
+				req.AddCookie(c)
+			}
+			rec := httptest.NewRecorder()
+			tc.handler(rec, req)
+			testhelpers.Equals(t, http.StatusOK, rec.Code)
+
+			var got []string
+			for _, cell := range watchedMovieRegex.FindAllString(rec.Body.String(), -1) {
+				got = append(got, strings.Join(strings.Fields(tagRegex.ReplaceAllString(cell, " ")), " "))
+			}
+			testhelpers.Equals(t, tc.want, got)
+		})
 	}
 }
