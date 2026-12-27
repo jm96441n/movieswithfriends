@@ -4,17 +4,72 @@
   --mwf-primary: #b91c1c;
   --mwf-primary-dark: #991b1b;
   --mwf-primary-rgb: 185, 28, 28;
-  --mwf-bg: #f4f5f7;
+  /* Primary as text or thin lines, where it has to stand out from the page */
+  --mwf-accent: var(--mwf-primary);
+  --mwf-accent-strong: var(--mwf-primary-dark);
+  --mwf-bg: #f8f9fa;
+  --mwf-glass-bg: rgba(255, 255, 255, 0.9);
+  --mwf-input-border: #d4d8de;
+  --mwf-success-text: #15803d;
   --mwf-shadow-sm: 0 1px 2px rgba(16, 24, 40, 0.06), 0 1px 3px rgba(16, 24, 40, 0.1);
   --mwf-shadow-md: 0 8px 20px rgba(16, 24, 40, 0.12);
 
   /* Re-point Bootstrap's theme vars so rgba()/opacity helpers follow */
   --bs-primary: var(--mwf-primary);
   --bs-primary-rgb: var(--mwf-primary-rgb);
-  --bs-link-color: var(--mwf-primary);
+  --bs-link-color: var(--mwf-accent);
   --bs-link-color-rgb: var(--mwf-primary-rgb);
-  --bs-link-hover-color: var(--mwf-primary-dark);
+  --bs-link-hover-color: var(--mwf-accent-strong);
   --bs-link-hover-color-rgb: 153, 27, 27;
+}
+
+[data-bs-theme="dark"] {
+  --mwf-accent: #f87171;
+  --mwf-accent-strong: #fca5a5;
+  --mwf-bg: #14161a;
+  --mwf-glass-bg: rgba(30, 33, 38, 0.9);
+  --mwf-input-border: #495057;
+  --mwf-success-text: #4ade80;
+  --mwf-shadow-sm: 0 1px 3px rgba(0, 0, 0, 0.4);
+  --mwf-shadow-md: 0 8px 20px rgba(0, 0, 0, 0.5);
+
+  /* Cards, menus and inputs sit on the darker page background */
+  --bs-body-bg: #1e2126;
+  --bs-body-bg-rgb: 30, 33, 38;
+  --bs-tertiary-bg: #282c33;
+  --bs-tertiary-bg-rgb: 40, 44, 51;
+  --bs-link-color-rgb: 248, 113, 113;
+  --bs-link-hover-color-rgb: 252, 165, 165;
+}
+
+/* These Bootstrap colors do not adapt to the theme and are too dim on dark */
+[data-bs-theme="dark"] .text-danger {
+  color: var(--bs-danger-text-emphasis) !important;
+}
+
+[data-bs-theme="dark"] .text-success {
+  color: var(--mwf-success-text) !important;
+}
+
+[data-bs-theme="dark"] .btn-outline-danger {
+  --bs-btn-color: var(--bs-danger-text-emphasis);
+}
+
+[data-bs-theme="dark"] .btn-outline-secondary,
+[data-bs-theme="dark"] .btn-outline-dark {
+  --bs-btn-color: #ced4da;
+  --bs-btn-border-color: #6c757d;
+  --bs-btn-hover-bg: #495057;
+  --bs-btn-hover-border-color: #6c757d;
+  --bs-btn-active-bg: #495057;
+  --bs-btn-active-border-color: #6c757d;
+  --bs-btn-disabled-color: #adb5bd;
+}
+
+/* The theme toggle shows the theme it switches to */
+[data-bs-theme="dark"] #theme-toggle .fa-moon,
+:root:not([data-bs-theme="dark"]) #theme-toggle .fa-sun {
+  display: none;
 }
 
 body {
@@ -61,7 +116,7 @@ a {
 
 /* Focus ring in brand color instead of Bootstrap blue */
 :focus-visible {
-  outline: 2px solid var(--mwf-primary);
+  outline: 2px solid var(--mwf-accent);
   outline-offset: 2px;
 }
 
@@ -81,17 +136,16 @@ a {
 
 .badge.bg-warning {
   background-color: rgba(245, 158, 11, 0.15) !important;
-  color: #b45309;
 }
 
 .badge.bg-success {
   background-color: rgba(22, 163, 74, 0.15) !important;
-  color: #15803d;
+  color: var(--mwf-success-text);
 }
 
 .badge.bg-primary {
   background-color: rgba(var(--mwf-primary-rgb), 0.12) !important;
-  color: var(--mwf-primary);
+  color: var(--mwf-accent);
 }
 
 /* Dropdown rows: brand-tinted hover instead of flat gray */
@@ -103,7 +157,7 @@ a {
 .dropdown-item:hover,
 .dropdown-item:focus {
   background-color: rgba(var(--mwf-primary-rgb), 0.08);
-  color: var(--mwf-primary-dark);
+  color: var(--mwf-accent-strong);
 }
 
 /* Form labels: quieter but firmer */
@@ -116,7 +170,7 @@ a {
 /* Inputs: softer border, slight lift on focus */
 .form-control,
 .form-select {
-  border-color: #d4d8de;
+  border-color: var(--mwf-input-border);
 }
 
 /* Flat primary blocks (home CTA) get depth */
@@ -130,7 +184,7 @@ a {
 
 /* Mobile bottom nav: match the frosted top nav */
 .navbar.fixed-bottom {
-  background-color: rgba(255, 255, 255, 0.9) !important;
+  background-color: var(--mwf-glass-bg);
   backdrop-filter: blur(10px);
   -webkit-backdrop-filter: blur(10px);
   border-top: 0 !important;
@@ -144,7 +198,7 @@ a {
 
 .navbar.fixed-bottom .nav-link.active,
 .navbar.fixed-bottom .nav-link:hover {
-  color: var(--mwf-primary);
+  color: var(--mwf-accent);
 }
 
 /* Nav links: smooth color transitions, brand-colored active */
@@ -153,7 +207,7 @@ a {
 }
 
 .navbar-expand-lg .nav-link.active {
-  color: var(--mwf-primary);
+  color: var(--mwf-accent);
   font-weight: 600;
 }
 
@@ -170,22 +224,18 @@ a {
 }
 
 .btn-outline-primary {
-  --bs-btn-color: var(--mwf-primary);
-  --bs-btn-border-color: var(--mwf-primary);
+  --bs-btn-color: var(--mwf-accent);
+  --bs-btn-border-color: var(--mwf-accent);
   --bs-btn-hover-bg: var(--mwf-primary);
   --bs-btn-hover-border-color: var(--mwf-primary);
   --bs-btn-active-bg: var(--mwf-primary);
   --bs-btn-active-border-color: var(--mwf-primary);
-  --bs-btn-disabled-color: var(--mwf-primary);
-  --bs-btn-disabled-border-color: var(--mwf-primary);
+  --bs-btn-disabled-color: var(--mwf-accent);
+  --bs-btn-disabled-border-color: var(--mwf-accent);
 }
 
 .text-primary {
-  color: var(--mwf-primary) !important;
-}
-
-.bg-primary {
-  background-color: var(--mwf-primary) !important;
+  color: var(--mwf-accent) !important;
 }
 
 .form-control:focus,
@@ -204,7 +254,7 @@ a {
 }
 
 .page-link {
-  color: var(--mwf-primary);
+  color: var(--mwf-accent);
 }
 
 .page-item.active .page-link {
@@ -214,7 +264,7 @@ a {
 
 /* Sticky top nav: frosted glass instead of flat white */
 .navbar.navbar-expand-lg {
-  background-color: rgba(255, 255, 255, 0.85);
+  background-color: var(--mwf-glass-bg);
   backdrop-filter: blur(10px);
   -webkit-backdrop-filter: blur(10px);
   box-shadow: var(--mwf-shadow-sm);
@@ -328,7 +378,7 @@ a > .list-group-item:hover {
 
 /* Eyebrow label above feature content (e.g. party's selected movie) */
 .mwf-eyebrow {
-  color: var(--mwf-primary);
+  color: var(--mwf-accent);
   font-size: 0.75rem;
   font-weight: 700;
   letter-spacing: 0.15em;

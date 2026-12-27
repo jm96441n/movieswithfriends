@@ -9,6 +9,7 @@
         rel="icon"
         href="data:image/svg+xml,<svg xmlns=%22http://www.w3.org/2000/svg%22 viewBox=%220 0 100 100%22><text y=%22.9em%22 font-size=%2290%22>🎬</text></svg>"
       />
+      <script src="{{ assetPath "js/theme.js" }}"></script>
       <link rel="preconnect" href="https://fonts.googleapis.com" />
       <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
       <link
@@ -41,7 +42,7 @@
       <link rel="stylesheet" href="{{ assetPath "css/main.css" }}" />
       <script src="{{ assetPath "js/main.js" }}"></script>
     </head>
-    <body class="bg-light d-flex flex-column min-vh-100">
+    <body class="d-flex flex-column min-vh-100">
       {{ template "nav" . }}
       <main>
         <div class="flex-grow-1">
@@ -92,7 +93,7 @@
         </div>
         <!-- Mobile Bottom Navigation -->
         <nav
-          class="navbar fixed-bottom navbar-light bg-white border-top d-lg-none"
+          class="navbar fixed-bottom border-top d-lg-none"
         >
           <div class="container-fluid justify-content-around p-0">
             <a

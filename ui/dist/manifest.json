@@ -1,7 +1,8 @@
 {
   "assets": {
-    "css/main.css": "css/main-9ca30a3f.css",
+    "css/main.css": "css/main-b67f4c44.css",
     "js/main.js": "js/main-7b066d7c.js",
+    "js/theme.js": "js/theme-77b59248.js",
     "vendor/bootstrap-5.3.2/LICENSE.txt": "vendor/bootstrap-5.3.2/LICENSE-fb0cf354.txt",
     "vendor/bootstrap-5.3.2/css/bootstrap.min.css": "vendor/bootstrap-5.3.2/css/bootstrap.min-cd822b7f.css",
     "vendor/bootstrap-5.3.2/js/bootstrap.min.js": "vendor/bootstrap-5.3.2/js/bootstrap.min-f63dfbdc.js",

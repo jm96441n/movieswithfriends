@@ -50,7 +50,7 @@
                   class="d-flex justify-content-between align-items-start mb-2"
                 >
                   <h2 class="h3 mb-0">{{ $selectedMovie.Title }}</h2>
-                  <span class="badge bg-warning text-dark"
+                  <span class="badge bg-warning text-body"
                     >{{ $selectedMovie.Rating }}</span
                   >
                 </div>
@@ -120,7 +120,7 @@
 
       <!-- Members Section -->
       <div class="card border-0 shadow-sm mb-4">
-        <div class="card-header bg-white py-3">
+        <div class="card-header py-3">
           <div class="d-flex justify-content-between align-items-center">
             <h2 class="h5 mb-0">Members</h2>
             {{ if $.CurrentWatcherIsOwner }}
@@ -219,7 +219,7 @@
         <!-- Unwatched Movies -->
         <div class="col-lg-6" id="unwatched-movies">
           <div class="card border-0 shadow-sm h-100">
-            <div class="card-header bg-white py-3">
+            <div class="card-header py-3">
               <h3 class="h5 mb-0">Unwatched Movies</h3>
             </div>
             <div class="card-body p-0">
@@ -227,7 +227,7 @@
                 {{ range .UnwatchedMovies }}
                   <a
                     href="/movies/{{ .ID }}"
-                    class="text-decoration-none text-dark"
+                    class="text-decoration-none text-body"
                   >
                     <div class="list-group-item unwatched-movie">
                       <div class="d-flex align-items-center">
@@ -257,7 +257,7 @@
         <!-- Watched Movies -->
         <div class="col-lg-6">
           <div class="card border-0 shadow-sm h-100">
-            <div class="card-header bg-white py-3">
+            <div class="card-header py-3">
               <h3 class="h5 mb-0">Watch History</h3>
             </div>
             <div class="card-body p-0">
@@ -265,7 +265,7 @@
                 {{ range .WatchedMovies }}
                   <a
                     href="/movies/{{ .ID }}"
-                    class="text-decoration-none text-dark"
+                    class="text-decoration-none text-body"
                   >
                     <div class="list-group-item">
                       <div class="d-flex align-items-center">

@@ -1,6 +1,6 @@
 {{ define "nav" }}
   <!-- Main Navigation -->
-  <nav class="navbar navbar-expand-lg navbar-light bg-white border-bottom sticky-top">
+  <nav class="navbar navbar-expand-lg border-bottom sticky-top">
     <div class="container">
       <!-- Brand -->
       <a class="navbar-brand d-flex align-items-center gap-2" href="/">
@@ -51,7 +51,7 @@
             <!-- Notification Bell -->
             <div class="dropdown me-3">
               <button
-                class="btn btn-link text-dark position-relative p-0"
+                class="btn btn-link text-body position-relative p-0"
                 data-bs-toggle="dropdown"
                 id="notification-bell-btn"
                 hx-get="/notifications"
@@ -81,7 +81,7 @@
           <!-- User Dropdown -->
           <div class="dropdown" id="user-dropdown">
             <button
-              class="btn btn-link text-dark text-decoration-none p-0 d-flex align-items-center"
+              class="btn btn-link text-body text-decoration-none p-0 d-flex align-items-center"
               data-bs-toggle="dropdown"
               id="user-nav-dropdown-btn"
             >
@@ -130,6 +130,19 @@
           </div>
         </div>
       </div>
+
+      <!-- Outside the collapsed menu so it can be reached on small screens -->
+      <button
+        type="button"
+        class="btn btn-link text-body p-2 ms-lg-2"
+        id="theme-toggle"
+        aria-label="Dark mode"
+        aria-pressed="false"
+        title="Toggle dark mode"
+      >
+        <i aria-hidden="true" class="fas fa-moon fa-fw"></i>
+        <i aria-hidden="true" class="fas fa-sun fa-fw"></i>
+      </button>
     </div>
   </nav>
 {{ end }}
