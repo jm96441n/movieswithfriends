@@ -84,28 +84,35 @@ func (e *profileEditEnv) createProfile(t *testing.T, email string) identityacces
 	return created
 }
 
-// submit posts the form as the given profile, with everything that handles the request logging to logger.
-func (e *profileEditEnv) submit(t *testing.T, logger *slog.Logger, profileID int, form url.Values) *httptest.ResponseRecorder {
+// newHandlers returns handlers that log everything, including rendering, to logger.
+func (e *profileEditEnv) newHandlers(t *testing.T, logger *slog.Logger) *identityaccesshttp.Handlers {
 	t.Helper()
 
 	renderer, err := web.NewRenderer(logger, e.sessionStore, e.loader)
 	testhelpers.Ok(t, err, "failed to create renderer")
 
-	handlers := identityaccesshttp.NewHandlers(
+	return identityaccesshttp.NewHandlers(
 		renderer,
 		web.NewFlashMessager(logger, e.cookieStore),
 		e.sessionStore,
 		web.NewBaseTemplateDataFactory(e.sessionStore),
 		e.profileSvc,
 		nil,
-		nil,
+		&identityaccess.Authenticator{ProfileRepository: store.NewProfileRepository(e.connPool)},
 		nil,
 		logger,
 	)
+}
+
+// submit posts the form as the given profile, with everything that handles the request logging to logger.
+func (e *profileEditEnv) submit(t *testing.T, logger *slog.Logger, profileID int, form url.Values) *httptest.ResponseRecorder {
+	t.Helper()
+
+	handlers := e.newHandlers(t, logger)
 
 	loginRec := httptest.NewRecorder()
 	loginReq := httptest.NewRequest(http.MethodGet, "/login", nil)
-	err = e.sessionStore.SetProfileSessionValues(context.Background(), loginRec, loginReq, 0, 0, profileID, "", "")
+	err := e.sessionStore.SetProfileSessionValues(context.Background(), loginRec, loginReq, 0, 0, profileID, "", "")
 	testhelpers.Ok(t, err, "failed to create session")
 
 	req := httptest.NewRequest(http.MethodPost, "/profile", strings.NewReader(form.Encode()))
@@ -353,5 +360,39 @@ func TestProfileEditHandler_UpdateErrorStatus(t *testing.T) {
 				t.Errorf("expected %d error records, got %d: %s", tc.wantErrorLogs, got, buf.String())
 			}
 		})
+	}
+}
+
+func TestLoginHandler_MalformedStoredPassword(t *testing.T) {
+	t.Parallel()
+
+	env := newProfileEditEnv(t, "identityaccess_http_login_malformed_password_schema")
+	profile := env.createProfile(t, "malformed@example.com")
+
+	// bcrypt's own error for this value is `strconv.Atoi: parsing "Zq": invalid syntax`.
+	stored := "$2a$Zq$" + strings.Repeat("Zq", 27)
+	_, err := env.connPool.Exec(context.Background(), `update accounts set password = $1 where id_account = $2`, stored, profile.Account.ID)
+	testhelpers.Ok(t, err, "failed to corrupt the stored password")
+
+	var buf bytes.Buffer
+	form := url.Values{"email": {profile.Account.Email}, "password": {profileEditPassword}}
+	req := httptest.NewRequest(http.MethodPost, "/login", strings.NewReader(form.Encode()))
+	req.Header.Set("Content-Type", "application/x-www-form-urlencoded")
+	rec := httptest.NewRecorder()
+	env.newHandlers(t, slog.New(slog.NewJSONHandler(&buf, &slog.HandlerOptions{Level: slog.LevelDebug}))).LoginHandler(rec, req)
+
+	if rec.Code != http.StatusInternalServerError {
+		t.Errorf("expected status %d, got %d", http.StatusInternalServerError, rec.Code)
+	}
+	if !strings.Contains(buf.String(), "error authenticating") {
+		t.Errorf("expected the failure to be logged, got %q", buf.String())
+	}
+	for _, secret := range []string{"Zq", profileEditPassword} {
+		if strings.Contains(buf.String(), secret) {
+			t.Errorf("log output contains %q: %s", secret, buf.String())
+		}
+		if strings.Contains(rec.Body.String(), secret) {
+			t.Errorf("response contains %q: %s", secret, rec.Body.String())
+		}
 	}
 }

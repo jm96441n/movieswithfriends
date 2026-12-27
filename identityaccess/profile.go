@@ -240,16 +240,12 @@ func (p *Profile) verifyCurrentPassword(password string) error {
 		return ErrCurrentPasswordIsRequired
 	}
 
-	err := bcrypt.CompareHashAndPassword(p.Account.Password, []byte(password))
+	err := comparePassword(p.Account.Password, password)
 	if errors.Is(err, bcrypt.ErrMismatchedHashAndPassword) {
 		return ErrCurrentPasswordIncorrect
 	}
-	if errors.Is(err, bcrypt.ErrHashTooShort) {
-		return fmt.Errorf("failed to verify current password: %w", err)
-	}
 	if err != nil {
-		// Other bcrypt errors quote parts of the stored value, so only the type is safe to log.
-		return fmt.Errorf("failed to verify current password: stored hash is malformed (%T)", err)
+		return fmt.Errorf("failed to verify current password: %w", err)
 	}
 
 	return nil

@@ -132,6 +132,20 @@ func TestProfileUpdate(t *testing.T) {
 	}
 }
 
+// malformedStoredPasswords are values bcrypt cannot read. It reports each with a different error, some of which quote the
+// stored value.
+var malformedStoredPasswords = map[string]struct {
+	stored string
+	// leak is the text bcrypt's own error would add to the log.
+	leak string
+}{
+	"short":               {stored: "plaintext-secret", leak: "plaintext-secret"},
+	"long without prefix": {stored: strings.Repeat("Zq", 35), leak: "'Z'"},
+	"unsupported version": {stored: "$9a$10$" + strings.Repeat("Zq", 27), leak: "'9'"},
+	"non-numeric cost":    {stored: "$2a$Zq$" + strings.Repeat("Zq", 27), leak: "Zq"},
+	"cost out of range":   {stored: "$2a$99$" + strings.Repeat("Zq", 27), leak: "cost 99"},
+}
+
 func TestProfileUpdate_MalformedStoredPassword(t *testing.T) {
 	t.Parallel()
 
@@ -146,20 +160,7 @@ func TestProfileUpdate_MalformedStoredPassword(t *testing.T) {
 	t.Cleanup(connPool.Close)
 	svc := identityaccess.NewProfileService(store.NewProfileRepository(connPool))
 
-	// bcrypt reports each of these with a different error, some of which quote the stored value.
-	tests := map[string]struct {
-		stored string
-		// leak is the text bcrypt's own error would add to the log.
-		leak string
-	}{
-		"short":               {stored: "plaintext-secret", leak: "plaintext-secret"},
-		"long without prefix": {stored: strings.Repeat("Zq", 35), leak: "'Z'"},
-		"unsupported version": {stored: "$9a$10$" + strings.Repeat("Zq", 27), leak: "'9'"},
-		"non-numeric cost":    {stored: "$2a$Zq$" + strings.Repeat("Zq", 27), leak: "Zq"},
-		"cost out of range":   {stored: "$2a$99$" + strings.Repeat("Zq", 27), leak: "cost 99"},
-	}
-
-	for name, tc := range tests {
+	for name, tc := range malformedStoredPasswords {
 		t.Run(name, func(t *testing.T) {
 			t.Parallel()
 

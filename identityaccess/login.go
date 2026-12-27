@@ -99,6 +99,17 @@ func validatePassword(password string) error {
 	return nil
 }
 
+// comparePassword returns nil if the password matches the stored hash and bcrypt.ErrMismatchedHashAndPassword if it does
+// not. Its errors never contain parts of the stored value, so they are safe to log.
+func comparePassword(hash []byte, password string) error {
+	err := bcrypt.CompareHashAndPassword(hash, []byte(password))
+	if err == nil || errors.Is(err, bcrypt.ErrMismatchedHashAndPassword) || errors.Is(err, bcrypt.ErrHashTooShort) {
+		return err
+	}
+	// Other bcrypt errors quote parts of the stored value, so only the type is safe to report.
+	return fmt.Errorf("stored hash is malformed (%T)", err)
+}
+
 type Authenticator struct {
 	ProfileRepository *store.ProfileRepository
 }
@@ -119,14 +130,14 @@ func (a *Authenticator) Authenticate(ctx context.Context, logger *slog.Logger, e
 	profile := convertGetProfileResultToProfile(ctx, res)
 	profile.db = a.ProfileRepository
 
-	err = bcrypt.CompareHashAndPassword(profile.Account.Password, []byte(password))
+	err = comparePassword(profile.Account.Password, password)
 	if err != nil {
 		if errors.Is(err, bcrypt.ErrMismatchedHashAndPassword) {
 			logger.ErrorContext(ctx, "incorrect password", slog.Any("error", err))
 			return nil, fmt.Errorf("%w: %s", ErrInvalidCredentials, err)
 		}
 		logger.ErrorContext(ctx, "error comparing password", slog.Any("error", err))
-		return nil, err
+		return nil, fmt.Errorf("failed to compare password: %w", err)
 	}
 
 	return profile, nil

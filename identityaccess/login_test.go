@@ -1,10 +1,12 @@
 package identityaccess_test
 
 import (
+	"bytes"
 	"context"
 	"errors"
 	"io"
 	"log/slog"
+	"strings"
 	"testing"
 
 	"github.com/jackc/pgx/v5/pgxpool"
@@ -152,6 +154,48 @@ func TestAuthenticator_Authenticate(t *testing.T) {
 		t.Run(name, func(tt *testing.T) {
 			_, err := authenticator.Authenticate(ctx, logger, tc.email, tc.password)
 			testhelpers.Assert(t, errors.Is(err, tc.expectedErr), "expected %v, got %v", tc.expectedErr, err)
+		})
+	}
+}
+
+func TestAuthenticator_Authenticate_MalformedStoredPassword(t *testing.T) {
+	t.Parallel()
+
+	const password = "1Password"
+
+	ctx := context.Background()
+	connPool := testhelpers.SetupConnPool(ctx, t, "identityaccess_authenticator_malformed_password_schema")
+	t.Cleanup(connPool.Close)
+	authenticator := &identityaccess.Authenticator{ProfileRepository: store.NewProfileRepository(connPool)}
+
+	for name, tc := range malformedStoredPasswords {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+
+			email := strings.ReplaceAll(name, " ", "-") + "@example.com"
+			seedProfile(ctx, t, connPool, email, []byte(tc.stored))
+
+			var buf bytes.Buffer
+			_, err := authenticator.Authenticate(ctx, slog.New(slog.NewJSONHandler(&buf, &slog.HandlerOptions{Level: slog.LevelDebug})), email, password)
+			if err == nil {
+				t.Fatal("expected an error")
+			}
+			if errors.Is(err, identityaccess.ErrInvalidCredentials) {
+				t.Errorf("expected an unexpected error, got invalid credentials: %v", err)
+			}
+			if !strings.Contains(buf.String(), "error comparing password") {
+				t.Errorf("expected the failure to be logged, got %q", buf.String())
+			}
+
+			// Callers log the returned error, so it must be as safe as the log output.
+			for _, secret := range []string{password, tc.stored, tc.leak} {
+				if strings.Contains(buf.String(), secret) {
+					t.Errorf("log output contains %q: %s", secret, buf.String())
+				}
+				if strings.Contains(err.Error(), secret) {
+					t.Errorf("returned error contains %q: %v", secret, err)
+				}
+			}
 		})
 	}
 }
