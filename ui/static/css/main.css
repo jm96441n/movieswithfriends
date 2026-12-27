@@ -270,6 +270,46 @@ a {
   box-shadow: var(--mwf-shadow-sm);
 }
 
+/* Top bar menus: never wider or taller than the screen, however long the content */
+.mwf-nav-menus .dropdown-menu {
+  max-width: min(20rem, calc(100vw - 1.5rem));
+  /* Leaves room for the top bar and the mobile bottom nav */
+  max-height: calc(100vh - 9rem);
+  max-height: calc(100dvh - 9rem);
+  overflow-y: auto;
+  overflow-wrap: break-word;
+}
+
+#notifications-list {
+  width: max-content;
+}
+
+@media (max-width: 991.98px) {
+  /* Menus line up with the right edge of the bar, because there is no room to the left of their button */
+  .mwf-nav-menus {
+    position: relative;
+  }
+
+  .mwf-nav-menus .dropdown {
+    position: static;
+  }
+
+  .mwf-nav-menus .dropdown-menu {
+    width: max-content;
+  }
+
+  /* Large enough to tap */
+  .mwf-nav-menus .btn {
+    min-width: 2.75rem;
+    min-height: 2.75rem;
+  }
+
+  .mwf-nav-menus .dropdown-item {
+    padding-top: 0.625rem;
+    padding-bottom: 0.625rem;
+  }
+}
+
 /* Room for the fixed mobile bottom nav */
 @media (max-width: 991.98px) {
   main {
