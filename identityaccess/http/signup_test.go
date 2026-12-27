@@ -155,6 +155,7 @@ func TestSignUpHandler_RejectedFormKeepsValues(t *testing.T) {
 	const (
 		accountExists = "An account exists with this email. Try logging in or resetting your password."
 		inUse         = "This email address is already in use"
+		malformed     = "Enter a valid email address, like name@example.com"
 	)
 
 	env := newProfileEditEnv(t, "identityaccess_http_signup_values_schema")
@@ -183,6 +184,14 @@ func TestSignUpHandler_RejectedFormKeepsValues(t *testing.T) {
 			firstName: "Jane", lastName: "Doe", email: "Taken@example.com", password: "1Password",
 			wantInvalid: []string{"email"}, wantInUse: true,
 		},
+		"malformed email": {
+			firstName: "Jane", lastName: "Doe", email: "foo", password: "1Password",
+			wantInvalid: []string{"email"},
+		},
+		"missing email": {
+			firstName: "Jane", lastName: "Doe", password: "1Password",
+			wantInvalid: []string{"email"},
+		},
 	} {
 		t.Run(name, func(t *testing.T) {
 			form := url.Values{"firstName": {tc.firstName}, "lastName": {tc.lastName}, "email": {tc.email}, "password": {tc.password}}
@@ -195,6 +204,10 @@ func TestSignUpHandler_RejectedFormKeepsValues(t *testing.T) {
 			body := rec.Body.String()
 			testhelpers.Equals(t, tc.wantInUse, strings.Contains(body, accountExists))
 			testhelpers.Equals(t, tc.wantInUse, strings.Contains(body, inUse))
+			if !tc.wantInUse {
+				// The browser shows this message too, so it is there whether or not the email was the problem.
+				testhelpers.Equals(t, malformed, elementText(t, body, "emailFeedback"))
+			}
 			testhelpers.Assert(t, !strings.Contains(body, tc.password), "expected the password not to be echoed")
 
 			inputs := parseInputs(body)

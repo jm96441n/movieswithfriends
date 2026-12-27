@@ -103,6 +103,7 @@ func (h *Handlers) ProfileEditHandler(w http.ResponseWriter, r *http.Request) {
 			templateData.InitHasErrorFields()
 			templateData.setLengthErrors(editErr.FirstNameError, editErr.LastNameError, editErr.EmailError)
 			templateData.EmailInUse = errors.Is(editErr.EmailError, identityaccess.ErrEmailInUse)
+			templateData.EmailMalformed = errors.Is(editErr.EmailError, identityaccess.ErrEmailMalformed)
 			templateData.CurrentPasswordMissing = errors.Is(editErr.PasswordError, identityaccess.ErrCurrentPasswordIsRequired)
 
 			if editErr.EmailError != nil {

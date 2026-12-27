@@ -388,6 +388,7 @@ func testProfileEditErrors(ctx context.Context, testConn *pgxpool.Pool, page pla
 			{map[string]string{"email": "buddy@santa.com", "currentPassword": "anotherpassword", "newPassword": "weakpassword", "confirmPassword": "weakpassword"}, "newPassword", "Password does not meet the requirements below"},
 			{map[string]string{"currentPassword": "anotherpassword", "newPassword": "1NewPassword", "confirmPassword": "other"}, "confirmPassword", "Passwords do not match"},
 			{map[string]string{"email": strings.Repeat("a", 100) + "@santa.com", "currentPassword": "anotherpassword"}, "email", "Email must be 100 characters or fewer"},
+			{map[string]string{"email": "foo", "currentPassword": "anotherpassword"}, "email", "Enter a valid email address, like name@example.com"},
 		}
 		for _, step := range steps {
 			for id, value := range step.fields {

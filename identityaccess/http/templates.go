@@ -44,8 +44,9 @@ type ProfilesTemplateData struct {
 	HasPasswordError      *bool
 	HasNewPasswordError   *bool
 	HasPasswordMatchError *bool
-	// EmailInUse and CurrentPasswordMissing choose the message shown for the field.
+	// EmailInUse, EmailMalformed and CurrentPasswordMissing choose the message shown for the field.
 	EmailInUse             bool
+	EmailMalformed         bool
 	CurrentPasswordMissing bool
 	lengthErrors
 	web.BaseTemplateData

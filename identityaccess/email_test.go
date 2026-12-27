@@ -34,6 +34,41 @@ func TestNormalizeEmail(t *testing.T) {
 	}
 }
 
+func TestValidateEmail(t *testing.T) {
+	t.Parallel()
+
+	tests := map[string]struct {
+		email string
+		want  error
+	}{
+		"plain":                   {email: "jane@example.com"},
+		"domain without a dot":    {email: "jane@localhost"},
+		"every allowed symbol":    {email: "a.!#$%&'*+/=?^_`{|}~-z@example.com"},
+		"consecutive dots":        {email: "a..b@example.com"},
+		"non-ASCII letters":       {email: "josé@exämple.com"},
+		"longest":                 {email: strings.Repeat("é", 88) + "@example.com"},
+		"empty":                   {email: "", want: identityaccess.ErrEmptyEmail},
+		"too long":                {email: strings.Repeat("a", 89) + "@example.com", want: identityaccess.ErrEmailTooLong},
+		"too long without an at":  {email: strings.Repeat("a", 101), want: identityaccess.ErrEmailTooLong},
+		"no at":                   {email: "foo", want: identityaccess.ErrEmailMalformed},
+		"only an at":              {email: "@", want: identityaccess.ErrEmailMalformed},
+		"nothing before the at":   {email: "@example.com", want: identityaccess.ErrEmailMalformed},
+		"nothing after the at":    {email: "jane@", want: identityaccess.ErrEmailMalformed},
+		"two ats":                 {email: "jane@doe@example.com", want: identityaccess.ErrEmailMalformed},
+		"space":                   {email: "jane doe@example.com", want: identityaccess.ErrEmailMalformed},
+		"non-ASCII space":         {email: "\u00a0jane@example.com", want: identityaccess.ErrEmailMalformed},
+		"trailing newline":        {email: "jane@example.com\n", want: identityaccess.ErrEmailMalformed},
+		"control character":       {email: "jane\x00@example.com", want: identityaccess.ErrEmailMalformed},
+		"name and angle brackets": {email: "jane<jane@example.com>", want: identityaccess.ErrEmailMalformed},
+	}
+	for name, tc := range tests {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			testhelpers.Equals(t, tc.want, identityaccess.ValidateEmail(tc.email))
+		})
+	}
+}
+
 func TestCreateProfile_Email(t *testing.T) {
 	t.Parallel()
 
@@ -54,7 +89,6 @@ func TestCreateProfile_Email(t *testing.T) {
 		" Jane@Example.com ":                            "jane@example.com",
 		"\t\n\v\f\rTabs@Example.com\r\f\v\n\t":          "tabs@example.com",
 		"JOSÉ.İK@Example.com":                           "josÉ.İk@example.com",
-		"\u00a0Nbsp@example.com":                        "\u00a0nbsp@example.com",
 		"  " + strings.Repeat("A", 88) + "@example.com": strings.Repeat("a", 88) + "@example.com",
 	} {
 		created, err := signUp(email)
@@ -70,8 +104,10 @@ func TestCreateProfile_Email(t *testing.T) {
 		testhelpers.Assert(t, errors.Is(err, identityaccess.ErrAccountExists), "expected %q to be taken, got %v", email, err)
 	}
 
-	_, err := signUp(" \t ")
-	var signupErr *identityaccess.SignupValidationError
-	testhelpers.Assert(t, errors.As(err, &signupErr), "expected a validation error, got %v", err)
-	testhelpers.Equals(t, identityaccess.ErrEmptyEmail, signupErr.EmailError)
+	for email, want := range map[string]error{" \t ": identityaccess.ErrEmptyEmail, " foo ": identityaccess.ErrEmailMalformed} {
+		_, err := signUp(email)
+		var signupErr *identityaccess.SignupValidationError
+		testhelpers.Assert(t, errors.As(err, &signupErr), "expected a validation error, got %v", err)
+		testhelpers.Equals(t, want, signupErr.EmailError)
+	}
 }

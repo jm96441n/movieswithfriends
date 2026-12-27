@@ -85,7 +85,8 @@
                   {{ else if .EmailInUse }}
                     This email address is already in use
                   {{ else }}
-                    Email is required
+                    {{/* The browser also shows this one, for both an empty and a malformed email. */}}
+                    Enter a valid email address, like name@example.com
                   {{ end }}
                 </div>
               </div>

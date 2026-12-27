@@ -90,6 +90,8 @@
                     Email must be {{ .MaxEmailLength }} characters or fewer
                   {{ else if .EmailInUse }}
                     This email address is already in use
+                  {{ else if .EmailMalformed }}
+                    Enter a valid email address, like name@example.com
                   {{ else }}
                     Email is required
                   {{ end }}

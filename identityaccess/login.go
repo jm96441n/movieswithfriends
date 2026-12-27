@@ -64,6 +64,7 @@ var (
 	ErrFirstNameTooLong             = fmt.Errorf("first name must be %d characters or fewer", MaxNameLength)
 	ErrLastNameTooLong              = fmt.Errorf("last name must be %d characters or fewer", MaxNameLength)
 	ErrEmailTooLong                 = fmt.Errorf("email must be %d characters or fewer", MaxEmailLength)
+	ErrEmailMalformed               = errors.New("email is not a valid address")
 
 	ErrInvalidCredentials = errors.New("invalid credentials")
 	ErrAccountExists      = errors.New("account already exists")
@@ -75,7 +76,7 @@ func (s SignupReq) Validate(ctx context.Context) error {
 	_, span, _ := metrics.SpanFromContext(ctx, "signupReq.Validate")
 	defer span.End()
 	var err SignupValidationError
-	err.EmailError = validateText(s.Email, MaxEmailLength, ErrEmptyEmail, ErrEmailTooLong)
+	err.EmailError = ValidateEmail(s.Email)
 	err.PasswordError = validatePassword(s.Password)
 
 	err.FirstNameError = validateText(s.FirstName, MaxNameLength, ErrMissingFirstName, ErrFirstNameTooLong)

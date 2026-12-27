@@ -116,7 +116,7 @@ func testSignupFailsWithFormValidations(ctx context.Context, testConn *pgxpool.P
 		_, err := page.Goto(fmt.Sprintf("http://localhost:%s/signup", appPort))
 		helpers.Ok(t, err, "could not goto signup page")
 
-		expectedMsgs := []string{"First Name is required", "Last Name is required", "Email is required", "Password does not meet the requirements below"}
+		expectedMsgs := []string{"First Name is required", "Last Name is required", "Enter a valid email address, like name@example.com", "Password does not meet the requirements below"}
 		fieldVals := [][]string{
 			{"First Name", "Buddy"},
 			{"Last Name", "TheElf"},
@@ -160,6 +160,12 @@ func testSignupFailsWithFormValidations(ctx context.Context, testConn *pgxpool.P
 			helpers.Ok(t, checker.Locator(field).ToHaveAttribute("aria-invalid", "false"), "expected the field to be valid")
 			expectedMsgs = expectedMsgs[1:]
 		}
+
+		// a malformed email is caught by the browser, with a message that fits
+		helpers.FillInField(t, helpers.FormField{Label: "Email", Value: "foo"}, page)
+		helpers.Ok(t, page.Locator("button:has-text('Create Account')").Click(), "could not click create account button")
+		helpers.Ok(t, playwright.NewPlaywrightAssertions().Locator(page.Locator(".invalid-feedback:visible")).ToHaveText("Enter a valid email address, like name@example.com"), "expected only the email to be rejected")
+		helpers.FillInField(t, helpers.FormField{Label: "Email", Value: "buddy3@santa.com"}, page)
 
 		// the browser applies the longest password length too, without cutting the password off
 		checker := playwright.NewPlaywrightAssertions()

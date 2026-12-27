@@ -209,7 +209,6 @@ func (p *Profile) Update(ctx context.Context, logger *slog.Logger, req ProfileUp
 var (
 	ErrFirstNameIsRequired       = errors.New("first name is required")
 	ErrLastNameIsRequired        = errors.New("last name is required")
-	ErrEmailIsRequired           = errors.New("email is required")
 	ErrEmailInUse                = errors.New("email is already in use")
 	ErrCurrentPasswordIsRequired = errors.New("current password is required")
 	ErrCurrentPasswordIncorrect  = errors.New("current password is incorrect")
@@ -233,15 +232,19 @@ func (s *ProfileEditValidationError) IsNil() bool {
 	return s.EmailError == nil && s.PasswordError == nil && s.NewPasswordError == nil && s.NewPasswordMatchError == nil && s.FirstNameError == nil && s.LastNameError == nil
 }
 
-// validateUpdateRequest checks the required fields and their lengths, the rules for a new password if there is one and,
-// when the email or password is changing, the current password.
+// validateUpdateRequest checks the required fields and their lengths, the format of the email if it is changing, the rules
+// for a new password if there is one and, when the email or password is changing, the current password.
 func (p *Profile) validateUpdateRequest(ctx context.Context, req ProfileUpdateReq) error {
 	_, span, _ := metrics.SpanFromContext(ctx, "validateUpdateRequest")
 	defer span.End()
 	var err ProfileEditValidationError
 	err.FirstNameError = validateText(req.FirstName, MaxNameLength, ErrFirstNameIsRequired, ErrFirstNameTooLong)
 	err.LastNameError = validateText(req.LastName, MaxNameLength, ErrLastNameIsRequired, ErrLastNameTooLong)
-	err.EmailError = validateText(req.Email, MaxEmailLength, ErrEmailIsRequired, ErrEmailTooLong)
+	err.EmailError = ValidateEmail(req.Email)
+	if errors.Is(err.EmailError, ErrEmailMalformed) && req.Email == p.Account.Email {
+		// Accounts from before the format was checked can still change their name or password.
+		err.EmailError = nil
+	}
 
 	if req.NewPassword != "" {
 		err.NewPasswordError = validatePassword(req.NewPassword)

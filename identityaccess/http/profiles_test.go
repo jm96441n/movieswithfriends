@@ -384,6 +384,7 @@ func TestProfileEditHandler_FieldErrors(t *testing.T) {
 		mismatch     = "Passwords do not match"
 		weak         = "Password does not meet the requirements below"
 		inUse        = "This email address is already in use"
+		malformed    = "Enter a valid email address, like name@example.com"
 		newPassword  = "1NewPassword"
 		weakPassword = "weak-secret"
 	)
@@ -417,6 +418,14 @@ func TestProfileEditHandler_FieldErrors(t *testing.T) {
 		"email of another account": {
 			form: url.Values{"email": {"taken@example.com"}, "currentPassword": {profileEditPassword}},
 			want: map[string]string{"email": inUse},
+		},
+		"malformed email": {
+			form: url.Values{"email": {"foo"}, "currentPassword": {profileEditPassword}},
+			want: map[string]string{"email": malformed},
+		},
+		"missing email": {
+			form: url.Values{"email": {""}, "currentPassword": {profileEditPassword}},
+			want: map[string]string{"email": "Email is required"},
 		},
 		"email of another account with a new password": {
 			form: url.Values{

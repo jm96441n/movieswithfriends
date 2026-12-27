@@ -148,6 +148,75 @@ func TestProfileUpdate(t *testing.T) {
 	}
 }
 
+func TestProfileUpdate_MalformedEmail(t *testing.T) {
+	t.Parallel()
+
+	const (
+		password    = "0ldPassword"
+		newPassword = "1NewPassword"
+	)
+
+	ctx := context.Background()
+	logger := slog.New(slog.DiscardHandler)
+	connPool := testhelpers.SetupConnPool(ctx, t, "profile_update_malformed_email_schema")
+	t.Cleanup(connPool.Close)
+	repo := store.NewProfileRepository(connPool)
+	svc := identityaccess.NewProfileService(repo, partymgmtstore.NewInvitationsRepository(connPool))
+	auth := &identityaccess.Authenticator{ProfileRepository: repo}
+
+	tests := map[string]struct {
+		// stored is the email before the update. Malformed ones are from before the format was checked.
+		stored, email, new string
+		wantErr            error
+	}{
+		"valid to malformed":           {stored: "jane@example.com", email: "foo", wantErr: identityaccess.ErrEmailMalformed},
+		"malformed to other malformed": {stored: "bar", email: "baz", wantErr: identityaccess.ErrEmailMalformed},
+		"malformed to valid":           {stored: "qux", email: "qux@example.com"},
+		"malformed kept, new name":     {stored: "name", email: " NAME "},
+		"malformed kept, new password": {stored: "password", email: "password", new: newPassword},
+		"malformed to empty":           {stored: "empty", email: " ", wantErr: identityaccess.ErrEmptyEmail},
+	}
+	for name, tc := range tests {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+
+			created, err := svc.CreateProfile(ctx, logger, identityaccess.SignupReq{
+				Email: strings.ReplaceAll(name, " ", "-") + "@example.com", Password: password, FirstName: "Jane", LastName: "Doe",
+			})
+			testhelpers.Ok(t, err, "failed to create profile")
+			_, err = connPool.Exec(ctx, `update accounts set email = $1 where id_account = $2`, tc.stored, created.Account.ID)
+			testhelpers.Ok(t, err, "failed to set the stored email")
+			profile, err := auth.Authenticate(ctx, logger, tc.stored, password)
+			testhelpers.Ok(t, err, "expected to log in with the stored email")
+			profile, err = svc.GetProfileByID(ctx, profile.ID)
+			testhelpers.Ok(t, err, "failed to get profile")
+
+			req := identityaccess.ProfileUpdateReq{FirstName: "Janet", LastName: "Doe", Email: tc.email, NewPassword: tc.new, NewPasswordConfirmation: tc.new}
+			wantEmail, wantPassword, wantName := identityaccess.NormalizeEmail(tc.email), password, "Janet"
+			if tc.new != "" {
+				wantPassword = tc.new
+			}
+			if wantEmail != tc.stored || tc.new != "" {
+				req.CurrentPassword = password
+			}
+
+			err = profile.Update(ctx, logger, req)
+			if tc.wantErr != nil {
+				wantEmail, wantName = tc.stored, "Jane"
+				var editErr *identityaccess.ProfileEditValidationError
+				testhelpers.Assert(t, errors.As(err, &editErr), "expected a validation error, got %v", err)
+				testhelpers.Equals(t, tc.wantErr, editErr.EmailError)
+			} else {
+				testhelpers.Ok(t, err, "failed to update profile")
+			}
+
+			got, err := auth.Authenticate(ctx, logger, wantEmail, wantPassword)
+			testhelpers.Ok(t, err, "expected credentials to authenticate")
+			testhelpers.Equals(t, wantName, got.FirstName)
+		})
+	}
+}
+
 type failingLinker struct{}
 
 func (failingLinker) LinkInvitations(context.Context, pgx.Tx, int, string) error {
