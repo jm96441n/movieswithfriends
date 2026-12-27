@@ -106,7 +106,7 @@ func (h *Handlers) ProfileEditHandler(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	logger.InfoContext(ctx, "req to update profile", "req", req)
+	logger.InfoContext(ctx, "req to update profile", slog.Int("profileID", profile.ID))
 
 	err = profile.Update(ctx, logger, req)
 	if err != nil {

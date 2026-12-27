@@ -37,6 +37,16 @@ type ProfileUpdateReq struct {
 	NewPasswordConfirmation string
 }
 
+// LogValue implements slog.LogValuer so that logging the request never exposes the password fields.
+func (r ProfileUpdateReq) LogValue() slog.Value {
+	return slog.GroupValue(
+		slog.String("firstName", r.FirstName),
+		slog.String("lastName", r.LastName),
+		slog.String("email", r.Email),
+		slog.Bool("passwordChangeRequested", r.NewPassword != ""),
+	)
+}
+
 type ProfileStats struct {
 	NumberOfParties int
 	WatchTime       int
