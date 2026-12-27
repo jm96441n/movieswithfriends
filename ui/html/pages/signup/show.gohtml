@@ -32,10 +32,11 @@
                     name="firstName"
                     class="form-control {{ isInvalidClass .HasFirstNameError }}"
                     id="firstName"
+                    {{ fieldAria .HasFirstNameError "firstNameFeedback" }}
                     maxlength="{{ .MaxNameLength }}"
                     required
                   />
-                  <div class="invalid-feedback">
+                  <div id="firstNameFeedback" class="invalid-feedback">
                     {{ if .FirstNameTooLong }}
                       First Name must be {{ .MaxNameLength }} characters or fewer
                     {{ else }}
@@ -50,10 +51,11 @@
                     name="lastName"
                     class="form-control {{ isInvalidClass .HasLastNameError }}"
                     id="lastName"
+                    {{ fieldAria .HasLastNameError "lastNameFeedback" }}
                     maxlength="{{ .MaxNameLength }}"
                     required
                   />
-                  <div class="invalid-feedback">
+                  <div id="lastNameFeedback" class="invalid-feedback">
                     {{ if .LastNameTooLong }}
                       Last Name must be {{ .MaxNameLength }} characters or fewer
                     {{ else }}
@@ -71,10 +73,10 @@
                   name="email"
                   class="form-control {{ isInvalidClass .HasEmailError }}"
                   id="email"
-                  maxlength="{{ .MaxEmailLength }}"
+                  {{ fieldAria .HasEmailError "emailFeedback" }}
                   required
                 />
-                <div class="invalid-feedback">
+                <div id="emailFeedback" class="invalid-feedback">
                   {{ if .EmailTooLong }}
                     Email must be {{ .MaxEmailLength }} characters or fewer
                   {{ else }}
@@ -92,6 +94,7 @@
                     name="password"
                     class="form-control {{ isInvalidClass .HasPasswordError }}"
                     id="password"
+                    {{ fieldAria .HasPasswordError "passwordFeedback" "passwordRules" }}
                     required
                     pattern="(?=.*\d)(?=.*[a-z])(?=.*[A-Z]).{8,}"
                     title="Must contain at least one number and one uppercase and lowercase letter, and at least 8 or more characters"
@@ -103,16 +106,11 @@
                   >
                     <i aria-hidden="true" class="far fa-eye"></i>
                   </button>
-                  <div class="invalid-feedback">
-                    Password must contain:
-                    <ul class="mb-0 small">
-                      <li>At least 8 characters</li>
-                      <li>At least one uppercase letter</li>
-                      <li>At least one lowercase letter</li>
-                      <li>At least one number</li>
-                    </ul>
+                  <div id="passwordFeedback" class="invalid-feedback">
+                    Password does not meet the requirements below
                   </div>
                 </div>
+                {{ template "password-rules" }}
               </div>
 
               <!-- Submit Button -->

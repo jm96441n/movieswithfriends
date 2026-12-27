@@ -242,6 +242,7 @@ func (rr *Renderer) templFunctions() template.FuncMap {
 
 			return "is-valid"
 		},
+		"fieldAria": fieldAria,
 		"activeIfCurrentPageForPagination": func(currentPage, targetPage int) string {
 			if currentPage == targetPage {
 				return "active"
@@ -346,6 +347,21 @@ func (rr *Renderer) templFunctions() template.FuncMap {
 			return dateOnly
 		},
 	}
+}
+
+// fieldAria returns the ARIA attributes of a form field. The error message is only linked while the field is invalid,
+// because screen readers also read linked text that is hidden. The IDs are not escaped, so they must be constants.
+func fieldAria(invalid *bool, feedbackID string, helpIDs ...string) template.HTMLAttr {
+	var attrs []string
+	describedBy := helpIDs
+	if invalid != nil && *invalid {
+		attrs = append(attrs, `aria-invalid="true"`)
+		describedBy = append([]string{feedbackID}, helpIDs...)
+	}
+	if len(describedBy) > 0 {
+		attrs = append(attrs, `aria-describedby="`+strings.Join(describedBy, " ")+`"`)
+	}
+	return template.HTMLAttr(strings.Join(attrs, " "))
 }
 
 func (rr *Renderer) assetPath(path string) string {

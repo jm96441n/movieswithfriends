@@ -49,13 +49,13 @@ func (h *Handlers) SignUpHandler(w http.ResponseWriter, r *http.Request) {
 			data.setLengthErrors(signupErr.FirstNameError, signupErr.LastNameError, signupErr.EmailError)
 
 			// Get pointers to error fields
-			email, password, firstName, lastName := data.GetErrorFields()
+			email, firstName, lastName := data.GetErrorFields()
 
 			if signupErr.EmailError != nil {
 				**email = true
 			}
 			if signupErr.PasswordError != nil {
-				**password = true
+				data.HasPasswordError = new(true)
 			}
 			if signupErr.FirstNameError != nil {
 				**firstName = true

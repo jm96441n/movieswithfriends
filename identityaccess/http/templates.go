@@ -27,20 +27,24 @@ func (l *lengthErrors) setLengthErrors(firstNameErr, lastNameErr, emailErr error
 }
 
 type ProfilesTemplateData struct {
-	Profile               *identityaccess.Profile
-	WatchedMovies         []partymgmt.PartyMovie
-	Parties               []partymgmt.Party
-	InvitedParties        []partymgmt.Party
-	CurrentUserID         int
-	NumPages              int
-	CurPage               int
+	Profile           *identityaccess.Profile
+	WatchedMovies     []partymgmt.PartyMovie
+	Parties           []partymgmt.Party
+	InvitedParties    []partymgmt.Party
+	CurrentUserID     int
+	NumPages          int
+	CurPage           int
+	HasFirstNameError *bool
+	HasLastNameError  *bool
+	// The fields below are only set on an error, so that the form never marks them valid: passwords are cleared, and
+	// whether the email is in use is only known once everything else is right.
 	HasEmailError         *bool
 	HasPasswordError      *bool
-	HasFirstNameError     *bool
-	HasLastNameError      *bool
+	HasNewPasswordError   *bool
 	HasPasswordMatchError *bool
-	// HasNewPasswordError is only set on an error, so that the cleared field is never marked valid.
-	HasNewPasswordError *bool
+	// EmailInUse and CurrentPasswordMissing choose the message shown for the field.
+	EmailInUse             bool
+	CurrentPasswordMissing bool
 	lengthErrors
 	web.BaseTemplateData
 }
@@ -52,11 +56,8 @@ func (h *Handlers) NewProfilesTemplateData(r *http.Request, w http.ResponseWrite
 }
 
 func (s *ProfilesTemplateData) InitHasErrorFields() {
-	s.HasEmailError = new(bool)
-	s.HasPasswordError = new(bool)
 	s.HasFirstNameError = new(bool)
 	s.HasLastNameError = new(bool)
-	s.HasPasswordMatchError = new(bool)
 }
 
 func (s *ProfilesTemplateData) SetProfile(profile *identityaccess.Profile) {
@@ -83,28 +84,24 @@ func (s *ProfilesTemplateData) SetPagination(curPage, numPages int) {
 	s.NumPages = numPages
 }
 
-func (s *ProfilesTemplateData) GetErrorFields() (email, password, firstName, lastName **bool) {
-	return &s.HasEmailError, &s.HasPasswordError, &s.HasFirstNameError, &s.HasLastNameError
-}
-
 type SignupTemplateData struct {
 	HasEmailError     *bool
-	HasPasswordError  *bool
 	HasFirstNameError *bool
 	HasLastNameError  *bool
+	// HasPasswordError is only set on an error, so that the cleared field is never marked valid.
+	HasPasswordError *bool
 	lengthErrors
 	web.BaseTemplateData
 }
 
 func (s *SignupTemplateData) InitHasErrorFields() {
 	s.HasEmailError = new(bool)
-	s.HasPasswordError = new(bool)
 	s.HasFirstNameError = new(bool)
 	s.HasLastNameError = new(bool)
 }
 
-func (s *SignupTemplateData) GetErrorFields() (email, password, firstName, lastName **bool) {
-	return &s.HasEmailError, &s.HasPasswordError, &s.HasFirstNameError, &s.HasLastNameError
+func (s *SignupTemplateData) GetErrorFields() (email, firstName, lastName **bool) {
+	return &s.HasEmailError, &s.HasFirstNameError, &s.HasLastNameError
 }
 
 func (h *Handlers) NewSignupTemplateData(r *http.Request, w http.ResponseWriter, path string) *SignupTemplateData {

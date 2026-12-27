@@ -148,6 +148,32 @@ func TestSignUpHandler_FieldLengths(t *testing.T) {
 	}
 }
 
+func TestSignUpHandler_ClearedPasswordIsNotMarkedValid(t *testing.T) {
+	t.Parallel()
+
+	env := newProfileEditEnv(t, "identityaccess_http_signup_password_schema")
+	handlers := env.newHandlers(t, slog.New(slog.DiscardHandler))
+
+	for password, want := range map[string]struct{ class, describedBy string }{
+		"1Password": {class: "form-control", describedBy: "passwordRules"},
+		"weak":      {class: "form-control is-invalid", describedBy: "passwordFeedback passwordRules"},
+	} {
+		t.Run(password, func(t *testing.T) {
+			form := url.Values{"firstName": {""}, "lastName": {"Doe"}, "email": {"jane@example.com"}, "password": {password}}
+			req := httptest.NewRequest(http.MethodPost, "/signup", strings.NewReader(form.Encode()))
+			req.Header.Set("Content-Type", "application/x-www-form-urlencoded")
+			rec := httptest.NewRecorder()
+			handlers.SignUpHandler(rec, req)
+
+			testhelpers.Equals(t, http.StatusBadRequest, rec.Code)
+			inputs := parseInputs(rec.Body.String())
+			testhelpers.Equals(t, want.class, strings.TrimSpace(inputs["password"]["class"]))
+			testhelpers.Equals(t, want.describedBy, inputs["password"]["aria-describedby"])
+			testhelpers.Equals(t, "firstNameFeedback", inputs["firstName"]["aria-describedby"])
+		})
+	}
+}
+
 func countAll(ctx context.Context, t *testing.T, conn *pgxpool.Pool, table string) int {
 	t.Helper()
 

@@ -87,10 +87,40 @@ function addFormValidationEventListener() {
         }
 
         form.classList.add('was-validated')
+        linkErrorMessages(form)
       },
       false
     )
+
+    form.addEventListener('input', function () {
+      if (form.classList.contains('was-validated')) {
+        linkErrorMessages(form)
+      }
+    })
   })
+}
+
+// Tells screen readers which fields are invalid and links their error messages.
+// Only visible messages are linked, because linked text is read even when hidden
+function linkErrorMessages(form) {
+  for (const input of form.querySelectorAll('input')) {
+    const feedbackID = `${input.id}Feedback`
+    if (!document.getElementById(feedbackID)) {
+      continue
+    }
+
+    const invalid =
+      !input.validity.valid || input.classList.contains('is-invalid')
+    const describedBy = (input.getAttribute('aria-describedby') ?? '')
+      .split(' ')
+      .filter((id) => id && id !== feedbackID)
+    if (invalid) {
+      describedBy.unshift(feedbackID)
+    }
+
+    input.setAttribute('aria-invalid', invalid)
+    input.setAttribute('aria-describedby', describedBy.join(' '))
+  }
 }
 
 function addEventListenerForPasswordVisibilityToggle() {

@@ -37,12 +37,13 @@
                     type="text"
                     class="form-control {{ isInvalidClass .HasFirstNameError }}"
                     id="firstName"
+                    {{ fieldAria .HasFirstNameError "firstNameFeedback" }}
                     value="{{ .Profile.FirstName }}"
                     name="firstName"
                     maxlength="{{ .MaxNameLength }}"
                     required
                   />
-                  <div class="invalid-feedback">
+                  <div id="firstNameFeedback" class="invalid-feedback">
                     {{ if .FirstNameTooLong }}
                       First Name must be {{ .MaxNameLength }} characters or fewer
                     {{ else }}
@@ -56,12 +57,13 @@
                     type="text"
                     class="form-control {{ isInvalidClass .HasLastNameError }}"
                     id="lastName"
+                    {{ fieldAria .HasLastNameError "lastNameFeedback" }}
                     value="{{ .Profile.LastName }}"
                     name="lastName"
                     maxlength="{{ .MaxNameLength }}"
                     required
                   />
-                  <div class="invalid-feedback">
+                  <div id="lastNameFeedback" class="invalid-feedback">
                     {{ if .LastNameTooLong }}
                       Last Name must be {{ .MaxNameLength }} characters or fewer
                     {{ else }}
@@ -78,14 +80,16 @@
                   type="email"
                   class="form-control {{ isInvalidClass .HasEmailError }}"
                   id="email"
+                  {{ fieldAria .HasEmailError "emailFeedback" }}
                   value="{{ .Profile.Account.Email }}"
                   name="email"
-                  maxlength="{{ .MaxEmailLength }}"
                   required
                 />
-                <div class="invalid-feedback">
+                <div id="emailFeedback" class="invalid-feedback">
                   {{ if .EmailTooLong }}
                     Email must be {{ .MaxEmailLength }} characters or fewer
+                  {{ else if .EmailInUse }}
+                    This email address is already in use
                   {{ else }}
                     Email is required
                   {{ end }}
@@ -102,18 +106,14 @@
                   type="password"
                   class="form-control password-field {{ isInvalidClass .HasNewPasswordError }}"
                   id="newPassword"
+                  {{ fieldAria .HasNewPasswordError "newPasswordFeedback" "passwordRules" }}
                   name="newPassword"
                   autocomplete="new-password"
                 />
-                <div class="invalid-feedback">
-                  New password must contain:
-                  <ul class="mb-0 small">
-                    <li>At least 8 characters</li>
-                    <li>At least one uppercase letter</li>
-                    <li>At least one lowercase letter</li>
-                    <li>At least one number</li>
-                  </ul>
+                <div id="newPasswordFeedback" class="invalid-feedback">
+                  Password does not meet the requirements below
                 </div>
+                {{ template "password-rules" }}
               </div>
 
               <div class="mb-4">
@@ -124,10 +124,13 @@
                   type="password"
                   class="form-control password-field {{ isInvalidClass .HasPasswordMatchError }}"
                   id="confirmPassword"
+                  {{ fieldAria .HasPasswordMatchError "confirmPasswordFeedback" }}
                   name="confirmPassword"
                   autocomplete="new-password"
                 />
-                <div class="invalid-feedback">Passwords do not match</div>
+                <div id="confirmPasswordFeedback" class="invalid-feedback">
+                  Passwords do not match
+                </div>
               </div>
               <hr class="my-4" />
 
@@ -139,11 +142,17 @@
                   type="password"
                   class="form-control password-field {{ isInvalidClass .HasPasswordError }}"
                   id="currentPassword"
+                  {{ fieldAria .HasPasswordError "currentPasswordFeedback" "currentPasswordHelp" }}
                   name="currentPassword"
                   autocomplete="current-password"
-                  aria-describedby="currentPasswordHelp"
                 />
-                <div class="invalid-feedback">Current password is incorrect</div>
+                <div id="currentPasswordFeedback" class="invalid-feedback">
+                  {{ if .CurrentPasswordMissing }}
+                    Current password is required
+                  {{ else }}
+                    Current password is incorrect
+                  {{ end }}
+                </div>
                 <div id="currentPasswordHelp" class="form-text">
                   Required to change your email address or password
                 </div>

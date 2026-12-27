@@ -19,6 +19,7 @@ func TestProfile(t *testing.T) {
 	tests := map[string]func(*testing.T){
 		"testCanViewProfile":                  testCanViewProfile(ctx, connPool, page, port),
 		"testCanEditProfile":                  testCanEditProfile(ctx, connPool, page, port),
+		"testProfileEditErrors":               testProfileEditErrors(ctx, connPool, page, port),
 		"testPasswordChangeEndsOtherSessions": testPasswordChangeEndsOtherSessions(ctx, connPool, page, port),
 	}
 
@@ -187,14 +188,6 @@ func testCanEditProfile(ctx context.Context, testConn *pgxpool.Pool, page playwr
 		curURL = page.URL()
 		helpers.Assert(t, curURL == fmt.Sprintf("http://localhost:%s/profile/edit", appPort), "expected to be on the edit profile page, got %s", curURL)
 
-		// a weak password is rejected with the rules shown on the form
-		weakPassword := "weakpassword"
-		helpers.FillInField(t, helpers.FormField{Value: "anotherpassword", Label: "Current Password"}, page)
-		helpers.FillInField(t, helpers.FormField{Value: weakPassword, Label: "New Password"}, page, playwright.PageGetByLabelOptions{Exact: playwright.Bool(true)})
-		helpers.FillInField(t, helpers.FormField{Value: weakPassword, Label: "Confirm New Password"}, page)
-		helpers.Ok(t, page.Locator("button:has-text('Save Changes')").Click(), "Could not click the 'Save Changes' button")
-		helpers.Ok(t, pageAssertions.Locator(page.Locator("#newPassword ~ .invalid-feedback")).ToBeVisible(), "expected the password rules to be shown")
-
 		// fill in password fields
 		helpers.FillInField(t, helpers.FormField{Value: "anotherpassword", Label: "Current Password"}, page)
 		helpers.FillInField(t, helpers.FormField{Value: newPassword, Label: "New Password"}, page, playwright.PageGetByLabelOptions{Exact: playwright.Bool(true)})
@@ -211,6 +204,51 @@ func testCanEditProfile(ctx context.Context, testConn *pgxpool.Pool, page playwr
 
 		// login with the new email
 		loginThroughUI(t, page, newEmail, newPassword)
+	}
+}
+
+func testProfileEditErrors(ctx context.Context, testConn *pgxpool.Pool, page playwright.Page, appPort string) func(t *testing.T) {
+	return func(t *testing.T) {
+		helpers.Setup(ctx, t, testConn, page)
+		helpers.SeedAccountWithProfile(ctx, t, testConn, helpers.TestAccountInfo{Email: "taken@santa.com", Password: "anotherpassword", FirstName: "Jovie", LastName: "Elf"})
+		helpers.LoginAs(t, page, helpers.SeedAccountWithProfile(ctx, t, testConn, helpers.TestAccountInfo{
+			Email: "buddy@santa.com", Password: "anotherpassword", FirstName: "Buddy", LastName: "TheElf",
+		}))
+		pageAssertions := playwright.NewPlaywrightAssertions()
+
+		_, err := page.Goto(fmt.Sprintf("http://localhost:%s/profile/edit", appPort))
+		helpers.Ok(t, err, "could not goto the edit profile page")
+		helpers.Ok(t, pageAssertions.Locator(page.Locator("#passwordRules")).ToBeVisible(), "expected the password rules to be shown")
+		helpers.Ok(t, pageAssertions.Locator(page.Locator(".invalid-feedback:visible")).ToHaveCount(0), "expected no errors before submitting")
+		helpers.FillInField(t, helpers.FormField{Label: "First Name", Value: "Bud"}, page)
+
+		// Every step continues on the form that the previous one was rejected with.
+		steps := []struct {
+			fields       map[string]string
+			invalidField string
+			message      string
+		}{
+			{map[string]string{"email": "taken@santa.com"}, "currentPassword", "Current password is required"},
+			{map[string]string{"currentPassword": "wrong"}, "currentPassword", "Current password is incorrect"},
+			{map[string]string{"currentPassword": "anotherpassword"}, "email", "This email address is already in use"},
+			{map[string]string{"email": "buddy@santa.com", "currentPassword": "anotherpassword", "newPassword": "weakpassword", "confirmPassword": "weakpassword"}, "newPassword", "Password does not meet the requirements below"},
+			{map[string]string{"currentPassword": "anotherpassword", "newPassword": "1NewPassword", "confirmPassword": "other"}, "confirmPassword", "Passwords do not match"},
+			{map[string]string{"email": strings.Repeat("a", 100) + "@santa.com", "currentPassword": "anotherpassword"}, "email", "Email must be 100 characters or fewer"},
+		}
+		for _, step := range steps {
+			for id, value := range step.fields {
+				helpers.Ok(t, page.Locator("#"+id).Fill(value), "could not fill in %s", id)
+			}
+			helpers.Ok(t, page.Locator("button:has-text('Save Changes')").Click(), "Could not click the 'Save Changes' button")
+
+			helpers.Ok(t, pageAssertions.Locator(page.Locator(".invalid-feedback:visible")).ToHaveText(step.message), "expected only the message %q", step.message)
+			helpers.Ok(t, pageAssertions.Locator(page.Locator(".is-invalid")).ToHaveId(step.invalidField), "expected only %s to be marked", step.invalidField)
+			helpers.Ok(t, pageAssertions.Locator(page.Locator("input[type=password].is-valid")).ToHaveCount(0), "expected no cleared password to be marked valid")
+			helpers.Ok(t, pageAssertions.Locator(page.Locator("#firstName")).ToHaveValue("Bud"), "expected the other edits to be kept")
+			if email, ok := step.fields["email"]; ok {
+				helpers.Ok(t, pageAssertions.Locator(page.Locator("#email")).ToHaveValue(email), "expected the email to be kept")
+			}
+		}
 	}
 }
 

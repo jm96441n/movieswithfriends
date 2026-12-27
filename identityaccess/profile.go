@@ -167,6 +167,10 @@ func (p *Profile) Update(ctx context.Context, logger *slog.Logger, req ProfileUp
 
 	sessionVersion, err := p.db.UpdateProfile(ctx, updateAccountAttrs, updateProfileAttrs)
 	if err != nil {
+		if errors.Is(err, store.ErrDuplicateEmailAddress) {
+			logger.DebugContext(ctx, "email exists for another account")
+			return &ProfileEditValidationError{EmailError: ErrEmailInUse}
+		}
 		logger.ErrorContext(ctx, "error updating profile and account", slog.Any("error", err))
 		return err
 	}
@@ -185,6 +189,7 @@ var (
 	ErrFirstNameIsRequired       = errors.New("first name is required")
 	ErrLastNameIsRequired        = errors.New("last name is required")
 	ErrEmailIsRequired           = errors.New("email is required")
+	ErrEmailInUse                = errors.New("email is already in use")
 	ErrCurrentPasswordIsRequired = errors.New("current password is required")
 	ErrCurrentPasswordIncorrect  = errors.New("current password is incorrect")
 	ErrNewPasswordMustMatch      = errors.New("new password must match its confirmation")

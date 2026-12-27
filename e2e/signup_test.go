@@ -104,7 +104,7 @@ func testSignupFailsWithFormValidations(ctx context.Context, testConn *pgxpool.P
 		_, err := page.Goto(fmt.Sprintf("http://localhost:%s/signup", appPort))
 		helpers.Ok(t, err, "could not goto signup page")
 
-		expectedMsgs := []string{"First Name is required", "Last Name is required", "Email is required", "Password must contain:\nAt least 8 characters\nAt least one uppercase letter\nAt least one lowercase letter\nAt least one number"}
+		expectedMsgs := []string{"First Name is required", "Last Name is required", "Email is required", "Password does not meet the requirements below"}
 		fieldVals := [][]string{
 			{"First Name", "Buddy"},
 			{"Last Name", "TheElf"},
@@ -112,8 +112,11 @@ func testSignupFailsWithFormValidations(ctx context.Context, testConn *pgxpool.P
 			{"Password", "1Password"},
 		}
 
+		fieldIDs := []string{"firstName", "lastName", "email", "password"}
+
 		errMsgs := page.Locator(".invalid-feedback:visible")
 		helpers.Assert(t, errMsgs != nil, "could not get error messages")
+		helpers.Ok(t, playwright.NewPlaywrightAssertions().Locator(page.Locator("#passwordRules")).ToBeVisible(), "expected the password rules to be shown")
 
 		err = playwright.NewPlaywrightAssertions().Locator(errMsgs).ToHaveCount(0)
 		helpers.Ok(t, err, "Expected 0 warnings before submission but there were some")
@@ -133,7 +136,16 @@ func testSignupFailsWithFormValidations(ctx context.Context, testConn *pgxpool.P
 
 			helpers.Assert(t, slices.Equal(texts, expectedMsgs), "expected error messages to be %v, got %v", expectedMsgs, texts)
 
+			// the message is linked to the field for screen readers until the field is valid
+			checker := playwright.NewPlaywrightAssertions()
+			field := page.Locator("#" + fieldIDs[i])
+			feedbackID := regexp.MustCompile(`\b` + fieldIDs[i] + `Feedback\b`)
+			helpers.Ok(t, checker.Locator(field).ToHaveAttribute("aria-describedby", feedbackID), "expected the message to be linked")
+			helpers.Ok(t, checker.Locator(field).ToHaveAttribute("aria-invalid", "true"), "expected the field to be invalid")
+
 			helpers.FillInField(t, helpers.FormField{Label: fieldVals[i][0], Value: fieldVals[i][1]}, page)
+			helpers.Ok(t, checker.Locator(field).Not().ToHaveAttribute("aria-describedby", feedbackID), "expected the message to be unlinked")
+			helpers.Ok(t, checker.Locator(field).ToHaveAttribute("aria-invalid", "false"), "expected the field to be valid")
 			expectedMsgs = expectedMsgs[1:]
 		}
 	}

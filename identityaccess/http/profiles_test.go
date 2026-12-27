@@ -251,9 +251,6 @@ func TestProfileEditHandler_ValidationErrors(t *testing.T) {
 			assertInput(t, inputs, "newPassword", "", true)
 			assertInput(t, inputs, "confirmPassword", "", false)
 			assertInput(t, inputs, "currentPassword", "", false)
-			if !strings.Contains(body, "New password must contain:") {
-				t.Error("expected the page to explain the password rules")
-			}
 			if strings.Contains(body, "weak-secret") {
 				t.Error("expected the submitted new password not to be echoed")
 			}
@@ -311,8 +308,12 @@ func assertTooLong(t *testing.T, rec *httptest.ResponseRecorder, field, wantMess
 		if got, want := slices.Contains(strings.Fields(inputs[name]["class"]), "is-invalid"), name == field; got != want {
 			t.Errorf("expected %s invalid marker to be %t, got %t", name, want, got)
 		}
-		testhelpers.Equals(t, "100", inputs[name]["maxlength"])
 	}
+
+	// Browsers silently cut off pasted text at maxlength, which would turn a long email into a wrong one.
+	testhelpers.Equals(t, "100", inputs["firstName"]["maxlength"])
+	testhelpers.Equals(t, "100", inputs["lastName"]["maxlength"])
+	testhelpers.Equals(t, "", inputs["email"]["maxlength"])
 }
 
 func TestProfileEditHandler_FieldLengths(t *testing.T) {
@@ -357,6 +358,168 @@ func TestProfileEditHandler_FieldLengths(t *testing.T) {
 	}
 }
 
+func TestProfileEditHandler_FieldErrors(t *testing.T) {
+	t.Parallel()
+
+	env := newProfileEditEnv(t, "identityaccess_http_profile_edit_field_errors_schema")
+	env.createProfile(t, "taken@example.com")
+
+	const (
+		required     = "Current password is required"
+		incorrect    = "Current password is incorrect"
+		mismatch     = "Passwords do not match"
+		weak         = "Password does not meet the requirements below"
+		inUse        = "This email address is already in use"
+		newPassword  = "1NewPassword"
+		weakPassword = "weak-secret"
+	)
+	help := map[string]string{"newPassword": "passwordRules", "currentPassword": "currentPasswordHelp"}
+
+	tests := map[string]struct {
+		form url.Values
+		// want has the message of every field that is marked invalid.
+		want map[string]string
+	}{
+		"email change without current password": {
+			form: url.Values{"email": {"other@example.com"}},
+			want: map[string]string{"currentPassword": required},
+		},
+		"password change without current password": {
+			form: url.Values{"newPassword": {newPassword}, "confirmPassword": {newPassword}},
+			want: map[string]string{"currentPassword": required},
+		},
+		"wrong current password": {
+			form: url.Values{"email": {"other@example.com"}, "currentPassword": {"wrong-secret"}},
+			want: map[string]string{"currentPassword": incorrect},
+		},
+		"mismatched confirmation": {
+			form: url.Values{"newPassword": {newPassword}, "confirmPassword": {"other"}, "currentPassword": {profileEditPassword}},
+			want: map[string]string{"confirmPassword": mismatch},
+		},
+		"weak new password": {
+			form: url.Values{"newPassword": {weakPassword}, "confirmPassword": {weakPassword}, "currentPassword": {profileEditPassword}},
+			want: map[string]string{"newPassword": weak},
+		},
+		"email of another account": {
+			form: url.Values{"email": {"taken@example.com"}, "currentPassword": {profileEditPassword}},
+			want: map[string]string{"email": inUse},
+		},
+		"email of another account with a new password": {
+			form: url.Values{
+				"email": {"taken@example.com"}, "newPassword": {newPassword}, "confirmPassword": {newPassword}, "currentPassword": {profileEditPassword},
+			},
+			want: map[string]string{"email": inUse},
+		},
+		"every password error at once": {
+			form: url.Values{"newPassword": {weakPassword}, "confirmPassword": {"other"}},
+			want: map[string]string{"newPassword": weak, "confirmPassword": mismatch, "currentPassword": required},
+		},
+	}
+
+	for name, tc := range tests {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+
+			email := strings.ReplaceAll(name, " ", "-") + "@example.com"
+			profile := env.createProfile(t, email)
+			form := url.Values{"firstName": {"Janet"}, "lastName": {"Smith"}, "email": {email}}
+			maps.Copy(form, tc.form)
+
+			rec := env.submit(t, slog.New(slog.DiscardHandler), profile.ID, form)
+			testhelpers.Equals(t, http.StatusBadRequest, rec.Code)
+
+			body := rec.Body.String()
+			inputs := parseInputs(body)
+			for _, field := range []string{"firstName", "lastName", "email", "newPassword", "confirmPassword", "currentPassword"} {
+				wantMessage, invalid := tc.want[field]
+				input := inputs[field]
+				classes := strings.Fields(input["class"])
+
+				if got := slices.Contains(classes, "is-invalid"); got != invalid {
+					t.Errorf("expected %s invalid marker to be %t, got %t", field, invalid, got)
+				}
+				if input["type"] == "password" && slices.Contains(classes, "is-valid") {
+					t.Errorf("expected the cleared %s not to be marked valid", field)
+				}
+				if got := input["aria-invalid"] == "true"; got != invalid {
+					t.Errorf("expected %s aria-invalid to be %t, got %t", field, invalid, got)
+				}
+
+				wantDescribedBy := help[field]
+				if invalid {
+					wantDescribedBy = strings.TrimSpace(field + "Feedback " + help[field])
+					if got := elementText(t, body, field+"Feedback"); got != wantMessage {
+						t.Errorf("expected %s to have message %q, got %q", field, wantMessage, got)
+					}
+				}
+				testhelpers.Equals(t, wantDescribedBy, input["aria-describedby"])
+			}
+			for _, field := range []string{"firstName", "lastName", "email"} {
+				testhelpers.Equals(t, form.Get(field), inputs[field]["value"])
+			}
+
+			got, err := env.profileSvc.GetProfileByID(context.Background(), profile.ID)
+			testhelpers.Ok(t, err, "failed to get profile")
+			testhelpers.Equals(t, []string{"Jane", "Doe", email}, []string{got.FirstName, got.LastName, got.Account.Email})
+		})
+	}
+}
+
+// elementText returns the text of the div with the given ID, which must not contain other elements.
+func elementText(t *testing.T, body, id string) string {
+	t.Helper()
+
+	m := regexp.MustCompile(`<div id="` + id + `"[^>]*>([^<]*)</div>`).FindStringSubmatch(body)
+	if m == nil {
+		t.Fatalf("expected a div with ID %q", id)
+	}
+	return strings.TrimSpace(html.UnescapeString(m[1]))
+}
+
+func TestPasswordRulesAreShownBeforeSubmitting(t *testing.T) {
+	t.Parallel()
+
+	env := newProfileEditEnv(t, "identityaccess_http_password_rules_schema")
+	handlers := env.newHandlers(t, slog.New(slog.DiscardHandler))
+	profile := env.createProfile(t, "jane@example.com")
+
+	loginRec := httptest.NewRecorder()
+	err := env.sessionStore.SetProfileSessionValues(context.Background(), loginRec, httptest.NewRequest(http.MethodGet, "/login", nil), 0, 0, profile.ID, "", "")
+	testhelpers.Ok(t, err, "failed to create session")
+
+	tests := map[string]struct {
+		handler http.HandlerFunc
+		field   string
+	}{
+		"profile edit": {handler: handlers.ProfileEditPageHandler, field: "newPassword"},
+		"signup":       {handler: handlers.SignUpShowHandler, field: "password"},
+	}
+
+	for name, tc := range tests {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+
+			req := httptest.NewRequest(http.MethodGet, "/", nil)
+			for _, c := range loginRec.Result().Cookies() {
+				req.AddCookie(c)
+			}
+			rec := httptest.NewRecorder()
+			tc.handler(rec, req)
+			testhelpers.Equals(t, http.StatusOK, rec.Code)
+
+			body := rec.Body.String()
+			testhelpers.Equals(t, 1, strings.Count(body, `<div id="passwordRules" class="form-text">`))
+			testhelpers.Equals(t, 1, strings.Count(body, "At least 8 characters"))
+			for field, input := range parseInputs(body) {
+				testhelpers.Equals(t, "", input["aria-invalid"])
+				if field == tc.field {
+					testhelpers.Equals(t, "passwordRules", input["aria-describedby"])
+				}
+			}
+		})
+	}
+}
+
 func TestProfileEditHandler_UpdateErrorStatus(t *testing.T) {
 	t.Parallel()
 
@@ -390,9 +553,8 @@ func TestProfileEditHandler_UpdateErrorStatus(t *testing.T) {
 			wantStatus: http.StatusBadRequest,
 		},
 		"email of another account": {
-			form:          url.Values{"email": {"taken@example.com"}},
-			wantStatus:    http.StatusBadRequest,
-			wantErrorLogs: 1,
+			form:       url.Values{"email": {"taken@example.com"}},
+			wantStatus: http.StatusBadRequest,
 		},
 		"new password too long for bcrypt": {
 			form:          url.Values{"newPassword": {tooLong}, "confirmPassword": {tooLong}},

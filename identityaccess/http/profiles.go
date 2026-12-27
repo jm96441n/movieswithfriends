@@ -97,7 +97,7 @@ func (h *Handlers) ProfileEditHandler(w http.ResponseWriter, r *http.Request) {
 
 		// Update has already logged unexpected errors, so only the status is chosen here.
 		status := http.StatusInternalServerError
-		if errors.Is(err, store.ErrDuplicateEmailAddress) || errors.Is(err, bcrypt.ErrPasswordTooLong) {
+		if errors.Is(err, bcrypt.ErrPasswordTooLong) {
 			status = http.StatusBadRequest
 		}
 
@@ -106,14 +106,15 @@ func (h *Handlers) ProfileEditHandler(w http.ResponseWriter, r *http.Request) {
 
 			templateData.InitHasErrorFields()
 			templateData.setLengthErrors(editErr.FirstNameError, editErr.LastNameError, editErr.EmailError)
-			email, password, firstName, lastName := templateData.GetErrorFields()
+			templateData.EmailInUse = errors.Is(editErr.EmailError, identityaccess.ErrEmailInUse)
+			templateData.CurrentPasswordMissing = errors.Is(editErr.PasswordError, identityaccess.ErrCurrentPasswordIsRequired)
 
 			if editErr.EmailError != nil {
-				**email = true
+				templateData.HasEmailError = new(true)
 			}
 
 			if editErr.PasswordError != nil {
-				**password = true
+				templateData.HasPasswordError = new(true)
 			}
 
 			if editErr.NewPasswordError != nil {
@@ -121,15 +122,15 @@ func (h *Handlers) ProfileEditHandler(w http.ResponseWriter, r *http.Request) {
 			}
 
 			if editErr.NewPasswordMatchError != nil {
-				*templateData.HasPasswordMatchError = true
+				templateData.HasPasswordMatchError = new(true)
 			}
 
 			if editErr.FirstNameError != nil {
-				**firstName = true
+				*templateData.HasFirstNameError = true
 			}
 
 			if editErr.LastNameError != nil {
-				**lastName = true
+				*templateData.HasLastNameError = true
 			}
 		}
 
