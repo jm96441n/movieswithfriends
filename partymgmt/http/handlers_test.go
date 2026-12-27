@@ -7,6 +7,7 @@ import (
 	"net/http/httptest"
 	"testing"
 
+	identityaccesshttp "github.com/jm96441n/movieswithfriends/identityaccess/http"
 	partymgmthttp "github.com/jm96441n/movieswithfriends/partymgmt/http"
 	"github.com/jm96441n/movieswithfriends/web"
 )
@@ -21,7 +22,7 @@ func TestHandlers_SessionWithoutProfile(t *testing.T) {
 	handlers := partymgmthttp.NewHandlers(partymgmthttp.Config{
 		Logger:        logger,
 		FlashMessager: web.NewFlashMessager(logger, cookieStore),
-		SessionStore:  accessor,
+		SessionStore:  identityaccesshttp.NewSessionStore(accessor, nil, logger),
 	})
 
 	tests := map[string]struct {

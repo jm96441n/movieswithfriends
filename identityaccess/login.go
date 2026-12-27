@@ -2,11 +2,13 @@ package identityaccess
 
 import (
 	"context"
+	"crypto/sha256"
 	"errors"
 	"fmt"
 	"log/slog"
 	"regexp"
 	"strings"
+	"time"
 	"unicode/utf8"
 
 	"github.com/jm96441n/movieswithfriends/identityaccess/store"
@@ -173,14 +175,41 @@ func (a *Authenticator) Authenticate(ctx context.Context, logger *slog.Logger, e
 	return profile, nil
 }
 
-// IsSessionCurrent reports whether a session with the given version may still be used for the account. It may not once the
+// IsSessionCurrent reports whether a session may still be used for the account. It may not once it was logged out, the
 // password has changed or the account is gone.
-func (a *Authenticator) IsSessionCurrent(ctx context.Context, accountID, sessionVersion int) (bool, error) {
+func (a *Authenticator) IsSessionCurrent(ctx context.Context, accountID, sessionVersion int, sessionID string) (bool, error) {
 	ctx, span, _ := metrics.SpanFromContext(ctx, "authenticator.IsSessionCurrent")
 	defer span.End()
-	current, err := a.ProfileRepository.IsSessionCurrent(ctx, accountID, sessionVersion)
+	current, err := a.ProfileRepository.IsSessionCurrent(ctx, accountID, sessionVersion, hashSessionID(sessionID))
 	if err != nil {
 		return false, err
 	}
 	return current, nil
+}
+
+// RevokeSession makes IsSessionCurrent reject the session until expiresAt, by when its cookie must have expired. It also
+// deletes the revocations that are no longer needed.
+func (a *Authenticator) RevokeSession(ctx context.Context, logger *slog.Logger, sessionID string, expiresAt time.Time) error {
+	ctx, span, _ := metrics.SpanFromContext(ctx, "authenticator.RevokeSession")
+	defer span.End()
+
+	err := a.ProfileRepository.RevokeSession(ctx, hashSessionID(sessionID), expiresAt)
+	if err != nil {
+		return fmt.Errorf("failed to store the revoked session: %w", err)
+	}
+
+	// The session is revoked either way, and the next logout tries again.
+	err = a.ProfileRepository.DeleteExpiredRevocations(ctx, time.Now())
+	if err != nil {
+		logger.ErrorContext(ctx, "failed to delete expired session revocations", slog.Any("error", err))
+	}
+
+	return nil
+}
+
+// hashSessionID returns the form in which session IDs are stored, so that the database does not contain the IDs. They are
+// random, so they need no salt or slow hash.
+func hashSessionID(sessionID string) []byte {
+	hash := sha256.Sum256([]byte(sessionID))
+	return hash[:]
 }

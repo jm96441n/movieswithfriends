@@ -118,6 +118,40 @@ func TestRoutes_CrossOriginLogLimitsValues(t *testing.T) {
 	testhelpers.Equals(t, long[:256], record["secFetchSite"])
 }
 
+// failingAuthentication rejects every request that needs to look up the user.
+type failingAuthentication struct{ passthroughMiddlewares }
+
+func (failingAuthentication) AuthenticateMiddleware() func(http.HandlerFunc) http.HandlerFunc {
+	return func(http.HandlerFunc) http.HandlerFunc {
+		return func(w http.ResponseWriter, _ *http.Request) { w.WriteHeader(http.StatusInternalServerError) }
+	}
+}
+
+type skipAuthenticationRoutes struct{}
+
+func (skipAuthenticationRoutes) RegisterRoutes() []web.Route {
+	ok := func(w http.ResponseWriter, _ *http.Request) { w.WriteHeader(http.StatusOK) }
+
+	return []web.Route{
+		{Path: "GET /skipped", Handler: ok, SkipAuthentication: true},
+		{Path: "GET /default", Handler: ok},
+	}
+}
+
+func TestRoutes_SkipAuthentication(t *testing.T) {
+	t.Parallel()
+
+	handler := web.Routes(slog.New(slog.DiscardHandler), fstest.MapFS{}, failingAuthentication{}, skipAuthenticationRoutes{})
+
+	for path, want := range map[string]int{"/skipped": http.StatusOK, "/default": http.StatusInternalServerError} {
+		rec := httptest.NewRecorder()
+		handler.ServeHTTP(rec, httptest.NewRequest(http.MethodGet, path, nil))
+		if rec.Code != want {
+			t.Errorf("expected status %d for %s, got %d", want, path, rec.Code)
+		}
+	}
+}
+
 func TestRoutes_ServesAssets(t *testing.T) {
 	t.Parallel()
 

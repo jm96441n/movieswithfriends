@@ -55,7 +55,7 @@ type profileEditEnv struct {
 	connPool     *pgxpool.Pool
 	profileSvc   *identityaccess.ProfileService
 	cookieStore  *sessions.CookieStore
-	sessionStore *web.SessionAccessor
+	sessionStore *identityaccesshttp.SessionStore
 	loader       *web.Loader
 }
 
@@ -73,7 +73,7 @@ func newProfileEditEnv(t *testing.T, schemaName string) *profileEditEnv {
 		connPool:     connPool,
 		profileSvc:   identityaccess.NewProfileService(store.NewProfileRepository(connPool), partymgmtstore.NewInvitationsRepository(connPool)),
 		cookieStore:  cookieStore,
-		sessionStore: web.NewSessionAccessor(cookieStore, slog.New(slog.DiscardHandler)),
+		sessionStore: newTestSessionStore(web.NewSessionAccessor(cookieStore, slog.New(slog.DiscardHandler)), &fakeRevoker{}),
 		loader:       loader,
 	}
 }
@@ -92,14 +92,14 @@ func (e *profileEditEnv) createProfile(t *testing.T, email string) identityacces
 func (e *profileEditEnv) newHandlers(t *testing.T, logger *slog.Logger) *identityaccesshttp.Handlers {
 	t.Helper()
 
-	renderer, err := web.NewRenderer(logger, e.sessionStore, e.loader)
+	renderer, err := web.NewRenderer(logger, e.sessionStore.SessionAccessor, e.loader)
 	testhelpers.Ok(t, err, "failed to create renderer")
 
 	return identityaccesshttp.NewHandlers(
 		renderer,
 		web.NewFlashMessager(logger, e.cookieStore),
 		e.sessionStore,
-		web.NewBaseTemplateDataFactory(e.sessionStore),
+		web.NewBaseTemplateDataFactory(e.sessionStore.SessionAccessor),
 		e.profileSvc,
 		nil,
 		&identityaccess.Authenticator{ProfileRepository: store.NewProfileRepository(e.connPool)},

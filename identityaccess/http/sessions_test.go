@@ -6,7 +6,10 @@ import (
 	"log/slog"
 	"net/http"
 	"net/http/httptest"
+	"sync"
 	"testing"
+	"testing/fstest"
+	"time"
 
 	"github.com/jackc/pgx/v5/pgxpool"
 	"github.com/jm96441n/movieswithfriends/identityaccess"
@@ -100,14 +103,43 @@ func assertOnlyFlash(t *testing.T, rec *httptest.ResponseRecorder, flashKey, wan
 	}
 }
 
+// fakeRevoker remembers when each revocation expires, or fails with err.
+type fakeRevoker struct {
+	mu       sync.Mutex
+	expiries map[string]time.Time
+	err      error
+}
+
+func (f *fakeRevoker) RevokeSession(_ context.Context, _ *slog.Logger, sessionID string, expiresAt time.Time) error {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+
+	if f.err != nil {
+		return f.err
+	}
+	if f.expiries == nil {
+		f.expiries = map[string]time.Time{}
+	}
+	f.expiries[sessionID] = expiresAt
+	return nil
+}
+
+type revoker interface {
+	RevokeSession(ctx context.Context, logger *slog.Logger, sessionID string, expiresAt time.Time) error
+}
+
+func newTestSessionStore(accessor *web.SessionAccessor, revoker revoker) *identityaccesshttp.SessionStore {
+	return identityaccesshttp.NewSessionStore(accessor, revoker, slog.New(slog.DiscardHandler))
+}
+
 // newSessionHandlers returns handlers without any database backed service.
-func newSessionHandlers() (*identityaccesshttp.Handlers, *web.SessionAccessor) {
+func newSessionHandlers(revoker revoker) (*identityaccesshttp.Handlers, *web.SessionAccessor) {
 	logger := slog.New(slog.DiscardHandler)
 	cookieStore := web.NewCookieStore([]byte("test-key"))
 	accessor := web.NewSessionAccessor(cookieStore, logger)
 
 	return identityaccesshttp.NewHandlers(
-		nil, web.NewFlashMessager(logger, cookieStore), accessor, nil, nil, nil, nil, nil, logger,
+		nil, web.NewFlashMessager(logger, cookieStore), newTestSessionStore(accessor, revoker), nil, nil, nil, nil, nil, logger,
 	), accessor
 }
 
@@ -117,6 +149,9 @@ func TestLogoutHandler(t *testing.T) {
 	tests := map[string]func(t *testing.T, accessor *web.SessionAccessor) *http.Request{
 		"logged in": func(t *testing.T, accessor *web.SessionAccessor) *http.Request {
 			return newLoggedInRequest(t, accessor, http.MethodPost, "/logout", 1)
+		},
+		"no session": func(*testing.T, *web.SessionAccessor) *http.Request {
+			return httptest.NewRequest(http.MethodPost, "/logout", nil)
 		},
 		"undecodable session cookie": func(*testing.T, *web.SessionAccessor) *http.Request {
 			req := httptest.NewRequest(http.MethodPost, "/logout", nil)
@@ -129,7 +164,7 @@ func TestLogoutHandler(t *testing.T) {
 		t.Run(name, func(t *testing.T) {
 			t.Parallel()
 
-			handlers, accessor := newSessionHandlers()
+			handlers, accessor := newSessionHandlers(&fakeRevoker{})
 			rec := httptest.NewRecorder()
 			handlers.LogoutHandler(rec, newRequest(t, accessor))
 
@@ -139,10 +174,24 @@ func TestLogoutHandler(t *testing.T) {
 	}
 }
 
+func TestLogoutHandler_RevocationFails(t *testing.T) {
+	t.Parallel()
+
+	// A database that is down fails the whole request if the route needs authentication, and the cookie would stay.
+	env := newSessionVersionEnv(newClosedPool(t))
+	handler := web.Routes(slog.New(slog.DiscardHandler), fstest.MapFS{}, env.middleware, env.handlers)
+
+	rec := httptest.NewRecorder()
+	handler.ServeHTTP(rec, newLoggedInRequest(t, env.accessor, http.MethodPost, "/logout", 1))
+
+	assertLoginRedirect(t, rec, web.FlashErrorKey, "You are logged out in this browser, but we could not fully end your session. If someone else may have had access to it, please change your password.")
+	assertLoggedOut(t, env.accessor, rec)
+}
+
 func TestProfileHandlers_SessionWithoutProfile(t *testing.T) {
 	t.Parallel()
 
-	handlers, accessor := newSessionHandlers()
+	handlers, accessor := newSessionHandlers(&fakeRevoker{err: errors.New("database unavailable")})
 
 	tests := map[string]http.HandlerFunc{
 		"show":      handlers.ProfileShowHandler,
@@ -188,7 +237,7 @@ func newProfileHandlers(connPool *pgxpool.Pool) (map[string]http.HandlerFunc, *w
 	handlers := identityaccesshttp.NewHandlers(
 		serverErrorRenderer{},
 		web.NewFlashMessager(logger, cookieStore),
-		accessor,
+		newTestSessionStore(accessor, &fakeRevoker{}),
 		nil,
 		identityaccess.NewProfileService(profileRepo, partymgmtstore.NewInvitationsRepository(connPool)),
 		services.NewProfileAggregatorService(

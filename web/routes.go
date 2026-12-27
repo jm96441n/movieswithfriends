@@ -16,6 +16,9 @@ type Route struct {
 	Path               string
 	Handler            http.HandlerFunc
 	AuthenticatedRoute bool
+	// SkipAuthentication serves the route without looking up the user, so that it works without the database. It cannot be
+	// combined with AuthenticatedRoute.
+	SkipAuthentication bool
 }
 
 type routeRegisterer interface {
@@ -45,7 +48,10 @@ func Routes(logger *slog.Logger, assets fs.FS, authMiddlewares AuthMiddlewares, 
 			if r.AuthenticatedRoute {
 				handlerFunc = requireAuthMW(handlerFunc)
 			}
-			handlerFunc = otelhttp.NewHandler(authenticatorMW(handlerFunc), r.Path).(http.HandlerFunc)
+			if !r.SkipAuthentication {
+				handlerFunc = authenticatorMW(handlerFunc)
+			}
+			handlerFunc = otelhttp.NewHandler(handlerFunc, r.Path).(http.HandlerFunc)
 
 			router.Handle(r.Path, handlerFunc)
 		}

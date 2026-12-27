@@ -1,6 +1,7 @@
 package helpers
 
 import (
+	"crypto/rand"
 	"errors"
 	"net"
 	"net/http"
@@ -37,6 +38,7 @@ func LoginAs(t *testing.T, page playwright.Page, info TestAccountInfo) {
 	sessionKey := os.Getenv("SESSION_KEY")
 	codecs := securecookie.CodecsFromPairs([]byte(sessionKey))
 	value, err := securecookie.EncodeMulti("moviesWithFriendsCookie", map[interface{}]interface{}{
+		"sessionID":      rand.Text(),
 		"accountID":      info.AccountID,
 		"sessionVersion": info.SessionVersion,
 		"profileID":      info.ProfileID,

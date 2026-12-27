@@ -62,6 +62,12 @@ func (h *Handlers) setProfileSession(w http.ResponseWriter, r *http.Request, pro
 // LogoutHandler logs out the current user.
 func (h *Handlers) LogoutHandler(w http.ResponseWriter, r *http.Request) {
 	err := h.Logout(w, r)
+	if errors.Is(err, ErrSessionNotRevoked) {
+		h.logger.ErrorContext(r.Context(), "logged out in the browser only", slog.Any("error", err))
+		h.flashMessager.SetErrorFlashMessage(w, r, "You are logged out in this browser, but we could not fully end your session. If someone else may have had access to it, please change your password.")
+		http.Redirect(w, r, "/login", http.StatusSeeOther)
+		return
+	}
 	if err != nil {
 		h.renderer.ServerError(w, r, err)
 		return
@@ -70,7 +76,8 @@ func (h *Handlers) LogoutHandler(w http.ResponseWriter, r *http.Request) {
 	http.Redirect(w, r, "/login", http.StatusSeeOther)
 }
 
-// Logout clears the user's session.
+// Logout ends the user's session. When it returns ErrSessionNotRevoked, the user is logged out in this
+// browser only.
 // This is exported so that other handlers can log out the user programmatically.
 func (h *Handlers) Logout(w http.ResponseWriter, r *http.Request) error {
 	_, span, labeler := metrics.SpanFromContext(r.Context(), "identityaccess.http.Handlers.Logout")

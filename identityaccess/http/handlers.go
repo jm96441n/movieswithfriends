@@ -27,7 +27,10 @@ type sessionStore interface {
 	GetProfileIDFromSession(ctx context.Context, r *http.Request) (int, error)
 	GetAccountIDFromSession(ctx context.Context, r *http.Request) (int, error)
 	GetSessionVersionFromSession(ctx context.Context, r *http.Request) (int, error)
+	GetSessionIDFromSession(ctx context.Context, r *http.Request) (string, error)
 	SetProfileSessionValues(ctx context.Context, w http.ResponseWriter, r *http.Request, accountID, sessionVersion, profileID int, fullName, email string) error
+	// ClearSession only affects this browser. Use Logout to end a session that is still valid.
+	ClearSession(w http.ResponseWriter, r *http.Request) error
 	Logout(w http.ResponseWriter, r *http.Request) error
 }
 

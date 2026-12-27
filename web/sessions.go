@@ -2,10 +2,12 @@ package web
 
 import (
 	"context"
+	"crypto/rand"
 	"errors"
 	"fmt"
 	"log/slog"
 	"net/http"
+	"time"
 
 	"github.com/gorilla/sessions"
 	"github.com/jm96441n/movieswithfriends/metrics"
@@ -14,6 +16,10 @@ import (
 // Session helper methods
 
 const sessionName = "moviesWithFriendsCookie"
+
+// SessionMaxAge is how long a session cookie works after it was last saved. Saving signs the cookie with the current time,
+// so a session that is in use does not expire.
+const SessionMaxAge = 30 * 24 * time.Hour
 
 type SessionAccessor struct {
 	sessionStore *sessions.CookieStore
@@ -31,12 +37,15 @@ var (
 	ErrFailedToGetPartyIDFromSession   = errors.New("failed to get current party id from session")
 	ErrFailedToGetAccountIDFromSession = errors.New("failed to get accountl id from session")
 	ErrFailedToGetSessionVersion       = errors.New("failed to get session version from session")
+	ErrFailedToGetSessionID            = errors.New("failed to get session id from session")
 )
 
 // NewCookieStore returns the store backing the session cookie. The cookie is hidden from JavaScript and is not sent on
 // cross-site form submissions.
 func NewCookieStore(sessionKey []byte) *sessions.CookieStore {
 	store := sessions.NewCookieStore(sessionKey)
+	// Sets the age at which browsers drop the cookie and the age from which the server rejects it.
+	store.MaxAge(int(SessionMaxAge.Seconds()))
 	store.Options.HttpOnly = true
 	store.Options.SameSite = http.SameSiteLaxMode
 
@@ -85,10 +94,11 @@ func (s *SessionAccessor) GetProfileIDFromSession(ctx context.Context, r *http.R
 	return profileID, nil
 }
 
-// Logout removes everything from the session, including pending flash messages. The cookie itself is kept so that flash
-// messages set afterwards in the same request reach the next page.
-func (s *SessionAccessor) Logout(w http.ResponseWriter, r *http.Request) error {
-	ctx, span, _ := metrics.SpanFromContext(r.Context(), "Handlers.logout")
+// ClearSession removes everything from the session, including pending flash messages. The cookie itself is kept so that
+// flash messages set afterwards in the same request reach the next page. Copies of the old cookie keep working, so it is
+// not enough to log a user out.
+func (s *SessionAccessor) ClearSession(w http.ResponseWriter, r *http.Request) error {
+	ctx, span, _ := metrics.SpanFromContext(r.Context(), "clearSession")
 	defer span.End()
 
 	session, err := s.sessionStore.Get(r, sessionName)
@@ -147,6 +157,26 @@ func (s *SessionAccessor) GetSessionVersionFromSession(ctx context.Context, r *h
 	return sessionVersion, nil
 }
 
+// GetSessionIDFromSession retrieves the random ID of the login. It must not be logged. Sessions from before IDs were
+// introduced do not have one.
+func (s *SessionAccessor) GetSessionIDFromSession(ctx context.Context, r *http.Request) (string, error) {
+	_, span, _ := metrics.SpanFromContext(ctx, "getSessionIDFromSession")
+	defer span.End()
+
+	session, err := s.sessionStore.Get(r, sessionName)
+	if err != nil {
+		return "", fmt.Errorf("%w: %w", ErrFailedToGetSessionID, err)
+	}
+
+	sessionID, ok := session.Values["sessionID"].(string)
+	if !ok || sessionID == "" {
+		return "", ErrFailedToGetSessionID
+	}
+
+	return sessionID, nil
+}
+
+// SetProfileSessionValues logs the session in as the given profile, under a new session ID.
 func (s *SessionAccessor) SetProfileSessionValues(ctx context.Context, w http.ResponseWriter, r *http.Request, accountID int, sessionVersion int, profileID int, fullName string, email string) error {
 	session, err := s.sessionStore.Get(r, sessionName)
 	if err != nil {
@@ -154,6 +184,7 @@ func (s *SessionAccessor) SetProfileSessionValues(ctx context.Context, w http.Re
 		s.logger.InfoContext(ctx, "could not decode existing session cookie, starting fresh session", slog.Any("error", err))
 	}
 
+	session.Values["sessionID"] = rand.Text()
 	session.Values["accountID"] = accountID
 	session.Values["sessionVersion"] = sessionVersion
 	session.Values["profileID"] = profileID

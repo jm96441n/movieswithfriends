@@ -149,7 +149,7 @@ func serve(ctx context.Context, telemetry metrics.TelemetryProvider) error {
 	}
 
 	cookieStore := web.NewCookieStore(sessionKey)
-	sessionStore := web.NewSessionAccessor(cookieStore, logger)
+	sessionAccessor := web.NewSessionAccessor(cookieStore, logger)
 
 	assetDir, err := fs.Sub(ui.TemplateFS, "dist")
 	if err != nil {
@@ -161,7 +161,7 @@ func serve(ctx context.Context, telemetry metrics.TelemetryProvider) error {
 		return fmt.Errorf("error loading manifest: %w", err)
 	}
 
-	renderer, err := web.NewRenderer(logger, sessionStore, loader)
+	renderer, err := web.NewRenderer(logger, sessionAccessor, loader)
 	if err != nil {
 		return fmt.Errorf("error building renderer: %w", err)
 	}
@@ -231,7 +231,7 @@ func serve(ctx context.Context, telemetry metrics.TelemetryProvider) error {
 	logger.Info("completed postgres store setup")
 
 	// Create the base template data factory function
-	newBaseTemplateData := web.NewBaseTemplateDataFactory(sessionStore)
+	newBaseTemplateData := web.NewBaseTemplateDataFactory(sessionAccessor)
 
 	moviesRepo := partymgmtstore.NewMoviesRepository(connPool)
 
@@ -259,6 +259,7 @@ func serve(ctx context.Context, telemetry metrics.TelemetryProvider) error {
 	auth := &identityaccess.Authenticator{
 		ProfileRepository: profileRepo,
 	}
+	sessionStore := identityaccesshttp.NewSessionStore(sessionAccessor, auth, logger)
 
 	// Initialize domain-specific handlers first to pass to app config
 	partyMgmtHandlers := partymgmthttp.NewHandlers(partymgmthttp.Config{

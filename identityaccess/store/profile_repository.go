@@ -206,17 +206,41 @@ func (p *ProfileRepository) createAccountWithTxn(ctx context.Context, txn pgx.Tx
 	return accountID, nil
 }
 
-const isSessionCurrentQuery = `SELECT EXISTS(select 1 from accounts where id_account = $1 and session_version = $2)`
+const isSessionCurrentQuery = `
+  SELECT EXISTS(select 1 from accounts where id_account = $1 and session_version = $2)
+  AND NOT EXISTS(select 1 from revoked_sessions where session_id_hash = $3)`
 
-// IsSessionCurrent reports whether the account exists and still has the given session version.
-func (p *ProfileRepository) IsSessionCurrent(ctx context.Context, accountID, sessionVersion int) (bool, error) {
+// IsSessionCurrent reports whether the account exists, still has the given session version, and the session is not revoked.
+func (p *ProfileRepository) IsSessionCurrent(ctx context.Context, accountID, sessionVersion int, sessionIDHash []byte) (bool, error) {
 	ctx, span, _ := metrics.SpanFromContext(ctx, "profileRepository.IsSessionCurrent")
 	defer span.End()
 	var current bool
 
-	err := p.db.QueryRow(ctx, isSessionCurrentQuery, accountID, sessionVersion).Scan(&current)
+	err := p.db.QueryRow(ctx, isSessionCurrentQuery, accountID, sessionVersion, sessionIDHash).Scan(&current)
 
 	return current, err
+}
+
+const revokeSessionQuery = `
+  INSERT INTO revoked_sessions (session_id_hash, expires_at) VALUES ($1, $2)
+  ON CONFLICT (session_id_hash) DO UPDATE SET expires_at = greatest(revoked_sessions.expires_at, excluded.expires_at)`
+
+// RevokeSession stores that the session may no longer be used. Revoking it again never shortens the revocation.
+func (p *ProfileRepository) RevokeSession(ctx context.Context, sessionIDHash []byte, expiresAt time.Time) error {
+	ctx, span, _ := metrics.SpanFromContext(ctx, "profileRepository.RevokeSession")
+	defer span.End()
+
+	_, err := p.db.Exec(ctx, revokeSessionQuery, sessionIDHash, expiresAt)
+	return err
+}
+
+// DeleteExpiredRevocations deletes the revocations that expired before now.
+func (p *ProfileRepository) DeleteExpiredRevocations(ctx context.Context, now time.Time) error {
+	ctx, span, _ := metrics.SpanFromContext(ctx, "profileRepository.DeleteExpiredRevocations")
+	defer span.End()
+
+	_, err := p.db.Exec(ctx, `DELETE FROM revoked_sessions WHERE expires_at < $1`, now)
+	return err
 }
 
 type AccountUpdateAttrs struct {

@@ -31,6 +31,7 @@ func (h *Handlers) RegisterRoutes() []web.Route {
 			Path:               "POST /logout",
 			Handler:            h.LogoutHandler,
 			AuthenticatedRoute: false,
+			SkipAuthentication: true,
 		},
 		// Profile management routes
 		{

@@ -22,7 +22,7 @@ func newAuthMiddlewares(cookieStore *sessions.CookieStore) *identityaccesshttp.A
 
 	return identityaccesshttp.NewAuthMiddlewares(
 		logger,
-		web.NewSessionAccessor(cookieStore, logger),
+		newTestSessionStore(web.NewSessionAccessor(cookieStore, logger), &fakeRevoker{}),
 		nil,
 		nil,
 		nil,
@@ -32,7 +32,7 @@ func newAuthMiddlewares(cookieStore *sessions.CookieStore) *identityaccesshttp.A
 
 // brokenSessionStore fails to read the account from any session.
 type brokenSessionStore struct {
-	*web.SessionAccessor
+	*identityaccesshttp.SessionStore
 }
 
 func (brokenSessionStore) GetAccountIDFromSession(context.Context, *http.Request) (int, error) {
@@ -51,7 +51,7 @@ func TestAuthenticateMiddleware_UnreadableSession(t *testing.T) {
 		cookieStore := web.NewCookieStore([]byte("test-key"))
 		accessor := web.NewSessionAccessor(cookieStore, logger)
 		mw := identityaccesshttp.NewAuthMiddlewares(
-			logger, brokenSessionStore{accessor}, nil, nil, nil, web.NewFlashMessager(logger, cookieStore),
+			logger, brokenSessionStore{newTestSessionStore(accessor, &fakeRevoker{})}, nil, nil, nil, web.NewFlashMessager(logger, cookieStore),
 		)
 
 		called := false

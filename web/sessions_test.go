@@ -10,7 +10,7 @@ import (
 	"github.com/jm96441n/movieswithfriends/web"
 )
 
-func TestSessionAccessor_Logout(t *testing.T) {
+func TestSessionAccessor_ClearSession(t *testing.T) {
 	t.Parallel()
 
 	logger := slog.New(slog.DiscardHandler)
@@ -26,8 +26,8 @@ func TestSessionAccessor_Logout(t *testing.T) {
 	flashMessager.SetErrorFlashMessage(httptest.NewRecorder(), req, "meant for the logged in user")
 
 	rec := httptest.NewRecorder()
-	if err := accessor.Logout(rec, req); err != nil {
-		t.Fatalf("failed to log out: %v", err)
+	if err := accessor.ClearSession(rec, req); err != nil {
+		t.Fatalf("failed to clear the session: %v", err)
 	}
 
 	cookies := rec.Result().Cookies()
@@ -95,4 +95,30 @@ func TestSessionAccessor_GetSessionVersionFromSession(t *testing.T) {
 			t.Errorf("expected ErrFailedToGetSessionVersion, got %v", err)
 		}
 	})
+}
+
+func TestSessionAccessor_GetSessionIDFromSession(t *testing.T) {
+	t.Parallel()
+
+	accessor := web.NewSessionAccessor(web.NewCookieStore([]byte("test-key")), slog.New(slog.DiscardHandler))
+	req := httptest.NewRequest(http.MethodGet, "/", nil)
+	if _, err := accessor.GetSessionIDFromSession(req.Context(), req); !errors.Is(err, web.ErrFailedToGetSessionID) {
+		t.Errorf("expected ErrFailedToGetSessionID, got %v", err)
+	}
+
+	// Logging in again in the same session replaces the ID.
+	seen := map[string]bool{}
+	for range 3 {
+		if err := accessor.SetProfileSessionValues(req.Context(), httptest.NewRecorder(), req, 1, 1, 2, "", ""); err != nil {
+			t.Fatalf("failed to create session: %v", err)
+		}
+		id, err := accessor.GetSessionIDFromSession(req.Context(), req)
+		if err != nil {
+			t.Fatalf("failed to get session id: %v", err)
+		}
+		if len(id) < 26 || seen[id] {
+			t.Errorf("expected a new ID of at least 128 bits for each login, got one of length %d, repeated: %v", len(id), seen[id])
+		}
+		seen[id] = true
+	}
 }

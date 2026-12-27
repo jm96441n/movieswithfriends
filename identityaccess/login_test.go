@@ -3,12 +3,15 @@ package identityaccess_test
 import (
 	"bytes"
 	"context"
+	"crypto/sha256"
 	"errors"
 	"io"
 	"log/slog"
 	"strings"
 	"testing"
+	"time"
 
+	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgxpool"
 	"github.com/jm96441n/movieswithfriends/identityaccess"
 	"github.com/jm96441n/movieswithfriends/identityaccess/store"
@@ -245,11 +248,18 @@ func TestIsSessionCurrent(t *testing.T) {
 		want           bool
 		accountID      int
 		sessionVersion int
+		sessionID      string
 	}{
 		"currentVersion": {
 			want:           true,
 			accountID:      existingAccountID,
 			sessionVersion: 1,
+		},
+		"revokedSession": {
+			want:           false,
+			accountID:      existingAccountID,
+			sessionVersion: 1,
+			sessionID:      "revoked",
 		},
 		"otherVersion": {
 			want:           false,
@@ -263,13 +273,70 @@ func TestIsSessionCurrent(t *testing.T) {
 		},
 	}
 
+	err = authenticator.RevokeSession(ctx, slog.New(slog.DiscardHandler), "revoked", time.Now().Add(time.Hour))
+	testhelpers.Ok(t, err, "failed to revoke session")
+
 	for name, tc := range testCases {
 		t.Run(name, func(tt *testing.T) {
-			got, err := authenticator.IsSessionCurrent(ctx, tc.accountID, tc.sessionVersion)
+			got, err := authenticator.IsSessionCurrent(ctx, tc.accountID, tc.sessionVersion, tc.sessionID)
 			testhelpers.Ok(t, err, "expected not error, got %v", err)
 			testhelpers.Assert(t, got == tc.want, "expected %v, got %v", tc.want, got)
 		})
 	}
+}
+
+func TestRevokeSession(t *testing.T) {
+	t.Parallel()
+
+	ctx := context.Background()
+	schemaName := "identityaccess_revoke_session_schema"
+	connPool := testhelpers.SetupConnPool(ctx, t, schemaName)
+	t.Cleanup(connPool.Close)
+
+	authenticator := &identityaccess.Authenticator{ProfileRepository: store.NewProfileRepository(connPool)}
+	logger := slog.New(slog.DiscardHandler)
+	now := time.Now().Truncate(time.Second)
+
+	revoke := func(sessionID string, expiresAt time.Time) {
+		t.Helper()
+		testhelpers.Ok(t, authenticator.RevokeSession(ctx, logger, sessionID, expiresAt), "failed to revoke session")
+	}
+	stored := func() map[string]time.Time {
+		t.Helper()
+		rows, err := connPool.Query(ctx, "SELECT session_id_hash, expires_at FROM revoked_sessions")
+		testhelpers.Ok(t, err, "failed to query revoked sessions")
+		got := map[string]time.Time{}
+		var hash []byte
+		var expiresAt time.Time
+		_, err = pgx.ForEachRow(rows, []any{&hash, &expiresAt}, func() error {
+			got[string(hash)] = expiresAt.UTC()
+			return nil
+		})
+		testhelpers.Ok(t, err, "failed to read revoked sessions")
+		return got
+	}
+	hash := func(sessionID string) string {
+		sum := sha256.Sum256([]byte(sessionID))
+		return string(sum[:])
+	}
+
+	_, err := connPool.Exec(ctx, "INSERT INTO revoked_sessions (session_id_hash, expires_at) VALUES ($1, $2)", []byte(hash("expired")), now.Add(-time.Minute))
+	testhelpers.Ok(t, err, "failed to insert expired revocation")
+
+	revoke("first", now.Add(time.Hour))
+	revoke("second", now.Add(2*time.Hour))
+	testhelpers.Equals(t, map[string]time.Time{
+		hash("first"):  now.Add(time.Hour).UTC(),
+		hash("second"): now.Add(2 * time.Hour).UTC(),
+	}, stored())
+
+	// Revoking again extends the revocation, but never shortens it.
+	revoke("first", now.Add(3*time.Hour))
+	revoke("second", now.Add(time.Hour))
+	testhelpers.Equals(t, map[string]time.Time{
+		hash("first"):  now.Add(3 * time.Hour).UTC(),
+		hash("second"): now.Add(2 * time.Hour).UTC(),
+	}, stored())
 }
 
 func seedProfile(ctx context.Context, t *testing.T, connPool *pgxpool.Pool, email string, hashedPassword []byte) int {

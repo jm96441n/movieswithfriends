@@ -68,9 +68,16 @@ func (a *AuthMiddlewares) AuthenticateMiddleware() func(http.HandlerFunc) http.H
 				return
 			}
 
-			current, err := a.auth.IsSessionCurrent(req.Context(), id, sessionVersion)
+			sessionID, err := a.sessionStore.GetSessionIDFromSession(ctx, req)
 			if err != nil {
-				logger.ErrorContext(ctx, "error checking session version", slog.Any("error", err))
+				logger.InfoContext(ctx, "session has no ID, logging user out", slog.Int("accountID", id), slog.Any("error", err))
+				a.continueLoggedOut(w, req, next)
+				return
+			}
+
+			current, err := a.auth.IsSessionCurrent(req.Context(), id, sessionVersion, sessionID)
+			if err != nil {
+				logger.ErrorContext(ctx, "error checking whether the session is current", slog.Any("error", err))
 				a.renderer.ServerError(w, req, err)
 				return
 			}
@@ -84,7 +91,11 @@ func (a *AuthMiddlewares) AuthenticateMiddleware() func(http.HandlerFunc) http.H
 			profile, err := a.getProfileFromSession(req)
 			if errors.Is(err, store.ErrNoRecord) || errors.Is(err, web.ErrFailedToGetProfileIDFromSession) {
 				logger.ErrorContext(ctx, "session has no usable profile, logging user out", slog.Int("accountID", id), slog.Any("error", err))
-				a.continueLoggedOut(w, req, next)
+				// Unlike the sessions rejected above, this one is still valid.
+				if err := a.sessionStore.Logout(w, req); err != nil {
+					logger.ErrorContext(ctx, "failed to log user out", slog.Any("error", err))
+				}
+				next.ServeHTTP(w, req)
 				return
 			}
 			if err != nil {
@@ -102,11 +113,11 @@ func (a *AuthMiddlewares) AuthenticateMiddleware() func(http.HandlerFunc) http.H
 	}
 }
 
-// continueLoggedOut clears the session and serves the request unauthenticated. AuthenticateMiddleware also wraps /login, so
+// continueLoggedOut clears a session that is not valid and serves the request unauthenticated. AuthenticateMiddleware also wraps /login, so
 // redirecting there could loop: AuthenticatedMiddleware redirects the routes that need a login.
 func (a *AuthMiddlewares) continueLoggedOut(w http.ResponseWriter, req *http.Request, next http.HandlerFunc) {
-	if err := a.sessionStore.Logout(w, req); err != nil {
-		a.logger.ErrorContext(req.Context(), "failed to log user out", slog.Any("error", err))
+	if err := a.sessionStore.ClearSession(w, req); err != nil {
+		a.logger.ErrorContext(req.Context(), "failed to clear session", slog.Any("error", err))
 	}
 	next.ServeHTTP(w, req)
 }

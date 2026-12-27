@@ -34,15 +34,16 @@ func newSessionVersionEnv(connPool *pgxpool.Pool) *sessionVersionEnv {
 	profileRepo := store.NewProfileRepository(connPool)
 	profileSvc := identityaccess.NewProfileService(profileRepo, partymgmtstore.NewInvitationsRepository(connPool))
 	auth := &identityaccess.Authenticator{ProfileRepository: profileRepo}
+	sessionStore := newTestSessionStore(accessor, auth)
 
 	return &sessionVersionEnv{
 		connPool:   connPool,
 		profileSvc: profileSvc,
 		accessor:   accessor,
 		handlers: identityaccesshttp.NewHandlers(
-			serverErrorRenderer{}, flashMessager, accessor, nil, profileSvc, nil, auth, nil, logger,
+			serverErrorRenderer{}, flashMessager, sessionStore, nil, profileSvc, nil, auth, nil, logger,
 		),
-		middleware: identityaccesshttp.NewAuthMiddlewares(logger, accessor, auth, serverErrorRenderer{}, profileSvc, flashMessager),
+		middleware: identityaccesshttp.NewAuthMiddlewares(logger, sessionStore, auth, serverErrorRenderer{}, profileSvc, flashMessager),
 	}
 }
 
@@ -206,6 +207,60 @@ func TestSessionVersion(t *testing.T) {
 				return followUpRequest(http.MethodGet, target, rec)
 			})
 		},
+		"session without an ID is rejected": func(t *testing.T) {
+			t.Parallel()
+
+			env.createProfile(t, "noid@example.com")
+			login := env.login(t, "noid@example.com")
+
+			env.assertRejected(t, func(target string) *http.Request {
+				rec := httptest.NewRecorder()
+				req := followUpRequest(http.MethodGet, "/", login)
+				session, err := web.NewCookieStore([]byte("test-key")).Get(req, sessionCookieName)
+				testhelpers.Ok(t, err, "failed to read session")
+				delete(session.Values, "sessionID")
+				testhelpers.Ok(t, session.Save(req, rec), "failed to save session")
+				return followUpRequest(http.MethodGet, target, rec)
+			})
+		},
+		"logging out ends copies of the session only": func(t *testing.T) {
+			t.Parallel()
+
+			env.createProfile(t, "logout@example.com")
+			session := env.login(t, "logout@example.com")
+			otherDevice := env.login(t, "logout@example.com")
+			env.assertLoggedIn(t, session)
+
+			// The second time stands for a copy of the cookie.
+			for range 2 {
+				rec := httptest.NewRecorder()
+				env.handlers.LogoutHandler(rec, followUpRequest(http.MethodPost, "/logout", session))
+				assertLoginRedirect(t, rec, web.FlashInfoKey, "Successfully logged out.")
+				assertLoggedOut(t, env.accessor, rec)
+			}
+
+			env.assertRejected(t, func(target string) *http.Request {
+				return followUpRequest(http.MethodGet, target, session)
+			})
+			env.assertLoggedIn(t, otherDevice)
+			env.assertLoggedIn(t, env.login(t, "logout@example.com"))
+		},
+		"session that lost its profile is revoked": func(t *testing.T) {
+			t.Parallel()
+
+			profile := env.createProfile(t, "revoked@example.com")
+			session := env.login(t, "revoked@example.com")
+			_, err := connPool.Exec(context.Background(), "update profiles set id_account = null where id_profile = $1", profile.ID)
+			testhelpers.Ok(t, err, "failed to detach profile")
+
+			env.visit(followUpRequest(http.MethodGet, "/", session), false)
+
+			_, err = connPool.Exec(context.Background(), "update profiles set id_account = $1 where id_profile = $2", profile.Account.ID, profile.ID)
+			testhelpers.Ok(t, err, "failed to attach profile")
+			env.assertRejected(t, func(target string) *http.Request {
+				return followUpRequest(http.MethodGet, target, session)
+			})
+		},
 		"session of a missing account is rejected": func(t *testing.T) {
 			t.Parallel()
 
@@ -232,7 +287,7 @@ func TestSessionVersion(t *testing.T) {
 			})
 
 			rec := httptest.NewRecorder()
-			env.middleware.AuthenticateMiddleware()(env.handlers.LogoutHandler)(rec, followUpRequest(http.MethodPost, "/logout", session))
+			env.handlers.LogoutHandler(rec, followUpRequest(http.MethodPost, "/logout", session))
 			assertLoginRedirect(t, rec, web.FlashInfoKey, "Successfully logged out.")
 			assertLoggedOut(t, env.accessor, rec)
 		},
@@ -261,7 +316,7 @@ func TestSessionVersion(t *testing.T) {
 			// The session version check succeeds, but the query for the profile fails.
 			failing := &sessionVersionEnv{middleware: identityaccesshttp.NewAuthMiddlewares(
 				slog.New(slog.DiscardHandler),
-				env.accessor,
+				newTestSessionStore(env.accessor, &fakeRevoker{}),
 				&identityaccess.Authenticator{ProfileRepository: store.NewProfileRepository(connPool)},
 				serverErrorRenderer{},
 				newSessionVersionEnv(newClosedPool(t)).profileSvc,

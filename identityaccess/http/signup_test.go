@@ -65,7 +65,7 @@ func TestSignUpHandler_PendingInvitations(t *testing.T) {
 	signUp := func(linker identityaccess.InvitationLinker) *httptest.ResponseRecorder {
 		cookieStore := web.NewCookieStore([]byte("test-key"))
 		handlers := identityaccesshttp.NewHandlers(
-			serverErrorRenderer{}, web.NewFlashMessager(logger, cookieStore), web.NewSessionAccessor(cookieStore, logger), nil,
+			serverErrorRenderer{}, web.NewFlashMessager(logger, cookieStore), newTestSessionStore(web.NewSessionAccessor(cookieStore, logger), &fakeRevoker{}), nil,
 			identityaccess.NewProfileService(store.NewProfileRepository(connPool), linker), nil, nil, signupTelemetry{}, logger,
 		)
 		form := url.Values{"email": {"ingrid@example.com"}, "password": {"1Password"}, "firstName": {"Ingrid"}, "lastName": {"Test"}}

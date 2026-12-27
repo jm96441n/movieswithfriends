@@ -22,6 +22,7 @@ func TestLogin(t *testing.T) {
 		"testLoginIsSuccessful":                           testLoginIsSuccessful(ctx, connPool, page, port),
 		"testLoginFailsWhenUsernameOrPasswordIsIncorrect": testLoginFailsWhenUsernameOrPasswordIsIncorrect(ctx, connPool, page, port),
 		"testLogoutShowsMessageAndEndsSession":            testLogoutShowsMessageAndEndsSession(ctx, connPool, page, port),
+		"testLogoutEndsCopiesOfTheSession":                testLogoutEndsCopiesOfTheSession(ctx, connPool, page, port),
 		"testHtmxRequestsWithExpiredLoginOpenLoginPage":   testHtmxRequestsWithExpiredLoginOpenLoginPage(ctx, connPool, page, port),
 	}
 
@@ -171,6 +172,59 @@ func testLogoutShowsMessageAndEndsSession(ctx context.Context, testConn *pgxpool
 
 		err = pageAssertions.Page(page).ToHaveURL(regexp.MustCompile(`/login$`))
 		helpers.Ok(t, err, "expected the profile page to require a login")
+	}
+}
+
+func testLogoutEndsCopiesOfTheSession(ctx context.Context, testConn *pgxpool.Pool, page playwright.Page, appPort string) func(*testing.T) {
+	return func(t *testing.T) {
+		helpers.Setup(ctx, t, testConn, page)
+		helpers.SeedAccountWithProfile(ctx, t, testConn, helpers.TestAccountInfo{Email: "buddy@santa.com", Password: "anotherpassword", FirstName: "Buddy", LastName: "TheElf"})
+
+		pageAssertions := playwright.NewPlaywrightAssertions()
+		openProfile := func(p playwright.Page, wantPath string) {
+			t.Helper()
+			_, err := p.Goto(fmt.Sprintf("http://localhost:%s/profile", appPort))
+			helpers.Ok(t, err, "could not goto profile page")
+			err = pageAssertions.Page(p).ToHaveURL(regexp.MustCompile(wantPath + `$`))
+			helpers.Ok(t, err, "expected to be on %s", wantPath)
+		}
+		login := func(p playwright.Page) {
+			t.Helper()
+			_, err := p.Goto(fmt.Sprintf("http://localhost:%s/login", appPort))
+			helpers.Ok(t, err, "could not goto login page")
+			helpers.FillInField(t, helpers.FormField{Label: "Email Address", Value: "buddy@santa.com"}, p)
+			helpers.FillInField(t, helpers.FormField{Label: "Password", Value: "anotherpassword"}, p)
+			helpers.Ok(t, p.Locator("button:has-text('Sign In')").Click(), "could not click Sign In button")
+			err = pageAssertions.Page(p).ToHaveURL(regexp.MustCompile(`/profile$`))
+			helpers.Ok(t, err, "expected to be logged in")
+		}
+
+		otherDevice := helpers.NewIsolatedPage(t, page)
+		login(otherDevice)
+		login(page)
+
+		cookies, err := page.Context().Cookies()
+		helpers.Ok(t, err, "could not read cookies")
+		copied := make([]playwright.OptionalCookie, 0, len(cookies))
+		for _, c := range cookies {
+			copied = append(copied, c.ToOptionalCookie())
+		}
+		usedCopy := helpers.NewIsolatedPage(t, page)
+		helpers.Ok(t, usedCopy.Context().AddCookies(copied), "could not copy cookies")
+		openProfile(usedCopy, "/profile")
+
+		helpers.Ok(t, page.Locator(".dropdown > #user-nav-dropdown-btn").Click(), "failed to click dropdown button")
+		helpers.Ok(t, page.Locator("button:has-text('Sign Out')").Click(), "could not click Sign Out button")
+		err = pageAssertions.Page(page).ToHaveURL(regexp.MustCompile(`/login$`))
+		helpers.Ok(t, err, "expected to be on login page")
+
+		// Both the copy that was in use, whose cookie has been signed again since, and the original copy are rejected.
+		openProfile(usedCopy, "/login")
+		unusedCopy := helpers.NewIsolatedPage(t, page)
+		helpers.Ok(t, unusedCopy.Context().AddCookies(copied), "could not copy cookies")
+		openProfile(unusedCopy, "/login")
+
+		openProfile(otherDevice, "/profile")
 	}
 }
 

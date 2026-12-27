@@ -173,6 +173,7 @@ func TestIsSessionCurrent(t *testing.T) {
 		want           bool
 		accountID      int
 		sessionVersion int
+		sessionIDHash  []byte
 	}{
 		"currentVersion": {
 			want:           true,
@@ -183,6 +184,12 @@ func TestIsSessionCurrent(t *testing.T) {
 			want:           false,
 			accountID:      existingAccountID,
 			sessionVersion: 2,
+		},
+		"revokedSession": {
+			want:           false,
+			accountID:      existingAccountID,
+			sessionVersion: 1,
+			sessionIDHash:  []byte("revoked"),
 		},
 		"zeroVersion": {
 			want:           false,
@@ -196,11 +203,14 @@ func TestIsSessionCurrent(t *testing.T) {
 		},
 	}
 
+	err := store.NewProfileRepository(connPool).RevokeSession(ctx, []byte("revoked"), time.Now().Add(time.Hour))
+	testhelpers.Ok(t, err, "failed to revoke session")
+
 	for name, testCase := range testCases {
 		t.Run(name, func(t *testing.T) {
 			repo := store.NewProfileRepository(connPool)
 
-			got, err := repo.IsSessionCurrent(ctx, testCase.accountID, testCase.sessionVersion)
+			got, err := repo.IsSessionCurrent(ctx, testCase.accountID, testCase.sessionVersion, testCase.sessionIDHash)
 
 			testhelpers.Ok(t, err, "failed to check the session version")
 			testhelpers.Assert(t, got == testCase.want, "expected %v, got %v", testCase.want, got)
