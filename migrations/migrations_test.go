@@ -194,6 +194,44 @@ func TestMigrations_NormalizeEmailsStopsOnConflicts(t *testing.T) {
 		queryStrings(ctx, t, connPool, `SELECT email FROM accounts ORDER BY email COLLATE "C"`))
 }
 
+func TestMigrations_GoingDownFitsMoviesIntoLengthLimits(t *testing.T) {
+	t.Parallel()
+
+	// beforeRemoveMovieLengthLimits is the version before the one that removes the limits.
+	const beforeRemoveMovieLengthLimits = 20261227160000
+
+	ctx := t.Context()
+	connPool := testhelpers.SetupConnPool(ctx, t, "migrations_movie_length_limits")
+	t.Cleanup(connPool.Close)
+	provider := newProvider(t, connPool)
+
+	// The limits count characters, not bytes.
+	atLimit, trailerAtLimit := strings.Repeat("é", 100), strings.Repeat("é", 255)
+	_, err := connPool.Exec(ctx, `
+		INSERT INTO movies (title, poster_url, trailer_url, tmdb_id, overview, tagline)
+		VALUES ($1, $1, $2, 1, '', ''), ($1 || 'x', $1 || 'x', $2 || 'x', 2, '', '')`, atLimit, trailerAtLimit)
+	testhelpers.Ok(t, err, "failed to insert movies")
+
+	// Without the cast the result type changes with the columns, which the statements cached by pgx do not survive.
+	const movieText = "SELECT unnest(ARRAY[title, poster_url, trailer_url]::text[]) FROM movies ORDER BY id_movie"
+	want := []string{
+		atLimit, atLimit, trailerAtLimit,
+		atLimit, "https://placehold.co/270x400?text=No+Poster+Available", "",
+	}
+
+	_, err = provider.DownTo(ctx, beforeRemoveMovieLengthLimits)
+	testhelpers.Ok(t, err, "failed to migrate down")
+	testhelpers.Equals(t, want, queryStrings(ctx, t, connPool, movieText))
+
+	_, err = connPool.Exec(ctx, "UPDATE movies SET title = title || 'x'")
+	var pgErr *pgconn.PgError
+	testhelpers.Assert(t, errors.As(err, &pgErr) && pgErr.Code == "22001", "expected the limit to be back, got %v", err)
+
+	_, err = provider.Up(ctx)
+	testhelpers.Ok(t, err, "failed to migrate up again")
+	testhelpers.Equals(t, want, queryStrings(ctx, t, connPool, movieText))
+}
+
 func queryStrings(ctx context.Context, t *testing.T, connPool *pgxpool.Pool, query string) []string {
 	t.Helper()
 
