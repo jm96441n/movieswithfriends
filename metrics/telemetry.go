@@ -2,6 +2,7 @@ package metrics
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"log/slog"
 	"os"
@@ -38,7 +39,7 @@ type TelemetryProvider interface {
 	IncreseInvitationAcceptedCounter(context.Context, *slog.Logger)
 	IncreaseInvitationDeclinedCounter(context.Context, *slog.Logger)
 	MeterInt64Counter(metric Metric) (otelmetric.Int64Counter, error)
-	Shutdown(ctx context.Context)
+	Shutdown(ctx context.Context) error
 	MeterProvider() otelmetric.MeterProvider
 	TracerProvider() *trace.TracerProvider
 	Logger() *slog.Logger
@@ -119,11 +120,53 @@ func (t *telemetry) TracerProvider() *trace.TracerProvider {
 	return t.tracerProvider
 }
 
-// Shutdown shuts down the logger, meter, and tracer.
-func (t *telemetry) Shutdown(ctx context.Context) {
-	t.lp.Shutdown(ctx)
-	t.meterProvider.Shutdown(ctx)
-	t.tracerProvider.Shutdown(ctx)
+// Shutdown flushes and shuts down the logger, meter, and tracer. It returns once ctx is done, even if they are not.
+func (t *telemetry) Shutdown(ctx context.Context) error {
+	return shutdownAll(ctx,
+		component{name: "logger", shutdown: t.lp.Shutdown},
+		component{name: "meter", shutdown: t.meterProvider.Shutdown},
+		component{name: "tracer", shutdown: t.tracerProvider.Shutdown},
+	)
+}
+
+type component struct {
+	name     string
+	shutdown func(context.Context) error
+}
+
+// shutdownAll shuts the components down concurrently, so that a slow one does not use up the time of the others.
+func shutdownAll(ctx context.Context, components ...component) error {
+	results := make([]chan error, len(components))
+	for i, c := range components {
+		results[i] = make(chan error, 1)
+		go func() { results[i] <- c.shutdown(ctx) }()
+	}
+
+	errs := make([]error, 0, len(components))
+	for i, c := range components {
+		if err := waitForResult(ctx, results[i]); err != nil {
+			errs = append(errs, fmt.Errorf("failed to shut down %s: %w", c.name, err))
+		}
+	}
+
+	return errors.Join(errs...)
+}
+
+// waitForResult stops waiting when ctx is done, so a shutdown that ignores its deadline cannot block the caller.
+func waitForResult(ctx context.Context, result <-chan error) error {
+	select {
+	case err := <-result:
+		return err
+	case <-ctx.Done():
+	}
+
+	// Both can be ready at once, and a finished shutdown must not be reported as timed out.
+	select {
+	case err := <-result:
+		return err
+	default:
+		return ctx.Err()
+	}
 }
 
 func SpanFromContext(ctx context.Context, spanName string) (context.Context, oteltrace.Span, *otelhttp.Labeler) {

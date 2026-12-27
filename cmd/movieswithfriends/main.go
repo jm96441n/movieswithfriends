@@ -37,6 +37,9 @@ import (
 
 const length = 32
 
+// telemetryShutdownTimeout keeps an unreachable collector from holding up the exit.
+const telemetryShutdownTimeout = 5 * time.Second
+
 func logLevelFromString(level string) slog.Level {
 	switch level {
 	case "ERROR":
@@ -51,15 +54,47 @@ func logLevelFromString(level string) slog.Level {
 }
 
 func main() {
-	ctx := context.Background()
 	level := logLevelFromString(os.Getenv("LOG_LEVEL"))
 	logger := slog.New(slog.NewJSONHandler(os.Stdout, &slog.HandlerOptions{Level: level}))
+
+	// run logs its own error, because only it can do so before telemetry is flushed.
+	if err := run(context.Background(), logger, level); err != nil {
+		os.Exit(1)
+	}
+}
+
+// run sets up telemetry and serves the app until it fails. It returns instead of exiting so that telemetry,
+// including the log of the error itself, is flushed first. stdoutLogger is used while telemetry is unavailable.
+func run(ctx context.Context, stdoutLogger *slog.Logger, level slog.Level) error {
+	telemetry, err := setupTelemetry(ctx, stdoutLogger, level)
+	if err != nil {
+		stdoutLogger.ErrorContext(ctx, err.Error())
+		return err
+	}
+
+	defer func() {
+		shutdownCtx, cancel := context.WithTimeout(ctx, telemetryShutdownTimeout)
+		defer cancel()
+
+		if err := telemetry.Shutdown(shutdownCtx); err != nil {
+			stdoutLogger.ErrorContext(ctx, "failed to shut down telemetry", slog.Any("err", err))
+		}
+	}()
+
+	err = serve(ctx, telemetry)
+	if err != nil {
+		telemetry.Logger().ErrorContext(ctx, err.Error())
+	}
+
+	return err
+}
+
+func setupTelemetry(ctx context.Context, logger *slog.Logger, level slog.Level) (metrics.TelemetryProvider, error) {
 	var version string
 
 	buildInfo, ok := debug.ReadBuildInfo()
 	if !ok {
-		logger.ErrorContext(ctx, "Error reading build info")
-		os.Exit(1)
+		return nil, errors.New("error reading build info")
 	}
 
 	for _, setting := range buildInfo.Settings {
@@ -76,8 +111,7 @@ func main() {
 
 	collectorEndpoint := os.Getenv("COLLECTOR_ENDPOINT")
 	if collectorEndpoint == "" {
-		logger.ErrorContext(ctx, "COLLECTOR_ENDPOINT is not set")
-		os.Exit(1)
+		return nil, errors.New("COLLECTOR_ENDPOINT is not set")
 	}
 
 	telemetry, err := metrics.NewTelemetry(ctx, metrics.Config{
@@ -88,77 +122,69 @@ func main() {
 		LogLevel:          level,
 	})
 	if err != nil {
-		logger.ErrorContext(ctx, "Error building telemetry", slog.Any("err", err))
-		os.Exit(1)
+		return nil, fmt.Errorf("error building telemetry: %w", err)
 	}
 
-	defer telemetry.Shutdown(ctx)
+	return telemetry, nil
+}
 
-	logger = telemetry.Logger()
+// serve runs migrations, wires up the app and listens for requests. It only returns on failure.
+func serve(ctx context.Context, telemetry metrics.TelemetryProvider) error {
+	logger := telemetry.Logger()
 	logger.Info("successfully setup otel")
 
 	logger.Info("running migrations")
 
 	migrationUser := os.Getenv("DB_MIGRATION_USER")
 	if migrationUser == "" {
-		logger.Error("DB_MIGRATION_USER is not set")
-		os.Exit(1)
+		return errors.New("DB_MIGRATION_USER is not set")
 	}
 
 	migrationPassword := os.Getenv("DB_MIGRATION_PASSWORD")
 	if migrationPassword == "" {
-		logger.Error("DB_MIGRATION_PASSWORD is not set")
-		os.Exit(1)
+		return errors.New("DB_MIGRATION_PASSWORD is not set")
 	}
 
 	migrationCreds, err := newDBCreds(migrationUser, migrationPassword)
 	if err != nil {
-		logger.Error(err.Error())
-		os.Exit(1)
+		return err
 	}
 
 	err = runMigrations(ctx, logger, os.Getenv("DB_HOST"), os.Getenv("DB_DATABASE_NAME"), migrationCreds)
 	if err != nil {
-		logger.Error(err.Error())
-		os.Exit(1)
+		return err
 	}
 
 	logger.Info("setting up postgres store")
 	dbUser := os.Getenv("DB_USERNAME")
 	if dbUser == "" {
-		logger.Error("DB_USERNAME is not set")
-		os.Exit(1)
+		return errors.New("DB_USERNAME is not set")
 	}
 
 	dbPassword := os.Getenv("DB_PASSWORD")
 	if dbPassword == "" {
-		logger.Error("DB_PASSWORD is not set")
-		os.Exit(1)
+		return errors.New("DB_PASSWORD is not set")
 	}
 
 	creds, err := newDBCreds(dbUser, dbPassword)
 	if err != nil {
-		logger.Error(err.Error())
-		os.Exit(1)
+		return err
 	}
 
 	connPool, err := createConnPool(os.Getenv("DB_HOST"), os.Getenv("DB_DATABASE_NAME"), creds)
 	if err != nil {
-		logger.Error(err.Error())
-		os.Exit(1)
+		return err
 	}
 	logger.Info("completed postgres store setup")
 
 	tmdbApiKey := os.Getenv("TMDB_API_KEY")
 	if tmdbApiKey == "" {
-		logger.Error("TMDB_API_KEY is not set")
-		os.Exit(1)
+		return errors.New("TMDB_API_KEY is not set")
 	}
 
 	tmdbClient, err := partymgmt.NewTMDBClient("https://api.themoviedb.org/3", tmdbApiKey, logger)
 	if err != nil {
-		logger.Error(err.Error())
-		os.Exit(1)
+		return err
 	}
 
 	sessionKey := make([]byte, length)
@@ -167,8 +193,7 @@ func main() {
 		logger.Error("SESSION_KEY is not set")
 
 		if _, err := io.ReadFull(rand.Reader, sessionKey); err != nil {
-			logger.Error("could not generate secure key", slog.Any("err", err))
-			os.Exit(1)
+			return fmt.Errorf("could not generate secure key: %w", err)
 		}
 	} else {
 		sessionKey = []byte(sessionKeyVar)
@@ -184,20 +209,17 @@ func main() {
 
 	assetDir, err := fs.Sub(ui.TemplateFS, "dist")
 	if err != nil {
-		logger.Error(err.Error())
-		os.Exit(1)
+		return err
 	}
 
 	loader, err := web.NewLoader(assetDir, "manifest.json")
 	if err != nil {
-		logger.Error("error loading manifest", slog.Any("err", err.Error()))
-		os.Exit(1)
+		return fmt.Errorf("error loading manifest: %w", err)
 	}
 
 	renderer, err := web.NewRenderer(logger, sessionStore, loader)
 	if err != nil {
-		logger.Error("error building renderer", slog.Any("err", err))
-		os.Exit(1)
+		return fmt.Errorf("error building renderer: %w", err)
 	}
 
 	flashMessager := web.NewFlashMessager(logger, cookieStore)
@@ -295,9 +317,7 @@ func main() {
 
 	logger.Info("starting server", slog.String("addr", addr))
 
-	err = server.ListenAndServe()
-	logger.Error(err.Error())
-	os.Exit(1)
+	return server.ListenAndServe()
 }
 
 type DBCreds struct {
@@ -355,9 +375,10 @@ type gooseLogger struct {
 	logger *slog.Logger
 }
 
+// Fatalf is required by goose.Logger, but the goose library only returns errors and never calls it. It does not
+// exit, because that would skip the telemetry flush.
 func (n gooseLogger) Fatalf(format string, v ...interface{}) {
 	n.logger.ErrorContext(n.ctx, fmt.Sprintf(format, v...))
-	os.Exit(1)
 }
 
 func (n gooseLogger) Printf(format string, v ...interface{}) {
