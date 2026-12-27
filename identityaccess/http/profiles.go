@@ -21,26 +21,13 @@ func (h *Handlers) ProfileShowHandler(w http.ResponseWriter, r *http.Request) {
 
 	profileID, err := h.sessionStore.GetProfileIDFromSession(ctx, r)
 	if err != nil {
-		logger.ErrorContext(ctx, "failed to get profile id from session", "error", err)
-		h.flashMessager.SetErrorFlashMessage(w, r, "There was an error loading your profile, please try logging in again")
-		h.Logout(w, r)
-		http.Redirect(w, r, "/login", http.StatusInternalServerError)
+		h.handleFailedToLoadProfile(w, r, logger, err)
 		return
 	}
 
 	pageData, err := h.profileAggregatorService.GetProfilePageData(ctx, logger, profileID)
 	if err != nil {
-		status := http.StatusInternalServerError
-		if errors.Is(err, store.ErrNoRecord) {
-			logger.ErrorContext(ctx, "did not find profile in db", "profileID", profileID)
-			status = http.StatusNotFound
-		} else {
-			logger.ErrorContext(ctx, "failed to retrieve profile from db", "error", err)
-		}
-
-		h.flashMessager.SetErrorFlashMessage(w, r, "There was an error loading your profile, please try logging in again")
-		h.Logout(w, r)
-		http.Redirect(w, r, "/login", status)
+		h.handleFailedToLoadProfile(w, r, logger.With("profileID", profileID), err)
 		return
 	}
 
@@ -57,20 +44,11 @@ func (h *Handlers) ProfileShowHandler(w http.ResponseWriter, r *http.Request) {
 
 // ProfileEditPageHandler displays the profile edit form.
 func (h *Handlers) ProfileEditPageHandler(w http.ResponseWriter, r *http.Request) {
-	ctx := r.Context()
 	logger := h.logger.With("handler", "ProfileEditPageHandler")
 
 	profile, err := h.getProfileFromSession(r)
 	if err != nil {
-		status := http.StatusInternalServerError
-		if errors.Is(err, store.ErrNoRecord) {
-			logger.ErrorContext(ctx, "did not find profile in db", "profileID", profile.ID)
-			status = http.StatusNotFound
-		}
-
-		h.flashMessager.SetErrorFlashMessage(w, r, "There was an error loading your profile, please try logging in again")
-		h.Logout(w, r)
-		http.Redirect(w, r, "/login", status)
+		h.handleFailedToLoadProfile(w, r, logger, err)
 		return
 	}
 
@@ -86,15 +64,7 @@ func (h *Handlers) ProfileEditHandler(w http.ResponseWriter, r *http.Request) {
 
 	profile, err := h.getProfileFromSession(r)
 	if err != nil {
-		status := http.StatusInternalServerError
-		if errors.Is(err, store.ErrNoRecord) {
-			logger.ErrorContext(ctx, "did not find profile in db", slog.Any("error", err))
-			status = http.StatusNotFound
-		}
-
-		h.flashMessager.SetErrorFlashMessage(w, r, "There was an error loading your profile, please try logging in again")
-		h.Logout(w, r)
-		http.Redirect(w, r, "/login", status)
+		h.handleFailedToLoadProfile(w, r, logger, err)
 		return
 	}
 
@@ -219,6 +189,20 @@ func parseEditProfileForm(r *http.Request) (identityaccess.ProfileUpdateReq, err
 	}
 
 	return req, nil
+}
+
+// handleFailedToLoadProfile logs the user out and sends them to the login page.
+func (h *Handlers) handleFailedToLoadProfile(w http.ResponseWriter, r *http.Request, logger *slog.Logger, err error) {
+	ctx := r.Context()
+	logger.ErrorContext(ctx, "failed to load profile", slog.Any("error", err))
+
+	if err := h.Logout(w, r); err != nil {
+		logger.ErrorContext(ctx, "failed to log user out", slog.Any("error", err))
+	}
+
+	// Logging out clears the session, so the flash message has to be set afterwards.
+	h.flashMessager.SetErrorFlashMessage(w, r, "There was an error loading your profile, please try logging in again")
+	http.Redirect(w, r, "/login", http.StatusSeeOther)
 }
 
 // getProfileFromSession retrieves the profile from the session.

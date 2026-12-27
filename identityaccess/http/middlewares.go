@@ -56,9 +56,12 @@ func (a *AuthMiddlewares) AuthenticateMiddleware() func(http.HandlerFunc) http.H
 					return
 				}
 				logger.ErrorContext(ctx, "error getting account id from session, logging user out", slog.Any("error", err))
-				a.sessionStore.Logout(w, req)
-				a.flashMessager.SetErrorFlashMessage(w, req, "Please log in first.")
-				http.Redirect(w, req, "/login", http.StatusInternalServerError)
+				if err := a.sessionStore.Logout(w, req); err != nil {
+					logger.ErrorContext(ctx, "failed to log user out", slog.Any("error", err))
+				}
+				// This also wraps /login, so redirecting there could loop. Continue unauthenticated instead:
+				// AuthenticatedMiddleware redirects the routes that need a login.
+				next.ServeHTTP(w, req)
 				return
 			}
 

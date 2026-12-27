@@ -2,6 +2,7 @@ package http_test
 
 import (
 	"context"
+	"errors"
 	"log/slog"
 	"net/http"
 	"net/http/httptest"
@@ -26,6 +27,78 @@ func newAuthMiddlewares(cookieStore *sessions.CookieStore) *identityaccesshttp.A
 		nil,
 		web.NewFlashMessager(logger, cookieStore),
 	)
+}
+
+// brokenSessionStore fails to read the account from any session.
+type brokenSessionStore struct {
+	*web.SessionAccessor
+}
+
+func (brokenSessionStore) GetAccountIDFromSession(context.Context, *http.Request) (int, error) {
+	return 0, errors.New("session store unavailable")
+}
+
+func TestAuthenticateMiddleware_UnreadableSession(t *testing.T) {
+	t.Parallel()
+
+	logger := slog.New(slog.DiscardHandler)
+
+	// Serves a request from a logged in user through both middlewares, as web.Routes does for authenticated routes.
+	serve := func(t *testing.T, authenticatedRoute bool) (*httptest.ResponseRecorder, *web.SessionAccessor, bool) {
+		t.Helper()
+
+		cookieStore := web.NewCookieStore([]byte("test-key"))
+		accessor := web.NewSessionAccessor(cookieStore, logger)
+		mw := identityaccesshttp.NewAuthMiddlewares(
+			logger, brokenSessionStore{accessor}, nil, nil, nil, web.NewFlashMessager(logger, cookieStore),
+		)
+
+		called := false
+		handler := http.HandlerFunc(func(_ http.ResponseWriter, r *http.Request) {
+			called = true
+			if web.IsAuthenticated(r.Context()) {
+				t.Error("expected the request not to be authenticated")
+			}
+		})
+		if authenticatedRoute {
+			handler = mw.AuthenticatedMiddleware()(handler)
+		}
+
+		rec := httptest.NewRecorder()
+		mw.AuthenticateMiddleware()(handler)(rec, newLoggedInRequest(t, accessor, http.MethodGet, "/", 1))
+		return rec, accessor, called
+	}
+
+	tests := map[string]func(t *testing.T){
+		"public routes are served without redirecting": func(t *testing.T) {
+			t.Parallel()
+
+			rec, accessor, called := serve(t, false)
+
+			if !called {
+				t.Error("expected the handler to be called")
+			}
+			if loc := rec.Header().Get("Location"); loc != "" {
+				t.Errorf("expected no redirect, got %q", loc)
+			}
+			assertLoggedOut(t, accessor, rec)
+		},
+		"authenticated routes redirect to login": func(t *testing.T) {
+			t.Parallel()
+
+			rec, accessor, called := serve(t, true)
+
+			if called {
+				t.Error("expected the protected handler not to be called")
+			}
+			assertLoginRedirect(t, rec, web.FlashErrorKey, "Please log in first.")
+			assertLoggedOut(t, accessor, rec)
+		},
+	}
+
+	for name, test := range tests {
+		t.Run(name, test)
+	}
 }
 
 func TestAuthenticatedMiddleware(t *testing.T) {

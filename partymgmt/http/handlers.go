@@ -108,10 +108,17 @@ func (h *Handlers) getWatcherFromSession(ctx context.Context, r *http.Request) (
 // handleFailedToGetWatcherFromSession is a helper for handling authentication failures.
 func (h *Handlers) handleFailedToGetWatcherFromSession(ctx context.Context, logger *slog.Logger, w http.ResponseWriter, r *http.Request, err error) {
 	logger.ErrorContext(ctx, "failed to get watcher from session", slog.Any("error", err))
-	h.flashMessager.SetErrorFlashMessage(w, r, "There was an issue authenticating you, please log in again.")
 	err = h.sessionStore.Logout(w, r)
 	if err != nil {
 		logger.ErrorContext(ctx, "failed to logout user after failed session retrieval", slog.Any("error", err))
 	}
-	http.Redirect(w, r, "/login", http.StatusInternalServerError)
+	// Logging out clears the session, so the flash message has to be set afterwards.
+	h.flashMessager.SetErrorFlashMessage(w, r, "There was an issue authenticating you, please log in again.")
+
+	// htmx would follow a redirect and swap the login page into the current one.
+	if r.Header.Get("HX-Request") != "" {
+		w.Header().Set("HX-Redirect", "/login")
+		return
+	}
+	http.Redirect(w, r, "/login", http.StatusSeeOther)
 }

@@ -83,17 +83,19 @@ func (s *SessionAccessor) GetProfileIDFromSession(ctx context.Context, r *http.R
 	return profileID, nil
 }
 
+// Logout removes everything from the session, including pending flash messages. The cookie itself is kept so that flash
+// messages set afterwards in the same request reach the next page.
 func (s *SessionAccessor) Logout(w http.ResponseWriter, r *http.Request) error {
 	ctx, span, _ := metrics.SpanFromContext(r.Context(), "Handlers.logout")
 	defer span.End()
 
 	session, err := s.sessionStore.Get(r, sessionName)
 	if err != nil {
-		s.logger.ErrorContext(ctx, "failed to get session", slog.Any("error", err))
-		return err
+		// stale/undecodable cookie: Get returns a fresh session that replaces it
+		s.logger.InfoContext(ctx, "could not decode existing session cookie, starting fresh session", slog.Any("error", err))
 	}
 
-	session.Options.MaxAge = -1
+	clear(session.Values)
 	err = session.Save(r, w)
 	if err != nil {
 		s.logger.ErrorContext(ctx, "failed to save session", slog.Any("error", err))

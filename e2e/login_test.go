@@ -21,6 +21,7 @@ func TestLogin(t *testing.T) {
 	tests := map[string]func(t *testing.T){
 		"testLoginIsSuccessful":                           testLoginIsSuccessful(ctx, connPool, page, port),
 		"testLoginFailsWhenUsernameOrPasswordIsIncorrect": testLoginFailsWhenUsernameOrPasswordIsIncorrect(ctx, connPool, page, port),
+		"testLogoutShowsMessageAndEndsSession":            testLogoutShowsMessageAndEndsSession(ctx, connPool, page, port),
 	}
 
 	for name, testFn := range tests {
@@ -140,5 +141,34 @@ func testLoginFailsWhenUsernameOrPasswordIsIncorrect(ctx context.Context, testCo
 				}
 			})
 		}
+	}
+}
+
+func testLogoutShowsMessageAndEndsSession(ctx context.Context, testConn *pgxpool.Pool, page playwright.Page, appPort string) func(*testing.T) {
+	return func(t *testing.T) {
+		helpers.Setup(ctx, t, testConn, page)
+		account := helpers.SeedAccountWithProfile(ctx, t, testConn, helpers.TestAccountInfo{Email: "buddy@santa.com", Password: "anotherpassword", FirstName: "Buddy", LastName: "TheElf"})
+		helpers.LoginAs(t, page, account)
+
+		_, err := page.Goto(fmt.Sprintf("http://localhost:%s/profile", appPort))
+		helpers.Ok(t, err, "could not goto profile page")
+
+		err = page.Locator(".dropdown > #user-nav-dropdown-btn").Click()
+		helpers.Ok(t, err, "failed to click dropdown button")
+
+		err = page.Locator("button:has-text('Sign Out')").Click()
+		helpers.Ok(t, err, "could not click Sign Out button")
+
+		pageAssertions := playwright.NewPlaywrightAssertions()
+
+		err = pageAssertions.Page(page).ToHaveURL(regexp.MustCompile(`/login$`))
+		helpers.Ok(t, err, "expected to be on login page")
+		helpers.InfoFlashMessageShouldBe(t, page, pageAssertions, "Successfully logged out.")
+
+		_, err = page.Goto(fmt.Sprintf("http://localhost:%s/profile", appPort))
+		helpers.Ok(t, err, "could not goto profile page")
+
+		err = pageAssertions.Page(page).ToHaveURL(regexp.MustCompile(`/login$`))
+		helpers.Ok(t, err, "expected the profile page to require a login")
 	}
 }

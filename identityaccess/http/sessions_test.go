@@ -1,0 +1,205 @@
+package http_test
+
+import (
+	"context"
+	"errors"
+	"log/slog"
+	"net/http"
+	"net/http/httptest"
+	"testing"
+
+	"github.com/jm96441n/movieswithfriends/identityaccess"
+	identityaccesshttp "github.com/jm96441n/movieswithfriends/identityaccess/http"
+	"github.com/jm96441n/movieswithfriends/identityaccess/services"
+	"github.com/jm96441n/movieswithfriends/identityaccess/store"
+	"github.com/jm96441n/movieswithfriends/partymgmt"
+	partymgmtstore "github.com/jm96441n/movieswithfriends/partymgmt/store"
+	"github.com/jm96441n/movieswithfriends/testhelpers"
+	"github.com/jm96441n/movieswithfriends/web"
+)
+
+const loadProfileErrMsg = "There was an error loading your profile, please try logging in again"
+
+// newLoggedInRequest returns a request carrying the session cookie of a logged in user.
+func newLoggedInRequest(t *testing.T, accessor *web.SessionAccessor, method, target string, profileID int) *http.Request {
+	t.Helper()
+
+	rec := httptest.NewRecorder()
+	loginReq := httptest.NewRequest(http.MethodPost, "/login", nil)
+	err := accessor.SetProfileSessionValues(context.Background(), rec, loginReq, 1, profileID, "Jane Doe", "jane@example.com")
+	testhelpers.Ok(t, err, "failed to create session")
+
+	return followUpRequest(method, target, rec)
+}
+
+// followUpRequest returns the request a browser would send next: when a cookie is set more than once the last one wins,
+// and expired cookies are dropped.
+func followUpRequest(method, target string, rec *httptest.ResponseRecorder) *http.Request {
+	cookies := map[string]*http.Cookie{}
+	for _, c := range rec.Result().Cookies() {
+		cookies[c.Name] = c
+	}
+
+	req := httptest.NewRequest(method, target, nil)
+	for _, c := range cookies {
+		if c.MaxAge >= 0 {
+			req.AddCookie(c)
+		}
+	}
+	return req
+}
+
+func assertLoggedOut(t *testing.T, accessor *web.SessionAccessor, rec *httptest.ResponseRecorder) {
+	t.Helper()
+
+	if len(rec.Result().Cookies()) == 0 {
+		t.Fatal("expected the response to replace the session cookie")
+	}
+
+	req := followUpRequest(http.MethodGet, "/", rec)
+	if _, err := accessor.GetAccountIDFromSession(req.Context(), req); !errors.Is(err, web.ErrFailedToGetAccountIDFromSession) {
+		t.Errorf("expected no account in the session, got error %v", err)
+	}
+	if _, err := accessor.GetProfileIDFromSession(req.Context(), req); !errors.Is(err, web.ErrFailedToGetProfileIDFromSession) {
+		t.Errorf("expected no profile in the session, got error %v", err)
+	}
+}
+
+// assertLoginRedirect checks that a browser is sent to the login page and shown only the given flash message there.
+func assertLoginRedirect(t *testing.T, rec *httptest.ResponseRecorder, flashKey, wantFlash string) {
+	t.Helper()
+
+	if rec.Code != http.StatusSeeOther {
+		t.Errorf("expected status %d, got %d", http.StatusSeeOther, rec.Code)
+	}
+	if loc := rec.Header().Get("Location"); loc != "/login" {
+		t.Errorf("expected redirect to /login, got %q", loc)
+	}
+
+	session, err := web.NewCookieStore([]byte("test-key")).Get(followUpRequest(http.MethodGet, "/login", rec), sessionCookieName)
+	testhelpers.Ok(t, err, "failed to read session")
+
+	for _, key := range []string{web.FlashErrorKey, web.FlashWarningKey, web.FlashInfoKey} {
+		flashes := session.Flashes(key)
+		if key != flashKey {
+			if len(flashes) != 0 {
+				t.Errorf("expected no %q flash messages, got %v", key, flashes)
+			}
+			continue
+		}
+		if len(flashes) != 1 || flashes[0] != wantFlash {
+			t.Errorf("expected flash message %q, got %v", wantFlash, flashes)
+		}
+	}
+}
+
+// newSessionHandlers returns handlers without any database backed service.
+func newSessionHandlers() (*identityaccesshttp.Handlers, *web.SessionAccessor) {
+	logger := slog.New(slog.DiscardHandler)
+	cookieStore := web.NewCookieStore([]byte("test-key"))
+	accessor := web.NewSessionAccessor(cookieStore, logger)
+
+	return identityaccesshttp.NewHandlers(
+		nil, web.NewFlashMessager(logger, cookieStore), accessor, nil, nil, nil, nil, nil, logger,
+	), accessor
+}
+
+func TestLogoutHandler(t *testing.T) {
+	t.Parallel()
+
+	tests := map[string]func(t *testing.T, accessor *web.SessionAccessor) *http.Request{
+		"logged in": func(t *testing.T, accessor *web.SessionAccessor) *http.Request {
+			return newLoggedInRequest(t, accessor, http.MethodPost, "/logout", 1)
+		},
+		"undecodable session cookie": func(*testing.T, *web.SessionAccessor) *http.Request {
+			req := httptest.NewRequest(http.MethodPost, "/logout", nil)
+			req.AddCookie(&http.Cookie{Name: sessionCookieName, Value: "stale"})
+			return req
+		},
+	}
+
+	for name, newRequest := range tests {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+
+			handlers, accessor := newSessionHandlers()
+			rec := httptest.NewRecorder()
+			handlers.LogoutHandler(rec, newRequest(t, accessor))
+
+			assertLoginRedirect(t, rec, web.FlashInfoKey, "Successfully logged out.")
+			assertLoggedOut(t, accessor, rec)
+		})
+	}
+}
+
+func TestProfileHandlers_SessionWithoutProfile(t *testing.T) {
+	t.Parallel()
+
+	handlers, accessor := newSessionHandlers()
+
+	tests := map[string]http.HandlerFunc{
+		"show":      handlers.ProfileShowHandler,
+		"edit page": handlers.ProfileEditPageHandler,
+		"edit":      handlers.ProfileEditHandler,
+	}
+
+	for name, handler := range tests {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+
+			rec := httptest.NewRecorder()
+			handler(rec, httptest.NewRequest(http.MethodGet, "/profile", nil))
+
+			assertLoginRedirect(t, rec, web.FlashErrorKey, loadProfileErrMsg)
+			assertLoggedOut(t, accessor, rec)
+		})
+	}
+}
+
+func TestProfileHandlers_ProfileNotInDatabase(t *testing.T) {
+	t.Parallel()
+
+	logger := slog.New(slog.DiscardHandler)
+	connPool := testhelpers.SetupConnPool(context.Background(), t, "identityaccess_http_missing_profile_schema")
+	t.Cleanup(connPool.Close)
+
+	cookieStore := web.NewCookieStore([]byte("test-key"))
+	accessor := web.NewSessionAccessor(cookieStore, logger)
+	profileRepo := store.NewProfileRepository(connPool)
+	watcherRepo := partymgmtstore.NewWatcherRepository(connPool)
+
+	handlers := identityaccesshttp.NewHandlers(
+		nil,
+		web.NewFlashMessager(logger, cookieStore),
+		accessor,
+		nil,
+		identityaccess.NewProfileService(profileRepo),
+		services.NewProfileAggregatorService(
+			profileRepo,
+			watcherRepo,
+			partymgmt.NewPartyService(logger, partymgmtstore.NewPartyRepository(connPool)),
+			partymgmt.NewWatcherService(watcherRepo),
+		),
+		nil,
+		nil,
+		logger,
+	)
+
+	tests := map[string]http.HandlerFunc{
+		"show":      handlers.ProfileShowHandler,
+		"edit page": handlers.ProfileEditPageHandler,
+		"edit":      handlers.ProfileEditHandler,
+	}
+
+	for name, handler := range tests {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+
+			rec := httptest.NewRecorder()
+			handler(rec, newLoggedInRequest(t, accessor, http.MethodGet, "/profile", 999999))
+
+			assertLoginRedirect(t, rec, web.FlashErrorKey, loadProfileErrMsg)
+			assertLoggedOut(t, accessor, rec)
+		})
+	}
+}
