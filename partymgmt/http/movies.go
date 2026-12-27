@@ -71,6 +71,7 @@ func (h *Handlers) MoviesCreateHandler(w http.ResponseWriter, r *http.Request) {
 		logger.ErrorContext(ctx, "failed to create movie", slog.Any("error", err))
 		h.flashMessager.SetErrorFlashMessage(w, r, "There was an error navigating to this movie, try again.")
 		http.Redirect(w, r, "/movies", http.StatusSeeOther)
+		return
 	}
 
 	http.Redirect(w, r, fmt.Sprintf("/movies/%d", movieID), http.StatusSeeOther)

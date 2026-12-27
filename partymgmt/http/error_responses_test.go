@@ -138,6 +138,36 @@ func TestErrorResponses_WithoutDatabase(t *testing.T) {
 	}
 }
 
+// statusRecorder records every status that is written. httptest.ResponseRecorder only keeps the first.
+type statusRecorder struct {
+	*httptest.ResponseRecorder
+	statuses []int
+}
+
+func (r *statusRecorder) WriteHeader(status int) {
+	r.statuses = append(r.statuses, status)
+	r.ResponseRecorder.WriteHeader(status)
+}
+
+func TestMoviesCreateHandler_RedirectsOnceWhenCreatingFails(t *testing.T) {
+	t.Parallel()
+
+	// Every query on a closed pool fails.
+	connPool, err := pgxpool.New(context.Background(), "postgres://localhost/unused")
+	testhelpers.Ok(t, err, "failed to create pool")
+	connPool.Close()
+	app := newPartyApp(t, connPool)
+
+	req := httptest.NewRequest(http.MethodPost, "/movies/create", strings.NewReader("tmdb_id=1"))
+	req.Header.Set("Content-Type", "application/x-www-form-urlencoded")
+	rec := &statusRecorder{ResponseRecorder: httptest.NewRecorder()}
+	app.handlerFor(1).ServeHTTP(rec, req)
+
+	testhelpers.Equals(t, []int{http.StatusSeeOther}, rec.statuses)
+	testhelpers.Equals(t, "/movies", rec.Result().Header.Get("Location"))
+	testhelpers.Equals(t, []string{"There was an error navigating to this movie, try again."}, app.flash.errors)
+}
+
 func TestErrorResponses_WithDatabase(t *testing.T) {
 	t.Parallel()
 
