@@ -95,7 +95,13 @@ func TestMissingConfigFailsBeforeConnectingToDatabase(t *testing.T) {
 			_, collectorEndpoint := startLogCollector(t)
 			database := listen(t)
 
-			env := []string{"COLLECTOR_ENDPOINT=" + collectorEndpoint}
+			host, port, err := net.SplitHostPort(database.Addr().String())
+			if err != nil {
+				t.Fatalf("failed to split database address: %v", err)
+			}
+
+			// pgx falls back to PGHOST and PGPORT when the connection string has no host.
+			env := []string{"COLLECTOR_ENDPOINT=" + collectorEndpoint, "PGHOST=" + host, "PGPORT=" + port}
 			for key, value := range map[string]string{
 				"DB_MIGRATION_USER":     "migrator",
 				"DB_MIGRATION_PASSWORD": "password",

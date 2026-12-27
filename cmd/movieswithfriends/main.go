@@ -128,14 +128,14 @@ func setupTelemetry(ctx context.Context, logger *slog.Logger, level slog.Level) 
 	return telemetry, nil
 }
 
-// serve checks the config and templates, runs migrations, wires up the app and listens for requests. It only returns on
-// failure.
+// serve checks the config, templates and TMDB, runs migrations, wires up the app and listens for requests. It only
+// returns on failure.
 func serve(ctx context.Context, telemetry metrics.TelemetryProvider) error {
 	logger := telemetry.Logger()
 	logger.Info("successfully setup otel")
 
-	// Check the templates and required config before running migrations, so that a broken build or deploy fails to
-	// start without having changed the database.
+	// Check the config, templates and TMDB before running migrations, so that a broken build or deploy fails to start
+	// without having changed the database.
 	sessionKey := make([]byte, length)
 	sessionKeyVar := os.Getenv("SESSION_KEY")
 	if sessionKeyVar == "" {
@@ -211,6 +211,11 @@ func serve(ctx context.Context, telemetry metrics.TelemetryProvider) error {
 		return errors.New("TMDB_API_KEY is not set")
 	}
 
+	tmdbClient, err := partymgmt.NewTMDBClient("https://api.themoviedb.org/3", tmdbApiKey, logger)
+	if err != nil {
+		return err
+	}
+
 	logger.Info("running migrations")
 
 	err = runMigrations(ctx, logger, dbHost, dbName, migrationCreds)
@@ -224,11 +229,6 @@ func serve(ctx context.Context, telemetry metrics.TelemetryProvider) error {
 		return err
 	}
 	logger.Info("completed postgres store setup")
-
-	tmdbClient, err := partymgmt.NewTMDBClient("https://api.themoviedb.org/3", tmdbApiKey, logger)
-	if err != nil {
-		return err
-	}
 
 	// Create the base template data factory function
 	newBaseTemplateData := web.NewBaseTemplateDataFactory(sessionStore)
