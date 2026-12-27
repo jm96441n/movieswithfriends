@@ -42,7 +42,7 @@ func SetupSuite(ctx context.Context, t *testing.T) (*pgxpool.Pool, playwright.Pa
 
 	page, err := browser.NewPage()
 	Ok(t, err, "could not create page")
-	proxyExternalRequests(t, page)
+	proxyAssetRequests(t, page)
 
 	connPool := SetupDBConnPool(ctx, t, dbCtr)
 
@@ -61,19 +61,19 @@ func NewIsolatedPage(t *testing.T, page playwright.Page) playwright.Page {
 
 	isolated, err := browserCtx.NewPage()
 	Ok(t, err, "could not create page")
-	proxyExternalRequests(t, isolated)
+	proxyAssetRequests(t, isolated)
 
 	return isolated
 }
 
-// proxyExternalRequests fetches CDN assets through the playwright driver rather than chromium. Containers starting and
-// stopping in parallel tests change the host's network interfaces, which makes chromium abort in-flight external requests
-// with ERR_NETWORK_CHANGED and leaves the page without bootstrap or htmx.
-func proxyExternalRequests(t *testing.T, page playwright.Page) {
+// proxyAssetRequests fetches remote images and our own static files through the playwright driver rather than chromium.
+// Containers starting and stopping in parallel tests change the host's network interfaces, which makes chromium abort
+// in-flight requests, even those to localhost, with ERR_NETWORK_CHANGED and leaves the page without bootstrap or htmx.
+func proxyAssetRequests(t *testing.T, page playwright.Page) {
 	t.Helper()
 
-	external := regexp.MustCompile(`^https://`)
-	err := page.Context().Route(external, func(route playwright.Route) {
+	assets := regexp.MustCompile(`^(https://|http://localhost:\d+/dist/)`)
+	err := page.Context().Route(assets, func(route playwright.Route) {
 		resp, err := route.Fetch()
 		if err != nil {
 			_ = route.Abort()
@@ -81,7 +81,7 @@ func proxyExternalRequests(t *testing.T, page playwright.Page) {
 		}
 		_ = route.Fulfill(playwright.RouteFulfillOptions{Response: resp})
 	})
-	Ok(t, err, "could not route external requests")
+	Ok(t, err, "could not route asset requests")
 }
 
 func SetupDBConnPool(ctx context.Context, t *testing.T, ctr *postgres.PostgresContainer) *pgxpool.Pool {
