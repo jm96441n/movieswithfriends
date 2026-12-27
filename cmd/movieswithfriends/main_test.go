@@ -1,15 +1,21 @@
 package main
 
 import (
+	"bufio"
 	"bytes"
 	"context"
 	"errors"
+	"fmt"
+	"io"
+	"log/slog"
 	"net"
+	"net/http"
 	"os"
 	"os/exec"
 	"slices"
 	"strings"
 	"sync"
+	"syscall"
 	"testing"
 	"time"
 
@@ -121,6 +127,320 @@ func TestMissingConfigFailsBeforeConnectingToDatabase(t *testing.T) {
 			assertNoConnection(t, database)
 		})
 	}
+}
+
+func TestSignalDuringStartup(t *testing.T) {
+	t.Parallel()
+
+	const stoppedMsg = "stopped during startup"
+
+	for _, sig := range []syscall.Signal{syscall.SIGTERM, syscall.SIGINT} {
+		t.Run(sig.String()+" stops the app", func(t *testing.T) {
+			t.Parallel()
+
+			collector, endpoint := startLogCollector(t)
+			cmd, stdout := startMainWaitingForTMDB(t, endpoint)
+
+			if err := cmd.Process.Signal(sig); err != nil {
+				t.Fatalf("failed to send signal: %v", err)
+			}
+			output, readErr := io.ReadAll(stdout)
+			if err := errors.Join(readErr, cmd.Wait()); err != nil {
+				t.Fatalf("expected a clean exit, got %v\nstdout: %s", err, output)
+			}
+
+			assertLoggedOnce(t, string(output), stoppedMsg)
+			if !slices.Contains(collector.logBodies(), stoppedMsg) {
+				t.Fatalf("expected the collector to receive %q, got logs %q", stoppedMsg, collector.logBodies())
+			}
+		})
+	}
+
+	t.Run("a second signal kills the app", func(t *testing.T) {
+		t.Parallel()
+
+		// Flushing telemetry to a collector that never answers keeps the app busy after the first signal.
+		cmd, stdout := startMainWaitingForTMDB(t, listen(t).Addr().String())
+
+		if err := cmd.Process.Signal(syscall.SIGTERM); err != nil {
+			t.Fatalf("failed to send signal: %v", err)
+		}
+		for scanner := bufio.NewScanner(stdout); !strings.Contains(scanner.Text(), stoppedMsg); {
+			if !scanner.Scan() {
+				t.Fatalf("expected %q to be logged, got end of output: %v", stoppedMsg, scanner.Err())
+			}
+		}
+
+		// The app stops handling signals just after it receives the first, so the next one could still be ignored.
+		for cmd.Process.Signal(syscall.SIGTERM) == nil {
+			var info syscall.WaitStatus
+			if pid, err := syscall.Wait4(cmd.Process.Pid, &info, syscall.WNOHANG, nil); err != nil {
+				t.Fatalf("failed to wait: %v", err)
+			} else if pid != 0 {
+				if !info.Signaled() || info.Signal() != syscall.SIGTERM {
+					t.Fatalf("expected the app to be killed by the signal, got exit code %d", info.ExitStatus())
+				}
+				return
+			}
+			time.Sleep(10 * time.Millisecond)
+		}
+		t.Fatal("expected the app to be running until it was killed")
+	})
+}
+
+func TestIsCancellation(t *testing.T) {
+	t.Parallel()
+
+	cause := errors.New("terminated signal received")
+	canceled, cancel := context.WithCancelCause(t.Context())
+	cancel(cause)
+
+	tests := map[string]struct {
+		ctx  context.Context
+		err  error
+		want bool
+	}{
+		"canceled":                     {canceled, fmt.Errorf("ping: %w", context.Canceled), true},
+		"cause":                        {canceled, fmt.Errorf("ping: %w", cause), true},
+		"other error after the signal": {canceled, errors.New("bad migration"), false},
+		"canceled without a signal":    {t.Context(), context.Canceled, false},
+	}
+
+	for name, test := range tests {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+
+			if got := isCancellation(test.ctx, test.err); got != test.want {
+				t.Fatalf("expected %t, got %t", test.want, got)
+			}
+		})
+	}
+}
+
+func TestServeUntilDone(t *testing.T) {
+	t.Parallel()
+
+	type result struct {
+		body string
+		err  error
+	}
+
+	type running struct {
+		addr     string
+		release  chan struct{}
+		response chan result
+		served   chan error
+	}
+
+	// start serves one request, whose handler blocks until release is closed, and then tells the server to stop.
+	start := func(t *testing.T, timeout time.Duration) running {
+		t.Helper()
+
+		started := make(chan struct{})
+		listener := listen(t)
+		r := running{
+			addr:     listener.Addr().String(),
+			release:  make(chan struct{}),
+			response: make(chan result, 1),
+			served:   make(chan error, 1),
+		}
+		server := &http.Server{Handler: http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+			close(started)
+			<-r.release
+			_, _ = io.WriteString(w, "finished")
+		})}
+
+		ctx, stop := context.WithCancel(t.Context())
+		t.Cleanup(stop)
+		go func() { r.served <- serveUntilDone(ctx, slog.New(slog.DiscardHandler), server, listener, timeout) }()
+
+		go func() {
+			res, err := http.Get("http://" + r.addr)
+			if err != nil {
+				r.response <- result{err: err}
+				return
+			}
+			defer func() { _ = res.Body.Close() }()
+			body, err := io.ReadAll(res.Body)
+			r.response <- result{body: string(body), err: err}
+		}()
+
+		receive(t, started)
+		stop()
+
+		return r
+	}
+
+	tests := map[string]func(t *testing.T){
+		"finishes requests in flight and refuses new ones": func(t *testing.T) {
+			r := start(t, 20*time.Second)
+
+			for deadline := time.Now().Add(10 * time.Second); ; time.Sleep(time.Millisecond) {
+				conn, err := net.Dial("tcp", r.addr)
+				if err != nil {
+					break
+				}
+				_ = conn.Close()
+				if time.Now().After(deadline) {
+					t.Fatal("expected new connections to be refused")
+				}
+			}
+
+			select {
+			case err := <-r.served:
+				t.Fatalf("expected the server to wait for the request, but it returned %v", err)
+			default:
+			}
+
+			close(r.release)
+			if got := receive(t, r.response); got.err != nil || got.body != "finished" {
+				t.Fatalf("expected the request to finish, got %+v", got)
+			}
+			if err := receive(t, r.served); err != nil {
+				t.Fatalf("expected no error, got %v", err)
+			}
+		},
+		"cuts off requests that outlast the timeout": func(t *testing.T) {
+			r := start(t, 10*time.Millisecond)
+			defer close(r.release)
+
+			if err := receive(t, r.served); !errors.Is(err, context.DeadlineExceeded) {
+				t.Fatalf("expected a deadline error, got %v", err)
+			}
+			if got := receive(t, r.response); got.err == nil {
+				t.Fatalf("expected the request to be cut off, got %+v", got)
+			}
+		},
+		"does not fail because of a connection without a request": func(t *testing.T) {
+			listener := listen(t)
+			accepted := make(chan struct{}, 1)
+			server := &http.Server{
+				ReadTimeout: readTimeout,
+				ConnState: func(_ net.Conn, state http.ConnState) {
+					if state == http.StateNew {
+						accepted <- struct{}{}
+					}
+				},
+			}
+
+			ctx, stop := context.WithCancel(t.Context())
+			defer stop()
+			served := make(chan error, 1)
+			go func() {
+				served <- serveUntilDone(ctx, slog.New(slog.DiscardHandler), server, listener, serverShutdownTimeout)
+			}()
+
+			conn, err := net.Dial("tcp", listener.Addr().String())
+			if err != nil {
+				t.Fatalf("failed to connect: %v", err)
+			}
+			defer func() { _ = conn.Close() }()
+
+			receive(t, accepted)
+			stop()
+			if err := receive(t, served); err != nil {
+				t.Fatalf("expected no error, got %v", err)
+			}
+		},
+		"returns the error when serving fails": func(t *testing.T) {
+			listener := listen(t)
+			_ = listener.Close()
+
+			err := serveUntilDone(t.Context(), slog.New(slog.DiscardHandler), &http.Server{}, listener, time.Second)
+			if !errors.Is(err, net.ErrClosed) {
+				t.Fatalf("expected %v, got %v", net.ErrClosed, err)
+			}
+		},
+	}
+
+	for name, test := range tests {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			test(t)
+		})
+	}
+}
+
+func TestFinishesWithin(t *testing.T) {
+	t.Parallel()
+
+	if !finishesWithin(20*time.Second, func() {}) {
+		t.Fatal("expected a function that returns to finish")
+	}
+
+	block := make(chan struct{})
+	defer close(block)
+	if finishesWithin(time.Millisecond, func() { <-block }) {
+		t.Fatal("expected a function that blocks not to finish")
+	}
+}
+
+func TestShutdownFitsInDockerStopPeriod(t *testing.T) {
+	t.Parallel()
+
+	const dockerStopPeriod = 10 * time.Second
+	if total := serverShutdownTimeout + poolCloseTimeout + telemetryShutdownTimeout; total >= dockerStopPeriod {
+		t.Fatalf("expected shutdown to take less than %s, but it can take %s", dockerStopPeriod, total)
+	}
+}
+
+func receive[T any](t *testing.T, ch <-chan T) T {
+	t.Helper()
+
+	var v T
+	select {
+	case v = <-ch:
+	case <-time.After(20 * time.Second):
+		t.Fatal("timed out waiting")
+	}
+
+	return v
+}
+
+// startMainWaitingForTMDB starts main in a subprocess and returns once it is waiting for a response from TMDB.
+func startMainWaitingForTMDB(t *testing.T, collectorEndpoint string) (*exec.Cmd, io.Reader) {
+	t.Helper()
+
+	// The app connects to TMDB through this proxy, which never answers.
+	proxy := listen(t)
+
+	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
+	cmd := exec.CommandContext(ctx, os.Args[0])
+	cmd.Env = []string{
+		runMainEnv + "=1",
+		"COLLECTOR_ENDPOINT=" + collectorEndpoint,
+		"HTTPS_PROXY=http://" + proxy.Addr().String(),
+		"DB_MIGRATION_USER=migrator",
+		"DB_MIGRATION_PASSWORD=password",
+		"DB_USERNAME=app",
+		"DB_PASSWORD=password",
+		"DB_HOST=127.0.0.1:1",
+		"DB_DATABASE_NAME=movieswithfriends",
+		"TMDB_API_KEY=key",
+	}
+
+	stdout, err := cmd.StdoutPipe()
+	if err != nil {
+		t.Fatalf("failed to create pipe: %v", err)
+	}
+	if err := cmd.Start(); err != nil {
+		t.Fatalf("failed to start: %v", err)
+	}
+	t.Cleanup(func() {
+		cancel()
+		_ = cmd.Wait()
+	})
+
+	if err := proxy.(*net.TCPListener).SetDeadline(time.Now().Add(20 * time.Second)); err != nil {
+		t.Fatalf("failed to set deadline: %v", err)
+	}
+	conn, err := proxy.Accept()
+	if err != nil {
+		t.Fatalf("expected a connection to TMDB, got %v", err)
+	}
+	t.Cleanup(func() { _ = conn.Close() })
+
+	return cmd, stdout
 }
 
 // runMain runs main in a subprocess with only the given environment, and requires it to exit with code 1.

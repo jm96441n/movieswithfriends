@@ -300,7 +300,7 @@ func newPartyApp(t *testing.T, conn *pgxpool.Pool) partyApp {
 		fmt.Fprint(w, "{}")
 	}))
 	t.Cleanup(tmdb.Close)
-	tmdbClient, err := partymgmt.NewTMDBClient(tmdb.URL, "key", logger)
+	tmdbClient, err := partymgmt.NewTMDBClient(t.Context(), tmdb.URL, "key", logger)
 	testhelpers.Ok(t, err, "failed to create TMDB client")
 
 	partyRepo := store.NewPartyRepository(conn)

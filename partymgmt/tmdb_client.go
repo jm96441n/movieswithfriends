@@ -3,7 +3,6 @@ package partymgmt
 import (
 	"context"
 	"encoding/json"
-	"errors"
 	"fmt"
 	"io"
 	"log/slog"
@@ -60,7 +59,8 @@ type Genre struct {
 	Name string `json:"name"`
 }
 
-func NewTMDBClient(baseURL, apiKey string, logger *slog.Logger) (*TMDBClient, error) {
+// NewTMDBClient loads the movie genres from TMDB before it returns.
+func NewTMDBClient(ctx context.Context, baseURL, apiKey string, logger *slog.Logger) (*TMDBClient, error) {
 	httpClient := retryablehttp.NewClient()
 	httpClient.Logger = logger
 	client := &TMDBClient{
@@ -69,9 +69,9 @@ func NewTMDBClient(baseURL, apiKey string, logger *slog.Logger) (*TMDBClient, er
 		tmdbKey:    apiKey,
 		genreCache: genreCache{genres: make(map[int]Genre)},
 	}
-	err := client.fillCache()
+	err := client.fillCache(ctx)
 	if err != nil {
-		return nil, errors.New("failed to fill cache")
+		return nil, fmt.Errorf("failed to fill cache: %w", err)
 	}
 	return client, nil
 }
@@ -87,8 +87,8 @@ type GenreList struct {
 	Genres []Genre `json:"genres"`
 }
 
-func (t *TMDBClient) fillCache() error {
-	req, err := t.newRequest(context.Background(), http.MethodGet, fmt.Sprintf("%s/genre/movie/list?language=en", t.baseURL))
+func (t *TMDBClient) fillCache(ctx context.Context) error {
+	req, err := t.newRequest(ctx, http.MethodGet, fmt.Sprintf("%s/genre/movie/list?language=en", t.baseURL))
 	if err != nil {
 		return err
 	}

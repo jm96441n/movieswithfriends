@@ -10,10 +10,13 @@ import (
 	"io"
 	"io/fs"
 	"log/slog"
+	"net"
 	"net/http"
 	"net/url"
 	"os"
+	"os/signal"
 	"runtime/debug"
+	"syscall"
 	"time"
 
 	"github.com/exaring/otelpgx"
@@ -37,8 +40,18 @@ import (
 
 const length = 32
 
-// telemetryShutdownTimeout keeps an unreachable collector from holding up the exit.
-const telemetryShutdownTimeout = 5 * time.Second
+const readTimeout = 5 * time.Second
+
+// The shutdown timeouts must add up to less than the 10 seconds that docker stop waits before killing the process.
+const (
+	// serverShutdownTimeout limits how long requests in flight get to finish. It must exceed readTimeout, because a
+	// connection that has not sent a request yet, such as a browser's preconnect, counts as active until then.
+	serverShutdownTimeout = 6 * time.Second
+	// poolCloseTimeout is needed because closing the pool waits for every connection that is still in use.
+	poolCloseTimeout = 500 * time.Millisecond
+	// telemetryShutdownTimeout keeps an unreachable collector from holding up the exit.
+	telemetryShutdownTimeout = 2500 * time.Millisecond
+)
 
 func logLevelFromString(level string) slog.Level {
 	switch level {
@@ -57,14 +70,19 @@ func main() {
 	level := logLevelFromString(os.Getenv("LOG_LEVEL"))
 	logger := slog.New(slog.NewJSONHandler(os.Stdout, &slog.HandlerOptions{Level: level}))
 
+	ctx, stop := signal.NotifyContext(context.Background(), syscall.SIGTERM, os.Interrupt)
+	// Only the first signal is handled, so that a second one kills an app that is slow to stop.
+	context.AfterFunc(ctx, stop)
+
 	// run logs its own error, because only it can do so before telemetry is flushed.
-	if err := run(context.Background(), logger, level); err != nil {
+	if err := run(ctx, logger, level); err != nil {
 		os.Exit(1)
 	}
 }
 
-// run sets up telemetry and serves the app until it fails. It returns instead of exiting so that telemetry,
-// including the log of the error itself, is flushed first. stdoutLogger is used while telemetry is unavailable.
+// run sets up telemetry and serves the app until it fails or ctx is done. It returns instead of exiting so that
+// telemetry, including the log of the error itself, is flushed first. stdoutLogger is used while telemetry is
+// unavailable.
 func run(ctx context.Context, stdoutLogger *slog.Logger, level slog.Level) error {
 	telemetry, err := setupTelemetry(ctx, stdoutLogger, level)
 	if err != nil {
@@ -73,7 +91,8 @@ func run(ctx context.Context, stdoutLogger *slog.Logger, level slog.Level) error
 	}
 
 	defer func() {
-		shutdownCtx, cancel := context.WithTimeout(ctx, telemetryShutdownTimeout)
+		// ctx is already done when the app was told to stop.
+		shutdownCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), telemetryShutdownTimeout)
 		defer cancel()
 
 		if err := telemetry.Shutdown(shutdownCtx); err != nil {
@@ -128,9 +147,92 @@ func setupTelemetry(ctx context.Context, logger *slog.Logger, level slog.Level) 
 	return telemetry, nil
 }
 
-// serve checks the config, templates and TMDB, runs migrations, wires up the app and listens for requests. It only
-// returns on failure.
+// serve starts the app and handles requests until it fails or ctx is done. Being told to stop is not a failure, unless
+// requests had to be cut off.
 func serve(ctx context.Context, telemetry metrics.TelemetryProvider) error {
+	logger := telemetry.Logger()
+
+	server, connPool, err := newServer(ctx, telemetry)
+	if err != nil {
+		if isCancellation(ctx, err) {
+			logger.InfoContext(ctx, "stopped during startup", slog.Any("err", err))
+			return nil
+		}
+
+		return err
+	}
+
+	defer func() {
+		if !finishesWithin(poolCloseTimeout, connPool.Close) {
+			logger.WarnContext(ctx, "database connections were still in use at shutdown")
+		}
+	}()
+
+	listener, err := net.Listen("tcp", server.Addr)
+	if err != nil {
+		return err
+	}
+
+	logger.InfoContext(ctx, "starting server", slog.String("addr", server.Addr))
+
+	return serveUntilDone(ctx, logger, server, listener, serverShutdownTimeout)
+}
+
+// isCancellation reports whether err was caused by ctx being canceled. Other errors can occur after that too.
+func isCancellation(ctx context.Context, err error) bool {
+	return ctx.Err() != nil && (errors.Is(err, context.Canceled) || errors.Is(err, context.Cause(ctx)))
+}
+
+// serveUntilDone serves requests until ctx is done, then gives those in flight up to timeout to finish. It returns an
+// error if some did not.
+func serveUntilDone(ctx context.Context, logger *slog.Logger, server *http.Server, listener net.Listener, timeout time.Duration) error {
+	serveErr := make(chan error, 1)
+	go func() { serveErr <- server.Serve(listener) }()
+
+	select {
+	case err := <-serveErr:
+		return err
+	case <-ctx.Done():
+	}
+
+	logger.InfoContext(ctx, "shutting down server")
+
+	shutdownCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), timeout)
+	defer cancel()
+
+	if err := server.Shutdown(shutdownCtx); err != nil {
+		// This cuts the remaining connections, but does not wait for their handlers.
+		return fmt.Errorf("failed to finish all requests before shutting down: %w", errors.Join(err, server.Close()))
+	}
+
+	if err := <-serveErr; !errors.Is(err, http.ErrServerClosed) {
+		return err
+	}
+
+	logger.InfoContext(ctx, "server shut down")
+
+	return nil
+}
+
+// finishesWithin runs fn and reports whether it finished before the timeout. It does not stop fn.
+func finishesWithin(timeout time.Duration, fn func()) bool {
+	done := make(chan struct{})
+	go func() {
+		defer close(done)
+		fn()
+	}()
+
+	select {
+	case <-done:
+		return true
+	case <-time.After(timeout):
+		return false
+	}
+}
+
+// newServer checks the config, templates and TMDB, runs migrations and wires up the app. The caller must close the
+// returned pool.
+func newServer(ctx context.Context, telemetry metrics.TelemetryProvider) (*http.Server, *pgxpool.Pool, error) {
 	logger := telemetry.Logger()
 	logger.Info("successfully setup otel")
 
@@ -142,7 +244,7 @@ func serve(ctx context.Context, telemetry metrics.TelemetryProvider) error {
 		logger.Error("SESSION_KEY is not set")
 
 		if _, err := io.ReadFull(rand.Reader, sessionKey); err != nil {
-			return fmt.Errorf("could not generate secure key: %w", err)
+			return nil, nil, fmt.Errorf("could not generate secure key: %w", err)
 		}
 	} else {
 		sessionKey = []byte(sessionKeyVar)
@@ -153,80 +255,85 @@ func serve(ctx context.Context, telemetry metrics.TelemetryProvider) error {
 
 	assetDir, err := fs.Sub(ui.TemplateFS, "dist")
 	if err != nil {
-		return err
+		return nil, nil, err
 	}
 
 	loader, err := web.NewLoader(assetDir, "manifest.json")
 	if err != nil {
-		return fmt.Errorf("error loading manifest: %w", err)
+		return nil, nil, fmt.Errorf("error loading manifest: %w", err)
 	}
 
 	renderer, err := web.NewRenderer(logger, sessionAccessor, loader)
 	if err != nil {
-		return fmt.Errorf("error building renderer: %w", err)
+		return nil, nil, fmt.Errorf("error building renderer: %w", err)
 	}
 
 	migrationUser := os.Getenv("DB_MIGRATION_USER")
 	if migrationUser == "" {
-		return errors.New("DB_MIGRATION_USER is not set")
+		return nil, nil, errors.New("DB_MIGRATION_USER is not set")
 	}
 
 	migrationPassword := os.Getenv("DB_MIGRATION_PASSWORD")
 	if migrationPassword == "" {
-		return errors.New("DB_MIGRATION_PASSWORD is not set")
+		return nil, nil, errors.New("DB_MIGRATION_PASSWORD is not set")
 	}
 
 	migrationCreds, err := newDBCreds(migrationUser, migrationPassword)
 	if err != nil {
-		return err
+		return nil, nil, err
 	}
 
 	dbUser := os.Getenv("DB_USERNAME")
 	if dbUser == "" {
-		return errors.New("DB_USERNAME is not set")
+		return nil, nil, errors.New("DB_USERNAME is not set")
 	}
 
 	dbPassword := os.Getenv("DB_PASSWORD")
 	if dbPassword == "" {
-		return errors.New("DB_PASSWORD is not set")
+		return nil, nil, errors.New("DB_PASSWORD is not set")
 	}
 
 	creds, err := newDBCreds(dbUser, dbPassword)
 	if err != nil {
-		return err
+		return nil, nil, err
 	}
 
 	dbHost := os.Getenv("DB_HOST")
 	if dbHost == "" {
-		return ErrMissingDBHost
+		return nil, nil, ErrMissingDBHost
 	}
 
 	dbName := os.Getenv("DB_DATABASE_NAME")
 	if dbName == "" {
-		return ErrMissingDBDatabaseName
+		return nil, nil, ErrMissingDBDatabaseName
 	}
 
 	tmdbApiKey := os.Getenv("TMDB_API_KEY")
 	if tmdbApiKey == "" {
-		return errors.New("TMDB_API_KEY is not set")
+		return nil, nil, errors.New("TMDB_API_KEY is not set")
 	}
 
-	tmdbClient, err := partymgmt.NewTMDBClient("https://api.themoviedb.org/3", tmdbApiKey, logger)
+	tmdbClient, err := partymgmt.NewTMDBClient(ctx, "https://api.themoviedb.org/3", tmdbApiKey, logger)
 	if err != nil {
-		return err
+		return nil, nil, err
 	}
 
 	logger.Info("running migrations")
 
 	err = runMigrations(ctx, logger, dbHost, dbName, migrationCreds)
 	if err != nil {
-		return err
+		return nil, nil, err
+	}
+
+	// The migrations themselves do not stop when ctx is done.
+	if ctx.Err() != nil {
+		return nil, nil, context.Cause(ctx)
 	}
 
 	logger.Info("setting up postgres store")
-	connPool, err := createConnPool(dbHost, dbName, creds)
+	connPool, err := createConnPool(ctx, dbHost, dbName, creds)
 	if err != nil {
-		return err
+		return nil, nil, err
 	}
 	logger.Info("completed postgres store setup")
 
@@ -311,7 +418,7 @@ func serve(ctx context.Context, telemetry metrics.TelemetryProvider) error {
 		flashMessager,
 	)
 
-	server := http.Server{
+	server := &http.Server{
 		Addr: addr,
 		Handler: otelhttp.NewHandler(web.Routes(
 			logger,
@@ -327,13 +434,11 @@ func serve(ctx context.Context, telemetry metrics.TelemetryProvider) error {
 		),
 		ErrorLog:     slog.NewLogLogger(logger.Handler(), slog.LevelError),
 		IdleTimeout:  time.Minute,
-		ReadTimeout:  5 * time.Second,
+		ReadTimeout:  readTimeout,
 		WriteTimeout: 10 * time.Second,
 	}
 
-	logger.Info("starting server", slog.String("addr", addr))
-
-	return server.ListenAndServe()
+	return server, connPool, nil
 }
 
 type DBCreds struct {
@@ -355,8 +460,8 @@ func newDBCreds(username, pw string) (DBCreds, error) {
 	}, nil
 }
 
-func createConnPool(host string, dbname string, creds DBCreds) (*pgxpool.Pool, error) {
-	ctx, cancel := context.WithTimeout(context.Background(), time.Second*2)
+func createConnPool(ctx context.Context, host string, dbname string, creds DBCreds) (*pgxpool.Pool, error) {
+	ctx, cancel := context.WithTimeout(ctx, time.Second*2)
 	defer cancel()
 
 	connString := fmt.Sprintf("postgres://%s:%s@%s/%s", creds.Username, creds.Password, host, dbname)
