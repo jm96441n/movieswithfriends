@@ -12,13 +12,34 @@ import (
 	"github.com/jm96441n/movieswithfriends/web"
 )
 
+// AuthMiddlewares holds the authentication middlewares. Create it with NewAuthMiddlewares
+// so that a missing dependency is a compile error; all dependencies must be non-nil.
 type AuthMiddlewares struct {
-	Logger          *slog.Logger
-	SessionStore    sessionStore
-	Auth            *identityaccess.Authenticator
-	Renderer        renderer
-	ProfilesService *identityaccess.ProfileService
+	logger          *slog.Logger
+	sessionStore    sessionStore
+	auth            *identityaccess.Authenticator
+	renderer        renderer
+	profilesService *identityaccess.ProfileService
 	flashMessager   flashMessager
+}
+
+// NewAuthMiddlewares creates a new AuthMiddlewares instance with the required dependencies.
+func NewAuthMiddlewares(
+	logger *slog.Logger,
+	sessionStore sessionStore,
+	auth *identityaccess.Authenticator,
+	renderer renderer,
+	profilesService *identityaccess.ProfileService,
+	flashMessager flashMessager,
+) *AuthMiddlewares {
+	return &AuthMiddlewares{
+		logger:          logger,
+		sessionStore:    sessionStore,
+		auth:            auth,
+		renderer:        renderer,
+		profilesService: profilesService,
+		flashMessager:   flashMessager,
+	}
 }
 
 func (a *AuthMiddlewares) AuthenticateMiddleware() func(http.HandlerFunc) http.HandlerFunc {
@@ -26,25 +47,25 @@ func (a *AuthMiddlewares) AuthenticateMiddleware() func(http.HandlerFunc) http.H
 		return http.HandlerFunc(func(w http.ResponseWriter, req *http.Request) {
 			ctx, span, _ := metrics.SpanFromContext(req.Context(), "authenticateMiddleware")
 			defer span.End()
-			logger := a.Logger
+			logger := a.logger
 
-			id, err := a.SessionStore.GetAccountIDFromSession(ctx, req)
+			id, err := a.sessionStore.GetAccountIDFromSession(ctx, req)
 			if err != nil {
 				if errors.Is(err, web.ErrFailedToGetAccountIDFromSession) {
 					next.ServeHTTP(w, req)
 					return
 				}
 				logger.ErrorContext(ctx, "error getting account id from session, logging user out", slog.Any("error", err))
-				a.SessionStore.Logout(w, req)
+				a.sessionStore.Logout(w, req)
 				a.flashMessager.SetErrorFlashMessage(w, req, "Please log in first.")
 				http.Redirect(w, req, "/login", http.StatusInternalServerError)
 				return
 			}
 
-			exists, err := a.Auth.AccountExists(req.Context(), id)
+			exists, err := a.auth.AccountExists(req.Context(), id)
 			if err != nil {
 				logger.ErrorContext(ctx, "error fetching id", slog.Any("error", err))
-				a.Renderer.ServerError(w, req, err)
+				a.renderer.ServerError(w, req, err)
 				return
 			}
 
@@ -52,7 +73,7 @@ func (a *AuthMiddlewares) AuthenticateMiddleware() func(http.HandlerFunc) http.H
 				profile, err := a.getProfileFromSession(req)
 				if err != nil {
 					logger.ErrorContext(ctx, "error fetching profile", slog.Any("error", err))
-					a.Renderer.ServerError(w, req, err)
+					a.renderer.ServerError(w, req, err)
 					return
 				}
 
@@ -71,12 +92,12 @@ func (a *AuthMiddlewares) AuthenticateMiddleware() func(http.HandlerFunc) http.H
 func (a *AuthMiddlewares) getProfileFromSession(r *http.Request) (*identityaccess.Profile, error) {
 	ctx, span, _ := metrics.SpanFromContext(r.Context(), "Application.getProfileFromSession")
 	defer span.End()
-	profileID, err := a.SessionStore.GetProfileIDFromSession(ctx, r)
+	profileID, err := a.sessionStore.GetProfileIDFromSession(ctx, r)
 	if err != nil {
 		return nil, err
 	}
 
-	profile, err := a.ProfilesService.GetProfileByID(ctx, profileID)
+	profile, err := a.profilesService.GetProfileByID(ctx, profileID)
 	if err != nil {
 		return nil, fmt.Errorf("coudl not get profile with id: %d: %w", profileID, err)
 	}
@@ -91,7 +112,7 @@ func (a *AuthMiddlewares) AuthenticatedMiddleware() func(http.HandlerFunc) http.
 			defer span.End()
 
 			if !web.IsAuthenticated(ctx) {
-				a.Logger.DebugContext(ctx, "user is not authenticated")
+				a.logger.DebugContext(ctx, "user is not authenticated")
 				a.flashMessager.SetErrorFlashMessage(w, req, "Please log in first.")
 				http.Redirect(w, req, "/login", http.StatusSeeOther)
 				return

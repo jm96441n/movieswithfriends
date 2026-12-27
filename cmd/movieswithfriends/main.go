@@ -263,13 +263,14 @@ func main() {
 		addr = ":4000"
 	}
 
-	authMW := &identityaccesshttp.AuthMiddlewares{
-		Logger:          logger,
-		SessionStore:    sessionStore,
-		Auth:            auth,
-		Renderer:        renderer,
-		ProfilesService: profilesSvc,
-	}
+	authMW := identityaccesshttp.NewAuthMiddlewares(
+		logger,
+		sessionStore,
+		auth,
+		renderer,
+		profilesSvc,
+		flashMessager,
+	)
 
 	server := http.Server{
 		Addr: addr,

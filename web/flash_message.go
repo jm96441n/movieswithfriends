@@ -40,11 +40,13 @@ func (a *FlashMessager) setFlashMessage(w http.ResponseWriter, r *http.Request, 
 
 	session, err := a.sessionStore.Get(r, sessionName)
 	if err != nil {
-		a.logger.ErrorContext(ctx, "failed to get session", slog.Any("error", err))
-		return
+		// stale/undecodable cookie: Get returns a fresh session we can still use
+		a.logger.InfoContext(ctx, "could not decode existing session cookie, starting fresh session", slog.Any("error", err))
 	}
 
 	a.logger.DebugContext(ctx, "adding flash message")
 	session.AddFlash(msg, key)
-	session.Save(r, w)
+	if err := session.Save(r, w); err != nil {
+		a.logger.ErrorContext(ctx, "failed to save flash message", slog.Any("error", err))
+	}
 }
