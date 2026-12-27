@@ -270,6 +270,11 @@ a {
   box-shadow: var(--mwf-shadow-sm);
 }
 
+/* The brand is cut short rather than pushing the top bar buttons to a second line */
+.navbar-brand {
+  min-width: 0;
+}
+
 /* Top bar menus: never wider or taller than the screen, however long the content */
 .mwf-nav-menus .dropdown-menu {
   max-width: min(20rem, calc(100vw - 1.5rem));
@@ -278,6 +283,11 @@ a {
   max-height: calc(100dvh - 9rem);
   overflow-y: auto;
   overflow-wrap: break-word;
+}
+
+/* The menus clip what is outside them, so draw the focus ring inside the row */
+.mwf-nav-menus .dropdown-item:focus-visible {
+  outline-offset: -2px;
 }
 
 #notifications-list {

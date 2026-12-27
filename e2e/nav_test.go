@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"regexp"
 	"strings"
+	"sync/atomic"
 	"testing"
 
 	"github.com/jackc/pgx/v5/pgxpool"
@@ -29,18 +30,19 @@ func TestNavOnPhones(t *testing.T) {
 	}
 }
 
-var phoneWidths = []int{360, 390}
+var phoneWidths = []int{320, 360, 390}
 
 func testNotificationsOpenOnPhones(ctx context.Context, testConn *pgxpool.Pool, page playwright.Page, url string) func(*testing.T) {
 	return func(t *testing.T) {
 		helpers.Setup(ctx, t, testConn, page)
-		account := seedLongNamedAccount(ctx, t, testConn)
+		account := seedLongNamedAccount(ctx, t, testConn, "@santa.com")
 		helpers.LoginAs(t, page, account)
 
-		countRequests := 0
+		// Set from the playwright goroutine
+		var countRequests atomic.Int32
 		page.OnRequest(func(r playwright.Request) {
 			if strings.HasSuffix(r.URL(), "/notifications/count") {
-				countRequests++
+				countRequests.Add(1)
 			}
 		})
 
@@ -55,7 +57,7 @@ func testNotificationsOpenOnPhones(ctx context.Context, testConn *pgxpool.Pool, 
 			helpers.Ok(t, err, "failed to seed notifications")
 
 			helpers.Ok(t, page.SetViewportSize(width, 740), "could not resize page")
-			countRequests = 0
+			countRequests.Store(0)
 			_, err = page.Goto(url + "/parties")
 			helpers.Ok(t, err, "could not goto parties page")
 
@@ -67,7 +69,13 @@ func testNotificationsOpenOnPhones(ctx context.Context, testConn *pgxpool.Pool, 
 			helpers.Ok(t, asserter.Locator(list).ToBeVisible(), "expected the notifications to be visible")
 			expectMenuUsable(t, page)
 			helpers.Ok(t, asserter.Locator(badge).ToBeEmpty(), "expected the unread count to be cleared")
-			helpers.Assert(t, countRequests == 1, "expected the unread count to be requested once, got %d", countRequests)
+			helpers.Assert(t, countRequests.Load() == 1, "expected the unread count to be requested once, got %d", countRequests.Load())
+
+			// Other fonts are wider than the brand font, which may be blocked or slow to load
+			_, err = page.AddStyleTag(playwright.PageAddStyleTagOptions{Content: playwright.String(".navbar-brand { font-family: monospace !important }")})
+			helpers.Ok(t, err, "could not change the brand font")
+			expectTopBarFits(t, page, 3)
+			expectMenuUsable(t, page)
 		}
 	}
 }
@@ -75,10 +83,10 @@ func testNotificationsOpenOnPhones(ctx context.Context, testConn *pgxpool.Pool, 
 func testUserMenuAndSignOutOnPhones(ctx context.Context, testConn *pgxpool.Pool, page playwright.Page, url string) func(*testing.T) {
 	return func(t *testing.T) {
 		helpers.Setup(ctx, t, testConn, page)
-		account := seedLongNamedAccount(ctx, t, testConn)
 		asserter := playwright.NewPlaywrightAssertions()
 
 		for _, width := range phoneWidths {
+			account := seedLongNamedAccount(ctx, t, testConn, fmt.Sprintf("%d@santa.com", width))
 			helpers.LoginAs(t, page, account)
 			helpers.Ok(t, page.SetViewportSize(width, 740), "could not resize page")
 			_, err := page.Goto(url + "/parties")
@@ -117,10 +125,10 @@ func testLoggedOutUsersCanSignInOnPhones(ctx context.Context, testConn *pgxpool.
 	}
 }
 
-func seedLongNamedAccount(ctx context.Context, t *testing.T, testConn *pgxpool.Pool) helpers.TestAccountInfo {
+func seedLongNamedAccount(ctx context.Context, t *testing.T, testConn *pgxpool.Pool, emailSuffix string) helpers.TestAccountInfo {
 	t.Helper()
 	return helpers.SeedAccountWithProfile(ctx, t, testConn, helpers.TestAccountInfo{
-		Email:     strings.Repeat("buddy", 16) + "@santa.com",
+		Email:     strings.Repeat("buddy", 16) + emailSuffix,
 		Password:  "anotherpassword",
 		FirstName: strings.Repeat("Buddy", 12),
 		LastName:  strings.Repeat("Elf", 20),
