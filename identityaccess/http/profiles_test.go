@@ -88,8 +88,11 @@ func (e *profileEditEnv) createProfile(t *testing.T, email string) identityacces
 func (e *profileEditEnv) submit(t *testing.T, logger *slog.Logger, profileID int, form url.Values) *httptest.ResponseRecorder {
 	t.Helper()
 
+	renderer, err := web.NewRenderer(logger, e.sessionStore, e.loader)
+	testhelpers.Ok(t, err, "failed to create renderer")
+
 	handlers := identityaccesshttp.NewHandlers(
-		web.NewRenderer(logger, e.sessionStore, e.loader),
+		renderer,
 		web.NewFlashMessager(logger, e.cookieStore),
 		e.sessionStore,
 		web.NewBaseTemplateDataFactory(e.sessionStore),
@@ -102,7 +105,7 @@ func (e *profileEditEnv) submit(t *testing.T, logger *slog.Logger, profileID int
 
 	loginRec := httptest.NewRecorder()
 	loginReq := httptest.NewRequest(http.MethodGet, "/login", nil)
-	err := e.sessionStore.SetProfileSessionValues(context.Background(), loginRec, loginReq, 0, profileID, "", "")
+	err = e.sessionStore.SetProfileSessionValues(context.Background(), loginRec, loginReq, 0, profileID, "", "")
 	testhelpers.Ok(t, err, "failed to create session")
 
 	req := httptest.NewRequest(http.MethodPost, "/profile", strings.NewReader(form.Encode()))

@@ -194,7 +194,11 @@ func main() {
 		os.Exit(1)
 	}
 
-	renderer := web.NewRenderer(logger, sessionStore, loader)
+	renderer, err := web.NewRenderer(logger, sessionStore, loader)
+	if err != nil {
+		logger.Error("error building renderer", slog.Any("err", err))
+		os.Exit(1)
+	}
 
 	flashMessager := web.NewFlashMessager(logger, cookieStore)
 

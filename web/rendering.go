@@ -2,7 +2,6 @@ package web
 
 import (
 	"bytes"
-	"embed"
 	"fmt"
 	"html/template"
 	"io/fs"
@@ -29,15 +28,19 @@ type Renderer struct {
 	logger        *slog.Logger
 }
 
-func NewRenderer(logger *slog.Logger, sessionStore *SessionAccessor, loader *Loader) *Renderer {
+// NewRenderer builds a Renderer, returning an error if any template fails to parse.
+func NewRenderer(logger *slog.Logger, sessionStore *SessionAccessor, loader *Loader) (*Renderer, error) {
 	r := Renderer{
 		sessionStore: sessionStore,
 		assetLoader:  loader,
 		logger:       logger,
 	}
 
-	r.initTemplateCache(ui.TemplateFS)
-	return &r
+	if err := r.initTemplateCache(ui.TemplateFS); err != nil {
+		return nil, fmt.Errorf("failed to initialize template cache: %w", err)
+	}
+
+	return &r, nil
 }
 
 // Render renders a full page template with the base layout.
@@ -112,10 +115,14 @@ func (rr *Renderer) ClientError(w http.ResponseWriter, r *http.Request, status i
 	http.Error(w, http.StatusText(status), status)
 }
 
-func (rr *Renderer) initTemplateCache(filesystem embed.FS) error {
+func (rr *Renderer) initTemplateCache(filesystem fs.FS) error {
 	cache := make(map[string]*template.Template)
 
-	fs.WalkDir(filesystem, "html", func(path string, d fs.DirEntry, _ error) error {
+	err := fs.WalkDir(filesystem, "html", func(path string, d fs.DirEntry, err error) error {
+		if err != nil {
+			return fmt.Errorf("failed to walk %q: %w", path, err)
+		}
+
 		if d.IsDir() {
 			return nil
 		}
@@ -155,12 +162,15 @@ func (rr *Renderer) initTemplateCache(filesystem embed.FS) error {
 		// parse the base template file into a template set
 		ts, err := template.New(name).Funcs(rr.templFunctions()).ParseFS(filesystem, patterns...)
 		if err != nil {
-			return err
+			return fmt.Errorf("failed to parse template %q: %w", path, err)
 		}
 
 		cache[name] = ts
 		return nil
 	})
+	if err != nil {
+		return err
+	}
 
 	rr.templateCache = cache
 	return nil
