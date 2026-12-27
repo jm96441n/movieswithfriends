@@ -7,7 +7,9 @@ document.addEventListener('DOMContentLoaded', () => {
 })
 
 function addAddPartyModalAfterSwapListener() {
-  htmx.on('htmx:afterSwap', function (evt) {
+  // Not htmx.on: it waits for the window load event, so clicks made while
+  // images are still loading would never open the modal
+  document.body.addEventListener('htmx:afterSwap', function (evt) {
     if (evt.detail.target.id === 'addToPartyModalContainer') {
       const modalElement = document.getElementById('addToPartiesModal')
       if (modalElement) {

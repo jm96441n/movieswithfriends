@@ -33,6 +33,8 @@
     <div class="row g-4" id="search-results">
       {{ template "search_results" . }}
     </div>
+    <!-- Outside #search-results so a late search response can't remove an open modal -->
+    <div id="addToPartyModalContainer"></div>
   </div>
   <!-- TODO: Pagination 
     <nav class="my-4">
