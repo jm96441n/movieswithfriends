@@ -4,7 +4,7 @@ Playwright tests that run against the production Docker image and a throwaway Po
 
 ## Setup
 
-You need Docker, the Go version in `mise.toml`, and [gotestsum](https://github.com/gotestyourself/gotestsum).
+You need Docker, and the dev shell from `flake.nix` (Go and gotestsum): run `nix develop`, or put `use flake` in `.envrc`.
 
 Install the Playwright driver and Chromium. Repeat this whenever `playwright-go` is upgraded, because each version
 needs a matching driver:

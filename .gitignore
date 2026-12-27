@@ -22,3 +22,6 @@ ui/dist
 cover.html
 cover.out
 
+
+# nix-direnv cache
+.direnv/
