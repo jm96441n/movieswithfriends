@@ -16,28 +16,26 @@
         rel="stylesheet"
       />
       <link
-        href="https://cdn.jsdelivr.net/npm/bootstrap@5.3.2/dist/css/bootstrap.min.css"
         rel="stylesheet"
-        integrity="sha384-T3c6CoIi6uLrA9TneNEoa7RxnatzjcDSCmG1MXxSR1GAsXEV/Dwwykc2MPK8M2HN"
-        crossorigin="anonymous"
+        href="{{ assetPath "vendor/bootstrap-5.3.2/css/bootstrap.min.css" }}"
       />
-      <script
-        src="https://cdn.jsdelivr.net/npm/@popperjs/core@2.11.8/dist/umd/popper.min.js"
-        integrity="sha384-I7E8VVD/ismYTF4hNIPjVp/Zjvgyol6VFvRkX/vR+Vc4jQkC+hVqc2pM8ODewa9r"
-        crossorigin="anonymous"
-      ></script>
-      <script
-        src="https://cdn.jsdelivr.net/npm/bootstrap@5.3.2/dist/js/bootstrap.min.js"
-        integrity="sha384-BBtl+eGJRgqQAUMxJ7pMwbEyER4l1g+O15P+16Ep7Q9Q+zqX6gSbd85u4mG4QzX+"
-        crossorigin="anonymous"
-      ></script>
+      <link
+        rel="stylesheet"
+        href="{{ assetPath "vendor/fontawesome-free-6.7.2/css/fontawesome.min.css" }}"
+      />
+      <link
+        rel="stylesheet"
+        href="{{ assetPath "vendor/fontawesome-free-6.7.2/css/solid.min.css" }}"
+      />
+      <link
+        rel="stylesheet"
+        href="{{ assetPath "vendor/fontawesome-free-6.7.2/css/regular.min.css" }}"
+      />
+      <script src="{{ assetPath "vendor/popper-2.11.8/js/popper.min.js" }}"></script>
+      <script src="{{ assetPath "vendor/bootstrap-5.3.2/js/bootstrap.min.js" }}"></script>
       <script
         src="https://unpkg.com/htmx.org@1.9.9"
         integrity="sha384-QFjmbokDn2DjBjq+fM+8LUIVrAgqcNW2s0PjAxHETgRn9l4fvX31ZxDxvwQnyMOX"
-        crossorigin="anonymous"
-      ></script>
-      <script
-        src="https://kit.fontawesome.com/50e4b5de6c.js"
         crossorigin="anonymous"
       ></script>
       <link rel="stylesheet" href="{{ assetPath "css/main.css" }}" />
@@ -101,28 +99,28 @@
               class="nav-link text-center p-2 {{ navClasses "/" .CurrentPagePath }}"
               href="/"
             >
-              <i class="fas fa-home d-block mb-1"></i>
+              <i aria-hidden="true" class="fas fa-home d-block mb-1"></i>
               <small>Home</small>
             </a>
             <a
               class="nav-link text-center p-2 {{ navClasses "/movies" .CurrentPagePath }}"
               href="/movies"
             >
-              <i class="fas fa-search d-block mb-1"></i>
+              <i aria-hidden="true" class="fas fa-search d-block mb-1"></i>
               <small>Search</small>
             </a>
             <a
               class="nav-link text-center p-2 {{ navClasses "/parties" .CurrentPagePath }}"
               href="/parties"
             >
-              <i class="fas fa-users d-block mb-1"></i>
+              <i aria-hidden="true" class="fas fa-users d-block mb-1"></i>
               <small>Parties</small>
             </a>
             <a
               class="nav-link text-center p-2 {{ navClasses "/profile" .CurrentPagePath }}"
               href="/profile"
             >
-              <i class="fas fa-user d-block mb-1"></i>
+              <i aria-hidden="true" class="fas fa-user d-block mb-1"></i>
               <small>Profile</small>
             </a>
           </div>

@@ -8,19 +8,19 @@
           <h1 class="h2 mb-1">{{ .Party.Name }}</h1>
           <div class="d-flex gap-3 text-light small">
             <div>
-              <i class="fas fa-users me-1"></i>{{ .Party.MemberCount }} members
+              <i aria-hidden="true" class="fas fa-users me-1"></i>{{ .Party.MemberCount }} members
             </div>
             <div>
-              <i class="fas fa-film me-1"></i>{{ .Party.MovieCount }} movies
+              <i aria-hidden="true" class="fas fa-film me-1"></i>{{ .Party.MovieCount }} movies
             </div>
             <div>
-              <i class="fas fa-check me-1"></i>{{ .Party.WatchedCount }} watched
+              <i aria-hidden="true" class="fas fa-check me-1"></i>{{ .Party.WatchedCount }} watched
             </div>
           </div>
         </div>
         <div class="col-auto">
           <!-- <button class="btn btn-outline-light"> -->
-          <!--   <i class="fas fa-cog me-2"></i>Party Settings -->
+          <!--   <i aria-hidden="true" class="fas fa-cog me-2"></i>Party Settings -->
           <!-- </button> -->
         </div>
       </div>
@@ -66,7 +66,7 @@
                     href="{{ $selectedMovie.TrailerURL }}"
                     class="btn btn-primary {{ disableIfEmpty $selectedMovie.TrailerURL }}"
                   >
-                    <i class="fas fa-play me-2"></i
+                    <i aria-hidden="true" class="fas fa-play me-2"></i
                     >{{- if $selectedMovie.TrailerURL }}
                       Watch Trailer
                     {{ else }}
@@ -78,13 +78,13 @@
                     method="post"
                   >
                     <button class="btn btn-success" type="submit">
-                      <i class="fas fa-check me-2"></i>Mark as Watched
+                      <i aria-hidden="true" class="fas fa-check me-2"></i>Mark as Watched
                     </button>
                   </form>
 
                   <form action="/parties/{{ $party.ID }}/movies" method="post">
                     <button class="btn btn-outline-danger">
-                      <i class="fas fa-random me-2"></i>Pick Another
+                      <i aria-hidden="true" class="fas fa-random me-2"></i>Pick Another
                     </button>
                   </form>
                 </div>
@@ -102,7 +102,7 @@
             <!-- When movie is not selected -->
             <div class="text-center py-5">
               <div class="display-1 text-muted mb-4">
-                <i class="fas fa-film"></i>
+                <i aria-hidden="true" class="fas fa-film"></i>
               </div>
               <h2 class="h4 mb-3">No Movie Selected</h2>
               <p class="text-muted mb-4">
@@ -110,7 +110,7 @@
               </p>
               <form action="/parties/{{ $party.ID }}/movies" method="post">
                 <button class="btn btn-primary btn-lg" type="submit">
-                  <i class="fas fa-random me-2"></i>Pick a Movie
+                  <i aria-hidden="true" class="fas fa-random me-2"></i>Pick a Movie
                 </button>
               </form>
             </div>
@@ -129,7 +129,7 @@
                 data-bs-toggle="modal"
                 data-bs-target="#inviteModal"
               >
-                <i class="fas fa-user-plus me-2"></i>Invite
+                <i aria-hidden="true" class="fas fa-user-plus me-2"></i>Invite
               </button>
             {{ end }}
           </div>
@@ -157,12 +157,12 @@
                         type="button"
                         data-bs-toggle="dropdown"
                       >
-                        <i class="fas fa-ellipsis-vertical"></i>
+                        <i aria-hidden="true" class="fas fa-ellipsis-vertical"></i>
                       </button>
                       <ul class="dropdown-menu dropdown-menu-end">
                         <li>
                           <a class="dropdown-item" href="#"
-                            ><i class="fas fa-user me-2"></i>View Profile</a
+                            ><i aria-hidden="true" class="fas fa-user me-2"></i>View Profile</a
                           >
                         </li>
                       </ul>
@@ -188,19 +188,19 @@
                         type="button"
                         data-bs-toggle="dropdown"
                       >
-                        <i class="fas fa-ellipsis-vertical"></i>
+                        <i aria-hidden="true" class="fas fa-ellipsis-vertical"></i>
                       </button>
                       <ul class="dropdown-menu dropdown-menu-end">
                         <li>
                           <a class="dropdown-item" href="#"
-                            ><i class="fas fa-user me-2"></i>View Profile</a
+                            ><i aria-hidden="true" class="fas fa-user me-2"></i>View Profile</a
                           >
                         </li>
 
                         {{ if $.CurrentWatcherIsOwner }}
                           <li>
                             <a class="dropdown-item text-danger" href="#"
-                              ><i class="fas fa-user-minus me-2"></i>Remove from
+                              ><i aria-hidden="true" class="fas fa-user-minus me-2"></i>Remove from
                               Party</a
                             >
                           </li>
@@ -238,13 +238,13 @@
                             {{ formatFullDate .AddedOn }}
                           </small>
                         </div>
-                        <i class="fas fa-chevron-right text-muted small"></i>
+                        <i aria-hidden="true" class="fas fa-chevron-right text-muted small"></i>
                       </div>
                     </div>
                   </a>
                 {{ else }}
                   <div class="mwf-empty">
-                    <i class="fas fa-film d-block mb-2"></i>
+                    <i aria-hidden="true" class="fas fa-film d-block mb-2"></i>
                     No movies yet — add some from the
                     <a href="/movies">search page</a>
                   </div>
@@ -275,13 +275,13 @@
                             >Watched on {{ formatFullDate .WatchDate }}</small
                           >
                         </div>
-                        <i class="fas fa-chevron-right text-muted small"></i>
+                        <i aria-hidden="true" class="fas fa-chevron-right text-muted small"></i>
                       </div>
                     </div>
                   </a>
                 {{ else }}
                   <div class="mwf-empty">
-                    <i class="fas fa-check-circle d-block mb-2"></i>
+                    <i aria-hidden="true" class="fas fa-check-circle d-block mb-2"></i>
                     Nothing watched yet
                   </div>
                 {{ end }}
@@ -307,7 +307,7 @@
 
           <div class="modal-footer">
             <a href="#" class="text-muted text-decoration-none">
-              <i class="fas fa-link me-2"></i>Copy Invite Link
+              <i aria-hidden="true" class="fas fa-link me-2"></i>Copy Invite Link
             </a>
           </div>
         </div>

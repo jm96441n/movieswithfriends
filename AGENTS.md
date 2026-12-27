@@ -151,7 +151,7 @@ import (
 - htmx for AJAX interactions (v1.9.9)
 - Bootstrap 5.3.2 for UI components
 - Event-driven architecture with custom events
-- Asset pipeline: custom Go tool for minification + fingerprinting
+- Asset pipeline: custom Go tool for minification + fingerprinting; third-party files live in `ui/static/vendor/` as released upstream, and only their `url()` references are rewritten
 
 ### Configuration
 

@@ -1,6 +1,19 @@
 {
   "assets": {
     "css/main.css": "css/main-9ca30a3f.css",
-    "js/main.js": "js/main-7b066d7c.js"
+    "js/main.js": "js/main-7b066d7c.js",
+    "vendor/bootstrap-5.3.2/LICENSE.txt": "vendor/bootstrap-5.3.2/LICENSE-fb0cf354.txt",
+    "vendor/bootstrap-5.3.2/css/bootstrap.min.css": "vendor/bootstrap-5.3.2/css/bootstrap.min-cd822b7f.css",
+    "vendor/bootstrap-5.3.2/js/bootstrap.min.js": "vendor/bootstrap-5.3.2/js/bootstrap.min-f63dfbdc.js",
+    "vendor/fontawesome-free-6.7.2/LICENSE.txt": "vendor/fontawesome-free-6.7.2/LICENSE-9b9d97c7.txt",
+    "vendor/fontawesome-free-6.7.2/css/fontawesome.min.css": "vendor/fontawesome-free-6.7.2/css/fontawesome.min-cea8bdd9.css",
+    "vendor/fontawesome-free-6.7.2/css/regular.min.css": "vendor/fontawesome-free-6.7.2/css/regular.min-73f0fe1f.css",
+    "vendor/fontawesome-free-6.7.2/css/solid.min.css": "vendor/fontawesome-free-6.7.2/css/solid.min-d34c6ab2.css",
+    "vendor/fontawesome-free-6.7.2/webfonts/fa-regular-400.ttf": "vendor/fontawesome-free-6.7.2/webfonts/fa-regular-400-262525e2.ttf",
+    "vendor/fontawesome-free-6.7.2/webfonts/fa-regular-400.woff2": "vendor/fontawesome-free-6.7.2/webfonts/fa-regular-400-89672701.woff2",
+    "vendor/fontawesome-free-6.7.2/webfonts/fa-solid-900.ttf": "vendor/fontawesome-free-6.7.2/webfonts/fa-solid-900-269f971c.ttf",
+    "vendor/fontawesome-free-6.7.2/webfonts/fa-solid-900.woff2": "vendor/fontawesome-free-6.7.2/webfonts/fa-solid-900-4a6591ab.woff2",
+    "vendor/popper-2.11.8/LICENSE.txt": "vendor/popper-2.11.8/LICENSE-a40e4e94.txt",
+    "vendor/popper-2.11.8/js/popper.min.js": "vendor/popper-2.11.8/js/popper.min-31032b08.js"
   }
 }

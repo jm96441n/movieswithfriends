@@ -3,11 +3,14 @@ package main
 import (
 	"crypto/md5"
 	"encoding/json"
+	"errors"
 	"fmt"
-	"io"
+	"io/fs"
 	"log"
 	"os"
+	"path"
 	"path/filepath"
+	"regexp"
 	"strings"
 
 	"github.com/tdewolff/minify/v2"
@@ -26,156 +29,160 @@ func main() {
 		log.Fatalf("failed to get working directory: %v", err)
 	}
 	uiPath := getUIPath(wd)
+
 	// Configuration - could be moved to flags or config file
-	sourceDir := filepath.Join(uiPath, "/static")
-	outputDir := filepath.Join(uiPath, "/dist")
+	if err := build(filepath.Join(uiPath, "static"), filepath.Join(uiPath, "dist")); err != nil {
+		log.Fatal(err)
+	}
+}
 
+// build writes a fingerprinted copy of every file in sourceDir to outputDir, along with a manifest.json that maps the
+// original names to the fingerprinted ones.
+func build(sourceDir, outputDir string) error {
 	// remove dist directory to ensure the only fingerprinted files are the one we need
-	err = os.RemoveAll(outputDir)
-	if err != nil {
-		log.Fatalf("Failed to remove dist directory: %v", err)
+	if err := os.RemoveAll(outputDir); err != nil {
+		return fmt.Errorf("failed to remove dist directory: %w", err)
 	}
 
-	manifestPath := filepath.Join(uiPath, "/dist/manifest.json")
-
-	manifest := AssetManifest{
-		Assets: make(map[string]string),
+	if err := os.MkdirAll(outputDir, 0o755); err != nil {
+		return fmt.Errorf("failed to create output directory: %w", err)
 	}
 
-	// Create output directory if it doesn't exist
-	if err := os.MkdirAll(outputDir, 0755); err != nil {
-		log.Fatalf("Failed to create output directory: %v", err)
-	}
-
-	// Walk through all files in source directory
-	err = filepath.Walk(sourceDir, func(path string, info os.FileInfo, err error) error {
+	// Stylesheets are built last because they refer to other assets by their fingerprinted names.
+	var files, stylesheets []string
+	err := filepath.WalkDir(sourceDir, func(path string, d fs.DirEntry, err error) error {
 		if err != nil {
 			return err
 		}
-
-		// Skip directories
-		if info.IsDir() {
+		if d.IsDir() {
 			return nil
 		}
 
-		// Get relative path
 		relPath, err := filepath.Rel(sourceDir, path)
 		if err != nil {
 			return fmt.Errorf("failed to get relative path: %w", err)
 		}
 
-		// Calculate file hash
-		hash, err := calculateFileHash(path)
-		if err != nil {
-			return fmt.Errorf("failed to calculate hash for %s: %w", path, err)
+		if filepath.Ext(path) == ".css" {
+			stylesheets = append(stylesheets, relPath)
+		} else {
+			files = append(files, relPath)
 		}
-
-		// Create fingerprinted filename
-		ext := filepath.Ext(relPath)
-		baseWithoutExt := strings.TrimSuffix(relPath, ext)
-		fingerprintedName := fmt.Sprintf("%s-%s%s", baseWithoutExt, hash[:8], ext)
-
-		// Create output path
-		outputPath := filepath.Join(outputDir, fingerprintedName)
-		outputDir := filepath.Dir(outputPath)
-
-		// Ensure output directory exists
-		if err := os.MkdirAll(outputDir, 0755); err != nil {
-			return fmt.Errorf("failed to create directory %s: %w", outputDir, err)
-		}
-
-		minified, err := minifySource(path)
-		if err != nil {
-			return fmt.Errorf("failed to minify source: %w", err)
-		}
-
-		// Copy file to output directory
-		if err := writeMinifiedFile(minified, outputPath); err != nil {
-			return fmt.Errorf("failed to write minified file: %w", err)
-		}
-
-		// Add to manifest
-		manifest.Assets[relPath] = fingerprintedName
-		log.Printf("Processed: %s -> %s", relPath, fingerprintedName)
-
 		return nil
 	})
 	if err != nil {
-		log.Fatalf("Failed to process assets: %v", err)
+		return fmt.Errorf("failed to list assets: %w", err)
 	}
 
-	// Write manifest file
-	manifestFile, err := os.Create(manifestPath)
+	manifest := AssetManifest{Assets: make(map[string]string)}
+	for _, relPath := range append(files, stylesheets...) {
+		fingerprintedName, err := buildAsset(sourceDir, outputDir, relPath, manifest.Assets)
+		if err != nil {
+			return fmt.Errorf("failed to process %s: %w", relPath, err)
+		}
+
+		manifest.Assets[relPath] = fingerprintedName
+		log.Printf("Processed: %s -> %s", relPath, fingerprintedName)
+	}
+
+	encoded, err := json.MarshalIndent(manifest, "", "  ")
 	if err != nil {
-		log.Fatalf("Failed to create manifest file: %v", err)
+		return fmt.Errorf("failed to encode manifest: %w", err)
 	}
-	defer manifestFile.Close()
 
-	encoder := json.NewEncoder(manifestFile)
-	encoder.SetIndent("", "  ")
-	if err := encoder.Encode(manifest); err != nil {
-		log.Fatalf("Failed to write manifest: %v", err)
+	manifestPath := filepath.Join(outputDir, "manifest.json")
+	if err := os.WriteFile(manifestPath, append(encoded, '\n'), 0o644); err != nil {
+		return fmt.Errorf("failed to write manifest: %w", err)
 	}
 
 	log.Printf("Asset manifest written to: %s", manifestPath)
+	return nil
 }
 
-func calculateFileHash(filePath string) (string, error) {
-	file, err := os.Open(filePath)
+// buildAsset writes one asset to outputDir and returns its fingerprinted name. built holds the assets written so far.
+func buildAsset(sourceDir, outputDir, relPath string, built map[string]string) (string, error) {
+	content, err := os.ReadFile(filepath.Join(sourceDir, relPath))
 	if err != nil {
 		return "", err
 	}
-	defer file.Close()
 
-	hash := md5.New()
-	if _, err := io.Copy(hash, file); err != nil {
+	if filepath.Ext(relPath) == ".css" {
+		content, err = rewriteURLs(content, relPath, built)
+		if err != nil {
+			return "", err
+		}
+	}
+
+	ext := filepath.Ext(relPath)
+	fingerprintedName := fmt.Sprintf("%s-%s%s", strings.TrimSuffix(relPath, ext), fingerprint(content), ext)
+
+	content, err = minifySource(relPath, content)
+	if err != nil {
+		return "", fmt.Errorf("failed to minify source: %w", err)
+	}
+
+	outputPath := filepath.Join(outputDir, fingerprintedName)
+	if err := os.MkdirAll(filepath.Dir(outputPath), 0o755); err != nil {
 		return "", err
 	}
 
-	return fmt.Sprintf("%x", hash.Sum(nil)), nil
+	return fingerprintedName, os.WriteFile(outputPath, content, 0o644)
 }
 
-func minifySource(src string) ([]byte, error) {
-	mediaType := "text/javascript"
-	if filepath.Ext(src) == ".css" {
-		mediaType = "text/css"
+func fingerprint(content []byte) string {
+	return fmt.Sprintf("%x", md5.Sum(content))[:8]
+}
+
+var cssURLRegex = regexp.MustCompile(`url\(\s*["']?([^"')]+)["']?\s*\)`)
+
+// rewriteURLs points the relative url() references of a stylesheet at the fingerprinted files.
+func rewriteURLs(source []byte, relPath string, built map[string]string) ([]byte, error) {
+	var missing []string
+
+	rewritten := cssURLRegex.ReplaceAllFunc(source, func(match []byte) []byte {
+		ref := string(cssURLRegex.FindSubmatch(match)[1])
+		if strings.HasPrefix(ref, "/") || strings.HasPrefix(ref, "#") || strings.Contains(ref, ":") {
+			return match
+		}
+
+		// A query or fragment is not part of the file name.
+		file, suffix := ref, ""
+		if i := strings.IndexAny(ref, "?#"); i >= 0 {
+			file, suffix = ref[:i], ref[i:]
+		}
+
+		fingerprintedName, ok := built[filepath.Join(filepath.Dir(relPath), file)]
+		if !ok {
+			missing = append(missing, ref)
+			return match
+		}
+
+		return fmt.Appendf(nil, `url("%s%s")`, path.Join(path.Dir(file), path.Base(fingerprintedName)), suffix)
+	})
+
+	if len(missing) > 0 {
+		return nil, fmt.Errorf("stylesheet refers to missing assets: %s", strings.Join(missing, ", "))
+	}
+	return rewritten, nil
+}
+
+// minifySource minifies our own scripts and stylesheets. Vendored .min files and other types, such as fonts, are kept
+// as they are.
+func minifySource(name string, source []byte) ([]byte, error) {
+	ext := filepath.Ext(name)
+	if strings.HasSuffix(strings.TrimSuffix(name, ext), ".min") {
+		return source, nil
 	}
 
 	m := minify.New()
-	m.AddFunc("text/javascript", js.Minify)
-	m.AddFunc("text/css", css.Minify)
+	m.AddFunc(".js", js.Minify)
+	m.AddFunc(".css", css.Minify)
 
-	source, err := os.Open(src)
-	if err != nil {
-		return nil, err
+	minified, err := m.Bytes(ext, source)
+	if errors.Is(err, minify.ErrNotExist) {
+		return source, nil
 	}
-	defer source.Close()
-
-	sourceCode, err := io.ReadAll(source)
-	if err != nil {
-		return nil, err
-	}
-
-	minified, err := m.Bytes(mediaType, sourceCode)
-	if err != nil {
-		return nil, err
-	}
-
-	return minified, nil
-}
-
-func writeMinifiedFile(src []byte, dst string) error {
-	destination, err := os.Create(dst)
-	if err != nil {
-		return err
-	}
-	defer destination.Close()
-
-	err = os.WriteFile(dst, src, 0755)
-	if err != nil {
-		return err
-	}
-	return nil
+	return minified, err
 }
 
 // recurse up the current path until you hit the root of the module which is where the migrations are stored

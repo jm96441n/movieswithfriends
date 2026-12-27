@@ -4,7 +4,7 @@
     <div class="container">
       <!-- Brand -->
       <a class="navbar-brand d-flex align-items-center gap-2" href="/">
-        <i class="fas fa-film text-primary"></i>
+        <i aria-hidden="true" class="fas fa-film text-primary"></i>
         <span class="fw-bold">MoviesWithFriends</span>
       </a>
 
@@ -18,7 +18,7 @@
               href="/movies"
               id="nav-search"
             >
-              <i class="fas fa-search me-1"></i>Search
+              <i aria-hidden="true" class="fas fa-search me-1"></i>Search
             </a>
           </li>
           <li class="nav-item dropdown">
@@ -27,18 +27,18 @@
               href="#"
               data-bs-toggle="dropdown"
             >
-              <i class="fas fa-users me-1"></i>Parties
+              <i aria-hidden="true" class="fas fa-users me-1"></i>Parties
             </a>
             <ul class="dropdown-menu">
               <li>
                 <a class="dropdown-item" href="/parties">
-                  <i class="fas fa-calendar-alt me-2"></i>My Parties
+                  <i aria-hidden="true" class="fas fa-calendar-alt me-2"></i>My Parties
                 </a>
               </li>
               <li><hr class="dropdown-divider" /></li>
               <li>
                 <a class="dropdown-item" href="/parties/new">
-                  <i class="fas fa-plus me-2"></i>Create New Party
+                  <i aria-hidden="true" class="fas fa-plus me-2"></i>Create New Party
                 </a>
               </li>
             </ul>
@@ -58,7 +58,7 @@
                 hx-target="#notifications-list"
                 hx-trigger="click"
               >
-                <i class="fas fa-bell fa-lg"></i>
+                <i aria-hidden="true" class="fas fa-bell fa-lg"></i>
                 <span
                   id="notification-badge"
                   hx-get="/notifications/count"
@@ -85,8 +85,8 @@
               data-bs-toggle="dropdown"
               id="user-nav-dropdown-btn"
             >
-              <i class="fas fa-user-circle" width="32" height="32" alt=""></i>
-              <i class="fas fa-chevron-down ms-2 small"></i>
+              <i aria-hidden="true" class="fas fa-user-circle" width="32" height="32" alt=""></i>
+              <i aria-hidden="true" class="fas fa-chevron-down ms-2 small"></i>
             </button>
             <ul class="dropdown-menu dropdown-menu-end">
               {{ if .IsAuthenticated }}
@@ -99,7 +99,7 @@
                 <li><hr class="dropdown-divider" /></li>
                 <li>
                   <a class="dropdown-item" href="/profile">
-                    <i class="fas fa-cog me-2"></i>Profile
+                    <i aria-hidden="true" class="fas fa-cog me-2"></i>Profile
                   </a>
                 </li>
                 <li><hr class="dropdown-divider" /></li>
@@ -110,19 +110,19 @@
                       class="dropdown-item text-danger"
                       type="submit"
                     >
-                      <i class="fas fa-sign-out-alt me-2"></i>Sign Out
+                      <i aria-hidden="true" class="fas fa-sign-out-alt me-2"></i>Sign Out
                     </button>
                   </form>
                 </li>
               {{ else }}
                 <li>
                   <a class="dropdown-item" href="/login">
-                    <i class="fas fa-sign-in-alt me-2"></i>Sign In
+                    <i aria-hidden="true" class="fas fa-sign-in-alt me-2"></i>Sign In
                   </a>
                 </li>
                 <li>
                   <a class="dropdown-item" href="/signup">
-                    <i class="fas fa-user-plus me-1"></i>Sign Up
+                    <i aria-hidden="true" class="fas fa-user-plus me-1"></i>Sign Up
                   </a>
                 </li>
               {{ end }}
