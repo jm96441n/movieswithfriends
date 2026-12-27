@@ -24,6 +24,7 @@ func TestCreateParty(t *testing.T) {
 		"testCreatePartyIsSuccessful": testCreatePartyIsSuccessful(ctx, connPool, page, port),
 		"testPartyPageShowsActivity":  testPartyPageShowsActivity(ctx, connPool, page, port),
 		"testPartyPageAccess":         testPartyPageAccess(ctx, connPool, page, port),
+		"testPickMovie":               testPickMovie(ctx, connPool, page, port),
 		"testAcceptInvitation":        testAcceptInvitation(ctx, connPool, page, port),
 		"testDeclineInvitation":       testDeclineInvitation(ctx, connPool, page, port),
 	}
@@ -226,6 +227,37 @@ func testPartyPageShowsActivity(ctx context.Context, testConn *pgxpool.Pool, pag
 		} {
 			helpers.Ok(t, asserter.Locator(activity.Filter(playwright.LocatorFilterOptions{HasText: text})).ToHaveCount(1), "expected event %q", text)
 		}
+	}
+}
+
+func testPickMovie(ctx context.Context, testConn *pgxpool.Pool, page playwright.Page, appPort string) func(*testing.T) {
+	return func(t *testing.T) {
+		helpers.Setup(ctx, t, testConn, page)
+		account := helpers.SeedAccountWithProfile(ctx, t, testConn, helpers.TestAccountInfo{Email: "buddy@santa.com", Password: "anotherpassword", FirstName: "Buddy", LastName: "TheElf"})
+		// The first movie, which the other member added, is watched.
+		_, partyID := helpers.SeedPartyWithUsersAndMovies(ctx, t, testConn, helpers.PartyConfig{
+			NumMembers: 1, NumMovies: 2, NumWatchedMovies: 1, CurrentAccount: account,
+		})
+		helpers.LoginAs(t, page, account)
+
+		_, err := page.Goto(fmt.Sprintf("http://localhost:%s/parties/%d", appPort, partyID))
+		helpers.Ok(t, err, "could not goto party page")
+
+		asserter := playwright.NewPlaywrightAssertions()
+		button := func(name string) playwright.Locator {
+			return page.GetByRole("button", playwright.PageGetByRoleOptions{Name: name})
+		}
+		pickedMovie := page.GetByRole("heading", playwright.PageGetByRoleOptions{Name: "Movie 1"})
+
+		helpers.Ok(t, button("Pick a Movie").Click(), "could not pick a movie")
+		helpers.Ok(t, asserter.Locator(pickedMovie).ToBeVisible(), "expected the unwatched movie to be picked")
+
+		// The page still offers to pick another movie after the last one was watched.
+		_, err = testConn.Exec(ctx, `UPDATE party_movies SET watch_status = 'watched', watch_date = now() WHERE id_party = $1`, partyID)
+		helpers.Ok(t, err, "failed to watch the movie")
+		helpers.Ok(t, button("Pick Another").Click(), "could not pick another movie")
+		helpers.Ok(t, asserter.Locator(page.GetByRole("alert").Filter(playwright.LocatorFilterOptions{HasText: "There are no unwatched movies left to pick from."})).ToBeVisible(), "expected a message")
+		helpers.Ok(t, asserter.Locator(page.GetByText("Nothing to Pick From")).ToBeVisible(), "expected the party page")
 	}
 }
 

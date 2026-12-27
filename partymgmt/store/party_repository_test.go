@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"sync"
 	"testing"
 	"time"
 
@@ -294,4 +295,187 @@ func TestGetRecentActivity(t *testing.T) {
 			testhelpers.Equals(t, want[:min(limit, len(want))], got)
 		})
 	}
+}
+
+func TestSelectMovieForParty(t *testing.T) {
+	t.Parallel()
+
+	ctx := context.Background()
+	schemaName := baseSchemaName + "_select_movie_for_party_schema"
+	connPool := testhelpers.SetupConnPool(ctx, t, schemaName)
+	t.Cleanup(func() { testhelpers.CleanupAndResetDB(ctx, t, connPool, schemaName) })
+	repo := store.NewPartyRepository(connPool)
+	ann, bob := seedProfile(ctx, t, connPool), seedProfile(ctx, t, connPool)
+
+	const unwatched, selected, watched = store.WatchStatusUnwatched, store.WatchStatusSelected, store.WatchStatusWatched
+	type movie struct {
+		addedBy int
+		status  store.WatchStatusEnum
+	}
+
+	tests := map[string]struct {
+		movies []movie
+		// wantPicks are the indexes of the movies that can be picked.
+		wantPicks []int
+	}{
+		"no movies":                              {},
+		"nothing unwatched":                      {movies: []movie{{ann, watched}, {bob, watched}}},
+		"one member watched all of theirs":       {movies: []movie{{ann, watched}, {ann, watched}, {bob, unwatched}}, wantPicks: []int{2}},
+		"only the selected movie is left":        {movies: []movie{{ann, selected}, {bob, watched}}, wantPicks: []int{0}},
+		"the selected movie is not picked again": {movies: []movie{{ann, selected}, {ann, unwatched}, {bob, watched}}, wantPicks: []int{1}},
+		"the selected one was the member's last": {movies: []movie{{ann, selected}, {bob, unwatched}}, wantPicks: []int{1}},
+		"several members":                        {movies: []movie{{ann, unwatched}, {ann, unwatched}, {bob, unwatched}}, wantPicks: []int{0, 1, 2}},
+		"several selected movies become one":     {movies: []movie{{ann, selected}, {bob, selected}}, wantPicks: []int{0, 1}},
+	}
+
+	n := 0
+	for name, tc := range tests {
+		t.Run(name, func(t *testing.T) {
+			picked := map[int]bool{}
+			// Enough rounds to see every possible pick.
+			for range 40 {
+				n++
+				idParty := seedParty(ctx, t, connPool, "test-party", fmt.Sprintf("p%d", n))
+				want := map[int]store.WatchStatusEnum{}
+				ids := make([]int, len(tc.movies))
+				for i, m := range tc.movies {
+					ids[i] = seedPartyMovie(ctx, t, connPool, idParty, m.addedBy, m.status)
+					want[ids[i]] = m.status
+				}
+
+				err := repo.SelectMovieForParty(ctx, idParty)
+				got := getMovieStatuses(ctx, t, connPool, idParty)
+				if len(tc.wantPicks) == 0 {
+					testhelpers.Assert(t, errors.Is(err, store.ErrNoMovieToPick), "expected %v, got %v", store.ErrNoMovieToPick, err)
+					testhelpers.Equals(t, want, got)
+					continue
+				}
+				testhelpers.Ok(t, err, "failed to select movie")
+
+				// Exactly one movie is selected, and the others are unwatched unless they were watched.
+				for i, m := range tc.movies {
+					if m.status == selected {
+						want[ids[i]] = unwatched
+					}
+					if got[ids[i]] == selected {
+						picked[i] = true
+						want[ids[i]] = selected
+					}
+				}
+				testhelpers.Equals(t, want, got)
+				testhelpers.Equals(t, 1, countStatus(got, selected))
+			}
+
+			want := map[int]bool{}
+			for _, i := range tc.wantPicks {
+				want[i] = true
+			}
+			testhelpers.Equals(t, want, picked)
+		})
+	}
+
+	t.Run("members have equal chances", func(t *testing.T) {
+		idParty := seedParty(ctx, t, connPool, "test-party", "fair")
+		for range 19 {
+			seedPartyMovie(ctx, t, connPool, idParty, ann, unwatched)
+		}
+		idBobs := seedPartyMovie(ctx, t, connPool, idParty, bob, unwatched)
+
+		bobs := 0
+		for range 200 {
+			_, err := connPool.Exec(ctx, "update party_movies set watch_status = 'unwatched' where id_party = $1", idParty)
+			testhelpers.Ok(t, err, "failed to reset movies")
+			testhelpers.Ok(t, repo.SelectMovieForParty(ctx, idParty), "failed to select movie")
+			if getMovieStatuses(ctx, t, connPool, idParty)[idBobs] == selected {
+				bobs++
+			}
+		}
+		// About 100 are expected, but only 10 if every movie had the same chance.
+		testhelpers.Assert(t, bobs > 50 && bobs < 150, "expected about 100 of 200 picks to be Bob's, got %d", bobs)
+	})
+}
+
+func TestSelectMovieForParty_Concurrent(t *testing.T) {
+	t.Parallel()
+
+	ctx := context.Background()
+	schemaName := baseSchemaName + "_select_movie_concurrently_schema"
+	connPool := testhelpers.SetupConnPool(ctx, t, schemaName)
+	t.Cleanup(func() { testhelpers.CleanupAndResetDB(ctx, t, connPool, schemaName) })
+	repo := store.NewPartyRepository(connPool)
+	idMember := seedProfile(ctx, t, connPool)
+
+	for round := range 30 {
+		idParty := seedParty(ctx, t, connPool, "test-party", fmt.Sprintf("p%d", round))
+		want := map[int]store.WatchStatusEnum{}
+		var toWatch []int
+		for i := range 8 {
+			id := seedPartyMovie(ctx, t, connPool, idParty, idMember, store.WatchStatusUnwatched)
+			want[id] = store.WatchStatusUnwatched
+			if i < 4 {
+				toWatch = append(toWatch, id)
+				want[id] = store.WatchStatusWatched
+			}
+		}
+
+		var wg sync.WaitGroup
+		errs := make(chan error, 2*len(toWatch))
+		for _, idMovie := range toWatch {
+			wg.Go(func() { errs <- repo.SelectMovieForParty(ctx, idParty) })
+			wg.Go(func() { errs <- repo.MarkPartyMovieAsWatched(ctx, idParty, idMovie) })
+		}
+		wg.Wait()
+		close(errs)
+		for err := range errs {
+			testhelpers.Ok(t, err, "failed to pick or watch a movie")
+		}
+
+		// Watched movies stay watched. The last pick may have been one of them, so there can be no selected movie.
+		got := getMovieStatuses(ctx, t, connPool, idParty)
+		testhelpers.Assert(t, countStatus(got, store.WatchStatusSelected) <= 1, "expected at most one selected movie, got %v", got)
+		for id, status := range got {
+			if status == store.WatchStatusSelected && want[id] == store.WatchStatusUnwatched {
+				want[id] = status
+			}
+		}
+		testhelpers.Equals(t, want, got)
+	}
+}
+
+func seedPartyMovie(ctx context.Context, t *testing.T, conn *pgxpool.Pool, idParty, idAddedBy int, status store.WatchStatusEnum) int {
+	t.Helper()
+	var idMovie int
+	err := conn.QueryRow(ctx, "insert into movies (title, poster_url, tmdb_id, overview, tagline) values ('Heat', '', 1, '', '') returning id_movie").Scan(&idMovie)
+	testhelpers.Ok(t, err, "failed to insert movie")
+	_, err = conn.Exec(ctx, "insert into party_movies (id_party, id_movie, id_added_by, watch_status) values ($1, $2, $3, $4)", idParty, idMovie, idAddedBy, status)
+	testhelpers.Ok(t, err, "failed to add movie to party")
+	return idMovie
+}
+
+func getMovieStatuses(ctx context.Context, t *testing.T, conn *pgxpool.Pool, idParty int) map[int]store.WatchStatusEnum {
+	t.Helper()
+	statuses := map[int]store.WatchStatusEnum{}
+	rows, err := conn.Query(ctx, "select id_movie, watch_status from party_movies where id_party = $1", idParty)
+	testhelpers.Ok(t, err, "failed to get movies")
+	defer rows.Close()
+	for rows.Next() {
+		var (
+			id     int
+			status store.WatchStatusEnum
+		)
+		testhelpers.Ok(t, rows.Scan(&id, &status), "failed to scan movie")
+		statuses[id] = status
+	}
+	testhelpers.Ok(t, rows.Err(), "failed to read movies")
+	return statuses
+}
+
+func countStatus(statuses map[int]store.WatchStatusEnum, status store.WatchStatusEnum) int {
+	n := 0
+	for _, s := range statuses {
+		if s == status {
+			n++
+		}
+	}
+	return n
 }

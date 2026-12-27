@@ -252,63 +252,86 @@ func (p PartyRepository) MarkPartyMovieAsWatched(ctx context.Context, idParty, i
 	ctx, span, _ := metrics.SpanFromContext(ctx, "PartyRepository.MarkPartyMovieAsWatched")
 	defer span.End()
 	curTime := time.Now().UTC()
-	return p.updatePartyMovieStatus(ctx, idParty, idMovie, WatchStatusWatched, &curTime)
+	return p.RunInTransaction(ctx, func(ctx context.Context, tx PartyRepository) error {
+		// Otherwise a concurrent pick could select the movie again after it was watched.
+		err := tx.lockParty(ctx, idParty)
+		if err != nil {
+			return err
+		}
+		return tx.updatePartyMovieStatus(ctx, idParty, idMovie, WatchStatusWatched, &curTime)
+	})
 }
 
-const setCurrentSelectMoviesToUnwatched = `
-UPDATE party_movies
-SET watch_status = 'unwatched'
-WHERE id_party = $1 AND watch_status = 'selected';
-`
+// NO KEY still allows movies and members to be added in the meantime.
+const lockPartyQuery = `SELECT 1 FROM parties WHERE id_party = $1 FOR NO KEY UPDATE`
 
+// lockParty makes other transactions that change the watch status of the party's movies wait until this one is done.
+// It has to be a statement of its own, so that the next one sees what the previous holder of the lock committed.
+func (p PartyRepository) lockParty(ctx context.Context, idParty int) error {
+	ctx, span, _ := metrics.SpanFromContext(ctx, "PartyRepository.lockParty")
+	defer span.End()
+	tag, err := p.getQuerier(ctx).Exec(ctx, lockPartyQuery, idParty)
+	if err != nil {
+		return err
+	}
+	if tag.RowsAffected() == 0 {
+		return ErrNoRecord
+	}
+	return nil
+}
+
+// The member is picked first, so that adding many movies does not improve anyone's chances. The selected movie is only
+// a candidate when nothing else is left. Movies without a member are not shown on the party page, so they are skipped.
 const selectMovieForPartyQuery = `
-WITH party_members_for_selection AS (
-  select distinct(id_added_by) as id_member
-  from party_movies
-  where id_party = $1
-), selected_member_id AS (
-  select id_member 
-  from party_members_for_selection
-  order by random()
-  limit 1
-), selected_movie AS (
-  select id_movie 
-  from party_movies 
-  where id_party = $1 
-  and id_added_by = (select id_member from selected_member_id) 
-  AND watch_status = 'unwatched'
-  order by random()
-  limit 1
+WITH open_movies AS (
+  SELECT id_movie, id_added_by, watch_status
+  FROM party_movies
+  WHERE id_party = $1
+  AND watch_status <> 'watched'
+  AND id_added_by IS NOT NULL
+), candidates AS (
+  SELECT id_movie, id_added_by
+  FROM open_movies
+  WHERE watch_status = 'unwatched'
+  OR NOT EXISTS (SELECT 1 FROM open_movies WHERE watch_status = 'unwatched')
+), picked_member AS (
+  SELECT id_added_by
+  FROM (SELECT DISTINCT id_added_by FROM candidates) members
+  ORDER BY random()
+  LIMIT 1
+), picked_movie AS (
+  SELECT id_movie
+  FROM candidates
+  WHERE id_added_by = (SELECT id_added_by FROM picked_member)
+  ORDER BY random()
+  LIMIT 1
 )
 UPDATE party_movies
-SET watch_status = 'selected'
-WHERE id_movie = (select id_movie from selected_movie)
-AND id_party = $1
-RETURNING id_movie;
+SET watch_status = (CASE WHEN party_movies.id_movie = picked_movie.id_movie THEN 'selected' ELSE 'unwatched' END)::watch_status
+FROM picked_movie
+WHERE party_movies.id_party = $1
+AND (party_movies.id_movie = picked_movie.id_movie OR party_movies.watch_status = 'selected');
 `
 
+// SelectMovieForParty replaces the selected movie of the party with a random unwatched one. It returns ErrNoMovieToPick
+// and changes nothing when every movie was watched.
 func (p PartyRepository) SelectMovieForParty(ctx context.Context, idParty int) error {
 	ctx, span, _ := metrics.SpanFromContext(ctx, "PartyRepository.SelectMovieForParty")
 	defer span.End()
-	tx, err := p.db.Begin(ctx)
-	if err != nil {
-		return err
-	}
-
-	defer tx.Rollback(ctx)
-
-	_, err = tx.Exec(ctx, setCurrentSelectMoviesToUnwatched, idParty)
-	if err != nil {
-		return err
-	}
-
-	var selectedMovieID int
-	err = tx.QueryRow(ctx, selectMovieForPartyQuery, idParty).Scan(&selectedMovieID)
-	if err != nil {
-		return err
-	}
-
-	return tx.Commit(ctx)
+	return p.RunInTransaction(ctx, func(ctx context.Context, tx PartyRepository) error {
+		err := tx.lockParty(ctx, idParty)
+		if err != nil {
+			return err
+		}
+		tag, err := tx.getQuerier(ctx).Exec(ctx, selectMovieForPartyQuery, idParty)
+		if err != nil {
+			return err
+		}
+		if tag.RowsAffected() == 0 {
+			return ErrNoMovieToPick
+		}
+		return nil
+	})
 }
 
 const updateWatchStatusQuery = `
@@ -320,7 +343,7 @@ const updateWatchStatusQuery = `
 func (p PartyRepository) updatePartyMovieStatus(ctx context.Context, idParty, idMovie int, status WatchStatusEnum, watchDate *time.Time) error {
 	ctx, span, _ := metrics.SpanFromContext(ctx, "PartyRepository.updatePartyMovieStatus")
 	defer span.End()
-	tag, err := p.db.Exec(ctx, updateWatchStatusQuery, status, idParty, idMovie, watchDate)
+	tag, err := p.getQuerier(ctx).Exec(ctx, updateWatchStatusQuery, status, idParty, idMovie, watchDate)
 	if err != nil {
 		return err
 	}

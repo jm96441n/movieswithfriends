@@ -160,12 +160,21 @@ func (h *Handlers) selectMovieForParty(w http.ResponseWriter, r *http.Request, p
 	ctx := r.Context()
 	logger := h.logger.With("handler", "selectMovieForParty")
 
+	partyPath := fmt.Sprintf("/parties/%d", party.idParty())
+
 	err := h.partiesRepository.SelectMovieForParty(ctx, party.idParty())
+	if errors.Is(err, store.ErrNoMovieToPick) {
+		// The page only offers to pick a movie when there is one, but it may be outdated.
+		logger.InfoContext(ctx, "no movie to pick", slog.Int("party_id", party.idParty()))
+		h.flashMessager.SetErrorFlashMessage(w, r, "There are no unwatched movies left to pick from. Add some movies first.")
+		redirect(w, r, partyPath)
+		return
+	}
 	if err != nil {
 		logger.ErrorContext(ctx, "failed to select movie for party", slog.Any("error", err))
 		h.renderer.ServerError(w, r, err)
 		return
 	}
 
-	http.Redirect(w, r, fmt.Sprintf("/parties/%d", party.idParty()), http.StatusSeeOther)
+	redirect(w, r, partyPath)
 }

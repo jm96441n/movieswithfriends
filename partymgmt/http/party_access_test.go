@@ -210,6 +210,28 @@ func TestPartyRoutes_Access(t *testing.T) {
 		testhelpers.Equals(t, other.idSelected, selected)
 	})
 
+	t.Run("picking a movie when all are watched shows a message", func(t *testing.T) {
+		f := seedPartyFixture(ctx, t, connPool)
+		_, err := connPool.Exec(ctx, "update party_movies set watch_status = 'watched' where id_party = $1", f.idParty)
+		testhelpers.Ok(t, err, "failed to watch movies")
+		before := databaseState(ctx, t, connPool)
+		partyPath := fmt.Sprintf("/parties/%d", f.idParty)
+
+		for _, htmx := range []bool{false, true} {
+			app.flash.errors = nil
+			rec := app.send(f.idMember, http.MethodPost, partyPath+"/movies", nil, htmx)
+			if htmx {
+				testhelpers.Equals(t, http.StatusOK, rec.Code)
+				testhelpers.Equals(t, partyPath, rec.Header().Get("HX-Redirect"))
+			} else {
+				testhelpers.Equals(t, http.StatusSeeOther, rec.Code)
+				testhelpers.Equals(t, partyPath, rec.Header().Get("Location"))
+			}
+			testhelpers.Equals(t, []string{"There are no unwatched movies left to pick from. Add some movies first."}, app.flash.errors)
+		}
+		testhelpers.Equals(t, before, databaseState(ctx, t, connPool))
+	})
+
 	t.Run("a movie is added to every party of the member", func(t *testing.T) {
 		f, second := seedPartyFixture(ctx, t, connPool), seedPartyFixture(ctx, t, connPool)
 		testhelpers.Ok(t, store.NewPartyRepository(connPool).CreatePartyMember(ctx, f.idMember, second.idParty), "failed to add member")
@@ -258,6 +280,7 @@ func TestPartyRoutes_DatabaseFailureIsNotReportedAsNotFound(t *testing.T) {
 type partyApp struct {
 	handlerFor       func(idWatcher int) http.Handler
 	tmdbMovieLookups *atomic.Int64
+	flash            *recordingFlash
 }
 
 func newPartyApp(t *testing.T, conn *pgxpool.Pool) partyApp {
@@ -281,13 +304,15 @@ func newPartyApp(t *testing.T, conn *pgxpool.Pool) partyApp {
 	testhelpers.Ok(t, err, "failed to create TMDB client")
 
 	partyRepo := store.NewPartyRepository(conn)
+	flash := &recordingFlash{}
 	return partyApp{
+		flash:            flash,
 		tmdbMovieLookups: lookups,
 		handlerFor: func(idWatcher int) http.Handler {
 			handlers := partymgmthttp.NewHandlers(partymgmthttp.Config{
 				Renderer:      renderer,
 				Logger:        logger,
-				FlashMessager: &recordingFlash{},
+				FlashMessager: flash,
 				SessionStore:  fixedSession{idProfile: idWatcher},
 				NewBaseTemplateData: func(*http.Request, http.ResponseWriter, string) web.BaseTemplateData {
 					return web.BaseTemplateData{IsAuthenticated: true}
