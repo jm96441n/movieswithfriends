@@ -1,16 +1,26 @@
 package http_test
 
 import (
+	"context"
 	"errors"
 	"log/slog"
 	"net/http"
 	"net/http/httptest"
 	"testing"
+	"time"
 
 	identityaccesshttp "github.com/jm96441n/movieswithfriends/identityaccess/http"
 	partymgmthttp "github.com/jm96441n/movieswithfriends/partymgmt/http"
 	"github.com/jm96441n/movieswithfriends/web"
 )
+
+// failingRevoker counts the sessions it fails to revoke.
+type failingRevoker struct{ calls int }
+
+func (f *failingRevoker) RevokeSession(context.Context, *slog.Logger, string, time.Time) error {
+	f.calls++
+	return errors.New("database unavailable")
+}
 
 func TestHandlers_SessionWithoutProfile(t *testing.T) {
 	t.Parallel()
@@ -19,26 +29,20 @@ func TestHandlers_SessionWithoutProfile(t *testing.T) {
 	cookieStore := web.NewCookieStore([]byte("test-key"))
 	accessor := web.NewSessionAccessor(cookieStore, logger)
 
-	handlers := partymgmthttp.NewHandlers(partymgmthttp.Config{
-		Logger:        logger,
-		FlashMessager: web.NewFlashMessager(logger, cookieStore),
-		SessionStore:  identityaccesshttp.NewSessionStore(accessor, nil, logger),
-	})
-
 	tests := map[string]struct {
-		handler      http.HandlerFunc
+		handler      func(*partymgmthttp.Handlers) http.HandlerFunc
 		htmx         bool
 		wantStatus   int
 		wantLocation string
 		wantHXHeader string
 	}{
 		"browser request is redirected": {
-			handler:      handlers.PartiesIndexHandler,
+			handler:      func(h *partymgmthttp.Handlers) http.HandlerFunc { return h.PartiesIndexHandler },
 			wantStatus:   http.StatusSeeOther,
 			wantLocation: "/login",
 		},
 		"htmx request makes the whole page navigate": {
-			handler:      handlers.GetUnreadNotificationCountHandler,
+			handler:      func(h *partymgmthttp.Handlers) http.HandlerFunc { return h.GetUnreadNotificationCountHandler },
 			htmx:         true,
 			wantStatus:   http.StatusOK,
 			wantHXHeader: "/login",
@@ -56,12 +60,25 @@ func TestHandlers_SessionWithoutProfile(t *testing.T) {
 				t.Fatalf("failed to create session: %v", err)
 			}
 			session.Values["accountID"] = 1
+			session.Values["sessionID"] = "without-profile"
 			if tc.htmx {
 				req.Header.Set("HX-Request", "true")
 			}
 
+			// The user must be able to log in again even if the session cannot be revoked.
+			revoker := &failingRevoker{}
+			handlers := partymgmthttp.NewHandlers(partymgmthttp.Config{
+				Logger:        logger,
+				FlashMessager: web.NewFlashMessager(logger, cookieStore),
+				SessionStore:  identityaccesshttp.NewSessionStore(accessor, revoker, logger),
+			})
+
 			rec := httptest.NewRecorder()
-			tc.handler(rec, req)
+			tc.handler(handlers)(rec, req)
+
+			if revoker.calls != 1 {
+				t.Errorf("expected 1 attempt to revoke the session, got %d", revoker.calls)
+			}
 
 			if rec.Code != tc.wantStatus {
 				t.Errorf("expected status %d, got %d", tc.wantStatus, rec.Code)

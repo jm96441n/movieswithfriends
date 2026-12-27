@@ -103,9 +103,10 @@ func assertOnlyFlash(t *testing.T, rec *httptest.ResponseRecorder, flashKey, wan
 	}
 }
 
-// fakeRevoker remembers when each revocation expires, or fails with err.
+// fakeRevoker counts its calls and remembers when each revocation expires, or fails with err.
 type fakeRevoker struct {
 	mu       sync.Mutex
+	calls    int
 	expiries map[string]time.Time
 	err      error
 }
@@ -114,6 +115,7 @@ func (f *fakeRevoker) RevokeSession(_ context.Context, _ *slog.Logger, sessionID
 	f.mu.Lock()
 	defer f.mu.Unlock()
 
+	f.calls++
 	if f.err != nil {
 		return f.err
 	}
@@ -191,12 +193,10 @@ func TestLogoutHandler_RevocationFails(t *testing.T) {
 func TestProfileHandlers_SessionWithoutProfile(t *testing.T) {
 	t.Parallel()
 
-	handlers, accessor := newSessionHandlers(&fakeRevoker{err: errors.New("database unavailable")})
-
-	tests := map[string]http.HandlerFunc{
-		"show":      handlers.ProfileShowHandler,
-		"edit page": handlers.ProfileEditPageHandler,
-		"edit":      handlers.ProfileEditHandler,
+	tests := map[string]func(*identityaccesshttp.Handlers) http.HandlerFunc{
+		"show":      func(h *identityaccesshttp.Handlers) http.HandlerFunc { return h.ProfileShowHandler },
+		"edit page": func(h *identityaccesshttp.Handlers) http.HandlerFunc { return h.ProfileEditPageHandler },
+		"edit":      func(h *identityaccesshttp.Handlers) http.HandlerFunc { return h.ProfileEditHandler },
 	}
 
 	for name, handler := range tests {
@@ -207,9 +207,15 @@ func TestProfileHandlers_SessionWithoutProfile(t *testing.T) {
 			session, err := web.NewCookieStore([]byte("test-key")).Get(req, sessionCookieName)
 			testhelpers.Ok(t, err, "failed to create session")
 			session.Values["accountID"] = 1
+			session.Values["sessionID"] = "without-profile"
 
+			// The user must be able to log in again even if the session cannot be revoked.
+			revoker := &fakeRevoker{err: errors.New("database unavailable")}
+			handlers, accessor := newSessionHandlers(revoker)
 			rec := httptest.NewRecorder()
-			handler(rec, req)
+			handler(handlers)(rec, req)
+
+			testhelpers.Equals(t, 1, revoker.calls)
 
 			assertLoginRedirect(t, rec, web.FlashErrorKey, loadProfileErrMsg)
 			assertLoggedOut(t, accessor, rec)

@@ -113,8 +113,8 @@ func (a *AuthMiddlewares) AuthenticateMiddleware() func(http.HandlerFunc) http.H
 	}
 }
 
-// continueLoggedOut clears a session that is not valid and serves the request unauthenticated. AuthenticateMiddleware also wraps /login, so
-// redirecting there could loop: AuthenticatedMiddleware redirects the routes that need a login.
+// continueLoggedOut clears a session that is not valid and serves the request unauthenticated. AuthenticateMiddleware also
+// wraps /login, so redirecting there could loop: AuthenticatedMiddleware redirects the routes that need a login.
 func (a *AuthMiddlewares) continueLoggedOut(w http.ResponseWriter, req *http.Request, next http.HandlerFunc) {
 	if err := a.sessionStore.ClearSession(w, req); err != nil {
 		a.logger.ErrorContext(req.Context(), "failed to clear session", slog.Any("error", err))

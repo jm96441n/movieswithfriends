@@ -2,6 +2,7 @@ package http_test
 
 import (
 	"context"
+	"errors"
 	"log/slog"
 	"net/http"
 	"net/http/httptest"
@@ -306,6 +307,34 @@ func TestSessionVersion(t *testing.T) {
 				testhelpers.Ok(t, session.Save(req, rec), "failed to save session")
 				return followUpRequest(http.MethodGet, target, rec)
 			})
+		},
+		"session without a profile ID is cleared when revoking it fails": func(t *testing.T) {
+			t.Parallel()
+
+			env.createProfile(t, "revokefailure@example.com")
+			login := env.login(t, "revokefailure@example.com")
+			req := followUpRequest(http.MethodGet, "/login", login)
+			session, err := web.NewCookieStore([]byte("test-key")).Get(req, sessionCookieName)
+			testhelpers.Ok(t, err, "failed to read session")
+			delete(session.Values, "profileID")
+
+			revoker := &fakeRevoker{err: errors.New("database unavailable")}
+			failing := &sessionVersionEnv{middleware: identityaccesshttp.NewAuthMiddlewares(
+				slog.New(slog.DiscardHandler),
+				newTestSessionStore(env.accessor, revoker),
+				&identityaccess.Authenticator{ProfileRepository: store.NewProfileRepository(connPool)},
+				serverErrorRenderer{},
+				env.profileSvc,
+				nil,
+			)}
+
+			rec, called, authenticated := failing.visit(req, false)
+			testhelpers.Equals(t, 1, revoker.calls)
+			if !called || authenticated {
+				t.Errorf("expected the page to be served logged out, got called %v and authenticated %v", called, authenticated)
+			}
+			testhelpers.Equals(t, http.StatusOK, rec.Code)
+			assertLoggedOut(t, env.accessor, rec)
 		},
 		"failure to load the profile is a server error": func(t *testing.T) {
 			t.Parallel()
