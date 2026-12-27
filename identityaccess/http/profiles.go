@@ -129,6 +129,10 @@ func (h *Handlers) ProfileEditHandler(w http.ResponseWriter, r *http.Request) {
 				**password = true
 			}
 
+			if editErr.NewPasswordMatchError != nil {
+				*templateData.HasPasswordMatchError = true
+			}
+
 			if editErr.FirstNameError != nil {
 				**firstName = true
 			}

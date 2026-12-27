@@ -76,27 +76,13 @@
               <h2 class="h5 mb-4">Change Password</h2>
               <!-- Password Fields -->
               <div class="mb-3">
-                <label for="currentPassword" class="form-label"
-                  >Current Password</label
-                >
-                <input
-                  type="password"
-                  class="form-control password-field"
-                  id="currentPassword"
-                  name="currentPassword"
-                />
-                <div class="invalid-feedback">
-                  Required when changing password
-                </div>
-              </div>
-
-              <div class="mb-3">
                 <label for="newPassword" class="form-label">New Password</label>
                 <input
                   type="password"
                   class="form-control password-field"
                   id="newPassword"
                   name="newPassword"
+                  autocomplete="new-password"
                 />
                 <div class="invalid-feedback">
                   Required when changing password
@@ -109,12 +95,30 @@
                 >
                 <input
                   type="password"
-                  class="form-control password-field"
+                  class="form-control password-field {{ isInvalidClass .HasPasswordMatchError }}"
                   id="confirmPassword"
                   name="confirmPassword"
+                  autocomplete="new-password"
                 />
-                <div class="invalid-feedback">
-                  Required when changing password
+                <div class="invalid-feedback">Passwords do not match</div>
+              </div>
+              <hr class="my-4" />
+
+              <div class="mb-4">
+                <label for="currentPassword" class="form-label"
+                  >Current Password</label
+                >
+                <input
+                  type="password"
+                  class="form-control password-field {{ isInvalidClass .HasPasswordError }}"
+                  id="currentPassword"
+                  name="currentPassword"
+                  autocomplete="current-password"
+                  aria-describedby="currentPasswordHelp"
+                />
+                <div class="invalid-feedback">Current password is incorrect</div>
+                <div id="currentPasswordHelp" class="form-text">
+                  Required to change your email address or password
                 </div>
               </div>
               <!-- Action Buttons -->

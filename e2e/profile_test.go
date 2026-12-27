@@ -165,6 +165,7 @@ func testCanEditProfile(ctx context.Context, testConn *pgxpool.Pool, page playwr
 
 		// fill in email field
 		helpers.FillInField(t, helpers.FormField{Value: newEmail, Label: "Email Address"}, page)
+		helpers.FillInField(t, helpers.FormField{Value: "anotherpassword", Label: "Current Password"}, page)
 
 		// persist changes
 		helpers.Ok(t, page.Locator("button:has-text('Save Changes')").Click(), "Could not click the 'Save Changes' button")

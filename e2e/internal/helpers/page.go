@@ -51,7 +51,8 @@ func LoginAs(t *testing.T, page playwright.Page, info TestAccountInfo) {
 			Domain:   playwright.String("localhost"),
 			Value:    value,
 			Path:     playwright.String("/"),
-			SameSite: playwright.SameSiteAttributeNone,
+			SameSite: playwright.SameSiteAttributeLax,
+			HttpOnly: playwright.Bool(true),
 			Secure:   playwright.Bool(true),
 		},
 	})

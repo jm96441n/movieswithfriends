@@ -9,17 +9,18 @@ import (
 )
 
 type ProfilesTemplateData struct {
-	Profile           *identityaccess.Profile
-	WatchedMovies     []partymgmt.PartyMovie
-	Parties           []partymgmt.Party
-	InvitedParties    []partymgmt.Party
-	CurrentUserID     int
-	NumPages          int
-	CurPage           int
-	HasEmailError     *bool
-	HasPasswordError  *bool
-	HasFirstNameError *bool
-	HasLastNameError  *bool
+	Profile               *identityaccess.Profile
+	WatchedMovies         []partymgmt.PartyMovie
+	Parties               []partymgmt.Party
+	InvitedParties        []partymgmt.Party
+	CurrentUserID         int
+	NumPages              int
+	CurPage               int
+	HasEmailError         *bool
+	HasPasswordError      *bool
+	HasFirstNameError     *bool
+	HasLastNameError      *bool
+	HasPasswordMatchError *bool
 	web.BaseTemplateData
 }
 
@@ -34,6 +35,7 @@ func (s *ProfilesTemplateData) InitHasErrorFields() {
 	s.HasPasswordError = new(bool)
 	s.HasFirstNameError = new(bool)
 	s.HasLastNameError = new(bool)
+	s.HasPasswordMatchError = new(bool)
 }
 
 func (s *ProfilesTemplateData) SetProfile(profile *identityaccess.Profile) {

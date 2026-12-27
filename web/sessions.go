@@ -31,6 +31,16 @@ var (
 	ErrFailedToGetAccountIDFromSession = errors.New("failed to get accountl id from session")
 )
 
+// NewCookieStore returns the store backing the session cookie. The cookie is hidden from JavaScript and is not sent on
+// cross-site form submissions.
+func NewCookieStore(sessionKey []byte) *sessions.CookieStore {
+	store := sessions.NewCookieStore(sessionKey)
+	store.Options.HttpOnly = true
+	store.Options.SameSite = http.SameSiteLaxMode
+
+	return store
+}
+
 func NewSessionAccessor(sessionStore *sessions.CookieStore, logger *slog.Logger) *SessionAccessor {
 	return &SessionAccessor{
 		sessionStore: sessionStore,

@@ -17,7 +17,6 @@ import (
 	"time"
 
 	"github.com/exaring/otelpgx"
-	"github.com/gorilla/sessions"
 	"github.com/jackc/pgx/v5/pgxpool"
 	_ "github.com/jackc/pgx/v5/stdlib"
 	"github.com/pressly/goose/v3"
@@ -175,7 +174,7 @@ func main() {
 		sessionKey = []byte(sessionKeyVar)
 	}
 
-	cookieStore := sessions.NewCookieStore(sessionKey)
+	cookieStore := web.NewCookieStore(sessionKey)
 	sessionStore := web.NewSessionAccessor(cookieStore, logger)
 
 	// Create the base template data factory function

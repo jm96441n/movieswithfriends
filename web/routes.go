@@ -52,5 +52,6 @@ func Routes(authMiddlewares AuthMiddlewares, registerers ...routeRegisterer) htt
 		}
 	}
 
-	return router
+	// Rejects state-changing requests that browsers report as coming from another origin.
+	return http.NewCrossOriginProtection().Handler(router)
 }

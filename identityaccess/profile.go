@@ -118,7 +118,7 @@ func hashPassword(password string) ([]byte, error) {
 func (p *Profile) Update(ctx context.Context, logger *slog.Logger, req ProfileUpdateReq) error {
 	ctx, span, _ := metrics.SpanFromContext(ctx, "profile.Update")
 	defer span.End()
-	err := validateUpdateRequest(ctx, req)
+	err := p.validateUpdateRequest(ctx, req)
 	if err != nil {
 		return err
 	}
@@ -160,10 +160,12 @@ func (p *Profile) Update(ctx context.Context, logger *slog.Logger, req ProfileUp
 }
 
 var (
-	ErrFirstNameIsRequired            = errors.New("first name is required")
-	ErrLastNameIsRequired             = errors.New("last name is required")
-	ErrEmailIsRequired                = errors.New("email is required")
-	ErrNewPasswordMustMatchIsRequired = errors.New("email is required")
+	ErrFirstNameIsRequired       = errors.New("first name is required")
+	ErrLastNameIsRequired        = errors.New("last name is required")
+	ErrEmailIsRequired           = errors.New("email is required")
+	ErrCurrentPasswordIsRequired = errors.New("current password is required")
+	ErrCurrentPasswordIncorrect  = errors.New("current password is incorrect")
+	ErrNewPasswordMustMatch      = errors.New("new password must match its confirmation")
 )
 
 type ProfileEditValidationError struct {
@@ -182,7 +184,8 @@ func (s *ProfileEditValidationError) IsNil() bool {
 	return s.EmailError == nil && s.PasswordError == nil && s.NewPasswordMatchError == nil && s.FirstNameError == nil && s.LastNameError == nil
 }
 
-func validateUpdateRequest(ctx context.Context, req ProfileUpdateReq) error {
+// validateUpdateRequest checks the required fields and, when the email or password is changing, the current password.
+func (p *Profile) validateUpdateRequest(ctx context.Context, req ProfileUpdateReq) error {
 	_, span, _ := metrics.SpanFromContext(ctx, "validateUpdateRequest")
 	defer span.End()
 	var err ProfileEditValidationError
@@ -198,8 +201,37 @@ func validateUpdateRequest(ctx context.Context, req ProfileUpdateReq) error {
 		err.EmailError = ErrEmailIsRequired
 	}
 
+	if req.NewPassword != req.NewPasswordConfirmation {
+		err.NewPasswordMatchError = ErrNewPasswordMustMatch
+	}
+
+	passwordChanging := req.NewPassword != "" || req.NewPasswordConfirmation != ""
+	if passwordChanging || req.Email != p.Account.Email {
+		pwErr := p.verifyCurrentPassword(req.CurrentPassword)
+		if pwErr != nil && !errors.Is(pwErr, ErrCurrentPasswordIsRequired) && !errors.Is(pwErr, ErrCurrentPasswordIncorrect) {
+			return pwErr
+		}
+		err.PasswordError = pwErr
+	}
+
 	if !err.IsNil() {
 		return &err
+	}
+
+	return nil
+}
+
+func (p *Profile) verifyCurrentPassword(password string) error {
+	if password == "" {
+		return ErrCurrentPasswordIsRequired
+	}
+
+	err := bcrypt.CompareHashAndPassword(p.Account.Password, []byte(password))
+	if errors.Is(err, bcrypt.ErrMismatchedHashAndPassword) {
+		return ErrCurrentPasswordIncorrect
+	}
+	if err != nil {
+		return fmt.Errorf("failed to verify current password: %w", err)
 	}
 
 	return nil
