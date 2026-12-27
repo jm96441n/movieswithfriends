@@ -18,42 +18,77 @@ func TestVendoredAssetsAreSelfHosted(t *testing.T) {
 
 	var (
 		mu       sync.Mutex
-		requests []string
-		failures []string
+		problems []string
 	)
 	origin := fmt.Sprintf("http://localhost:%s/", port)
-	page.OnResponse(func(resp playwright.Response) {
+	// Movie posters and the home page pictures are remote, so images are left out.
+	report := func(req playwright.Request, format string, args ...any) {
+		if req.ResourceType() == "image" {
+			return
+		}
 		mu.Lock()
 		defer mu.Unlock()
-		requests = append(requests, resp.URL())
-		if strings.HasPrefix(resp.URL(), origin) && resp.Status() >= 400 {
-			failures = append(failures, fmt.Sprintf("%d %s", resp.Status(), resp.URL()))
+		problems = append(problems, fmt.Sprintf(format, args...)+" "+req.URL())
+	}
+	page.OnRequest(func(req playwright.Request) {
+		if !strings.HasPrefix(req.URL(), origin) {
+			report(req, "external %s", req.ResourceType())
+		}
+	})
+	page.OnRequestFailed(func(req playwright.Request) {
+		report(req, "failed %s (%v)", req.ResourceType(), req.Failure())
+	})
+	page.OnResponse(func(resp playwright.Response) {
+		if resp.Status() >= 400 {
+			report(resp.Request(), "status %d", resp.Status())
+		}
+	})
+
+	// Logged for every failure, because a request that failed is the likely cause.
+	t.Cleanup(func() {
+		mu.Lock()
+		defer mu.Unlock()
+		if t.Failed() {
+			t.Logf("asset problems:\n%s", strings.Join(problems, "\n"))
 		}
 	})
 
 	_, err := page.Goto(origin + "login")
 	helpers.Ok(t, err, "could not goto login page")
 
-	// The login page uses both the solid and the regular style.
-	for _, weight := range []int{900, 400} {
-		loaded, err := page.Evaluate(`async (weight) => {
-			const faces = await document.fonts.load(weight + ' 1em "Font Awesome 6 Free"', '\uf06e')
+	// Each text needs a different font file.
+	for _, tt := range []struct{ font, text string }{
+		{`900 1em "Font Awesome 6 Free"`, "\uf06e"},
+		{`400 1em "Font Awesome 6 Free"`, "\uf06e"},
+		{`400 1em "Bebas Neue"`, "Amélie"},
+		{`400 1em "Bebas Neue"`, "Łő"},
+		{`400 1em "Inter"`, "Amélie"},
+		{`700 1em "Inter"`, "Łő"},
+		{`400 1em "Inter"`, "Фильм"},
+	} {
+		loaded, err := page.Evaluate(`async ([font, text]) => {
+			const faces = await document.fonts.load(font, text)
 			return faces.length > 0 && faces.every((face) => face.status === 'loaded')
-		}`, weight)
-		helpers.Ok(t, err, "could not load the Font Awesome font with weight %d", weight)
-		helpers.Assert(t, loaded == true, "Font Awesome font with weight %d did not load", weight)
+		}`, []any{tt.font, tt.text})
+		helpers.Ok(t, err, "could not load the font %s for %q", tt.font, tt.text)
+		helpers.Assert(t, loaded == true, "font %s did not load for %q", tt.font, tt.text)
 	}
+
+	version, err := page.Evaluate(`() => window.htmx?.version`)
+	helpers.Ok(t, err, "could not read the htmx version")
+	helpers.Equals(t, "1.9.9", version)
 
 	// The dropdown needs Bootstrap and Popper.
 	helpers.Ok(t, page.Locator("#user-nav-dropdown-btn").Click(), "could not open user menu")
 	helpers.Ok(t, playwright.NewPlaywrightAssertions().Locator(page.Locator("#user-dropdown .dropdown-menu")).ToBeVisible(), "user menu did not open")
 
+	// The home page has remote pictures, so don't wait for it to load completely.
+	_, err = page.Goto(origin, playwright.PageGotoOptions{WaitUntil: playwright.WaitUntilStateDomcontentloaded})
+	helpers.Ok(t, err, "could not goto home page")
+	_, err = page.Evaluate(`async () => { await document.fonts.ready }`)
+	helpers.Ok(t, err, "could not wait for the home page fonts")
+
 	mu.Lock()
 	defer mu.Unlock()
-	helpers.Assert(t, len(failures) == 0, "assets failed to load: %v", failures)
-	for _, url := range requests {
-		for _, cdn := range []string{"jsdelivr.net", "fontawesome.com"} {
-			helpers.Assert(t, !strings.Contains(url, cdn), "expected no request to %s, got %s", cdn, url)
-		}
-	}
+	helpers.Assert(t, len(problems) == 0, "expected every asset to load from %s", origin)
 }

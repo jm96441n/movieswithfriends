@@ -141,6 +141,7 @@ func TestVendoredFilesMatchUpstream(t *testing.T) {
 		"vendor/bootstrap-5.3.2/css/bootstrap.min.css": "T3c6CoIi6uLrA9TneNEoa7RxnatzjcDSCmG1MXxSR1GAsXEV/Dwwykc2MPK8M2HN",
 		"vendor/bootstrap-5.3.2/js/bootstrap.min.js":   "BBtl+eGJRgqQAUMxJ7pMwbEyER4l1g+O15P+16Ep7Q9Q+zqX6gSbd85u4mG4QzX+",
 		"vendor/popper-2.11.8/js/popper.min.js":        "I7E8VVD/ismYTF4hNIPjVp/Zjvgyol6VFvRkX/vR+Vc4jQkC+hVqc2pM8ODewa9r",
+		"vendor/htmx-1.9.9/js/htmx.min.js":             "QFjmbokDn2DjBjq+fM+8LUIVrAgqcNW2s0PjAxHETgRn9l4fvX31ZxDxvwQnyMOX",
 	} {
 		sum := sha512.Sum384([]byte(built(name)))
 		if got := base64.StdEncoding.EncodeToString(sum[:]); got != want {

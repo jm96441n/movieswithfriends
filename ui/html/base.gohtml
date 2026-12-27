@@ -10,11 +10,13 @@
         href="data:image/svg+xml,<svg xmlns=%22http://www.w3.org/2000/svg%22 viewBox=%220 0 100 100%22><text y=%22.9em%22 font-size=%2290%22>🎬</text></svg>"
       />
       <script src="{{ assetPath "js/theme.js" }}"></script>
-      <link rel="preconnect" href="https://fonts.googleapis.com" />
-      <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
       <link
-        href="https://fonts.googleapis.com/css2?family=Bebas+Neue&family=Inter:wght@400;500;600;700&display=swap"
         rel="stylesheet"
+        href="{{ assetPath "vendor/bebas-neue-v16/css/bebas-neue.css" }}"
+      />
+      <link
+        rel="stylesheet"
+        href="{{ assetPath "vendor/inter-v21/css/inter.css" }}"
       />
       <link
         rel="stylesheet"
@@ -34,11 +36,7 @@
       />
       <script src="{{ assetPath "vendor/popper-2.11.8/js/popper.min.js" }}"></script>
       <script src="{{ assetPath "vendor/bootstrap-5.3.2/js/bootstrap.min.js" }}"></script>
-      <script
-        src="https://unpkg.com/htmx.org@1.9.9"
-        integrity="sha384-QFjmbokDn2DjBjq+fM+8LUIVrAgqcNW2s0PjAxHETgRn9l4fvX31ZxDxvwQnyMOX"
-        crossorigin="anonymous"
-      ></script>
+      <script src="{{ assetPath "vendor/htmx-1.9.9/js/htmx.min.js" }}"></script>
       <link rel="stylesheet" href="{{ assetPath "css/main.css" }}" />
       <script src="{{ assetPath "js/main.js" }}"></script>
     </head>
