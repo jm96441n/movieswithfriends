@@ -300,6 +300,7 @@ func serve(ctx context.Context, telemetry metrics.TelemetryProvider) error {
 	server := http.Server{
 		Addr: addr,
 		Handler: otelhttp.NewHandler(web.Routes(
+			assetDir,
 			authMW,
 			staticRoutes,
 			identityAccessHandlers,

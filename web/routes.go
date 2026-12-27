@@ -2,10 +2,8 @@ package web
 
 import (
 	"io/fs"
-	"log"
 	"net/http"
 
-	"github.com/jm96441n/movieswithfriends/ui"
 	"go.opentelemetry.io/contrib/instrumentation/net/http/otelhttp"
 )
 
@@ -24,19 +22,15 @@ type AuthMiddlewares interface {
 	AuthenticatedMiddleware() func(http.HandlerFunc) http.HandlerFunc
 }
 
-func Routes(authMiddlewares AuthMiddlewares, registerers ...routeRegisterer) http.Handler {
+// Routes builds the app handler. It serves assets under /dist/ and the routes of each registerer.
+func Routes(assets fs.FS, authMiddlewares AuthMiddlewares, registerers ...routeRegisterer) http.Handler {
 	router := http.NewServeMux()
 
 	authenticatorMW := authMiddlewares.AuthenticateMiddleware()
 	requireAuthMW := authMiddlewares.AuthenticatedMiddleware()
 
-	fsys, err := fs.Sub(ui.TemplateFS, "dist")
-	if err != nil {
-		log.Fatal(err)
-	}
-
 	// Create a file server handler
-	fileServer := http.FileServer(http.FS(fsys))
+	fileServer := http.FileServer(http.FS(assets))
 	router.Handle("/dist/", http.StripPrefix("/dist", fileServer))
 
 	for _, resisterer := range registerers {

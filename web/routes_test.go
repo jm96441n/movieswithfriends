@@ -4,6 +4,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"testing"
+	"testing/fstest"
 
 	"github.com/jm96441n/movieswithfriends/web"
 )
@@ -44,7 +45,7 @@ func TestRoutes_CrossOriginProtection(t *testing.T) {
 		"cross-site navigation to get is allowed": {http.MethodGet, map[string]string{"Sec-Fetch-Site": "cross-site"}, http.StatusOK},
 	}
 
-	handler := web.Routes(passthroughMiddlewares{}, profileRoutes{})
+	handler := web.Routes(fstest.MapFS{}, passthroughMiddlewares{}, profileRoutes{})
 
 	for name, tc := range tests {
 		t.Run(name, func(t *testing.T) {
@@ -61,6 +62,20 @@ func TestRoutes_CrossOriginProtection(t *testing.T) {
 				t.Errorf("expected status %d, got %d", tc.want, rec.Code)
 			}
 		})
+	}
+}
+
+func TestRoutes_ServesAssets(t *testing.T) {
+	t.Parallel()
+
+	assets := fstest.MapFS{"app.js": {Data: []byte("console.log('hi')")}}
+	handler := web.Routes(assets, passthroughMiddlewares{})
+
+	rec := httptest.NewRecorder()
+	handler.ServeHTTP(rec, httptest.NewRequest(http.MethodGet, "/dist/app.js", nil))
+
+	if rec.Code != http.StatusOK || rec.Body.String() != "console.log('hi')" {
+		t.Errorf("expected the asset, got status %d and body %q", rec.Code, rec.Body.String())
 	}
 }
 
