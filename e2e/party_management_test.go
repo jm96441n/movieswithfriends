@@ -247,7 +247,8 @@ func testPickMovie(ctx context.Context, testConn *pgxpool.Pool, page playwright.
 		button := func(name string) playwright.Locator {
 			return page.GetByRole("button", playwright.PageGetByRoleOptions{Name: name})
 		}
-		pickedMovie := page.GetByRole("heading", playwright.PageGetByRoleOptions{Name: "Movie 1"})
+		// The list of unwatched movies has a smaller heading with the same title.
+		pickedMovie := page.GetByRole("heading", playwright.PageGetByRoleOptions{Name: "Movie 1", Level: playwright.Int(2)})
 
 		helpers.Ok(t, button("Pick a Movie").Click(), "could not pick a movie")
 		helpers.Ok(t, asserter.Locator(pickedMovie).ToBeVisible(), "expected the unwatched movie to be picked")

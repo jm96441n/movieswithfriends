@@ -314,7 +314,7 @@ AND (party_movies.id_movie = picked_movie.id_movie OR party_movies.watch_status 
 `
 
 // SelectMovieForParty replaces the selected movie of the party with a random unwatched one. It returns ErrNoMovieToPick
-// and changes nothing when every movie was watched.
+// and changes nothing when the party has no unwatched or selected movie that can be picked.
 func (p PartyRepository) SelectMovieForParty(ctx context.Context, idParty int) error {
 	ctx, span, _ := metrics.SpanFromContext(ctx, "PartyRepository.SelectMovieForParty")
 	defer span.End()
