@@ -77,6 +77,46 @@ func TestFatalStartupErrors(t *testing.T) {
 	}
 }
 
+func TestMissingConfigFailsBeforeConnectingToDatabase(t *testing.T) {
+	t.Parallel()
+
+	tests := map[string]string{
+		"DB_USERNAME":      "DB_USERNAME is not set",
+		"DB_PASSWORD":      "DB_PASSWORD is not set",
+		"DB_HOST":          ErrMissingDBHost.Error(),
+		"DB_DATABASE_NAME": ErrMissingDBDatabaseName.Error(),
+		"TMDB_API_KEY":     "TMDB_API_KEY is not set",
+	}
+
+	for missing, wantError := range tests {
+		t.Run(missing, func(t *testing.T) {
+			t.Parallel()
+
+			_, collectorEndpoint := startLogCollector(t)
+			database := listen(t)
+
+			env := []string{"COLLECTOR_ENDPOINT=" + collectorEndpoint}
+			for key, value := range map[string]string{
+				"DB_MIGRATION_USER":     "migrator",
+				"DB_MIGRATION_PASSWORD": "password",
+				"DB_USERNAME":           "app",
+				"DB_PASSWORD":           "password",
+				"DB_HOST":               database.Addr().String(),
+				"DB_DATABASE_NAME":      "movieswithfriends",
+				"TMDB_API_KEY":          "key",
+			} {
+				if key != missing {
+					env = append(env, key+"="+value)
+				}
+			}
+
+			stdout, _ := runMain(t, env...)
+			assertLoggedOnce(t, stdout, wantError)
+			assertNoConnection(t, database)
+		})
+	}
+}
+
 // runMain runs main in a subprocess with only the given environment, and requires it to exit with code 1.
 func runMain(t *testing.T, env ...string) (string, time.Duration) {
 	t.Helper()
@@ -163,4 +203,23 @@ func listen(t *testing.T) net.Listener {
 	t.Cleanup(func() { _ = listener.Close() })
 
 	return listener
+}
+
+// assertNoConnection must be called once the client has exited. The kernel queues connections until they are
+// accepted, so any that were made are still found.
+func assertNoConnection(t *testing.T, listener net.Listener) {
+	t.Helper()
+
+	if err := listener.(*net.TCPListener).SetDeadline(time.Now().Add(100 * time.Millisecond)); err != nil {
+		t.Fatalf("failed to set deadline: %v", err)
+	}
+
+	conn, err := listener.Accept()
+	if err == nil {
+		_ = conn.Close()
+		t.Fatal("expected no database connection, but one was made")
+	}
+	if !errors.Is(err, os.ErrDeadlineExceeded) {
+		t.Fatalf("failed to check for connections: %v", err)
+	}
 }
