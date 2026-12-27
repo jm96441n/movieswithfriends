@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"io"
 	"log/slog"
 	"os"
 
@@ -65,11 +66,7 @@ func NewTelemetry(ctx context.Context, cfg Config) (TelemetryProvider, error) {
 		return nil, fmt.Errorf("failed to create logger: %w", err)
 	}
 
-	logger := slog.New(
-		slogmulti.Fanout(
-			slog.NewJSONHandler(os.Stdout, &slog.HandlerOptions{Level: cfg.LogLevel}),
-			otelslog.NewHandler("movieswithfriends", otelslog.WithLoggerProvider(lp), otelslog.WithSource(true)),
-		))
+	logger := newLogger(os.Stdout, lp, cfg.LogLevel)
 
 	mp, err := newMeterProvider(ctx, rp, cfg.CollectorEndpoint)
 	if err != nil {
@@ -92,6 +89,22 @@ func NewTelemetry(ctx context.Context, cfg Config) (TelemetryProvider, error) {
 		tracer:         tracer,
 		cfg:            cfg,
 	}, nil
+}
+
+// newLogger creates a logger that writes records at or above level to both w and lp.
+func newLogger(w io.Writer, lp *log.LoggerProvider, level slog.Level) *slog.Logger {
+	// The otelslog handler has no level option of its own.
+	withMinLevel := slogmulti.NewEnabledInlineMiddleware(
+		func(ctx context.Context, l slog.Level, next func(context.Context, slog.Level) bool) bool {
+			return l >= level && next(ctx, l)
+		},
+	)
+
+	return slog.New(
+		slogmulti.Fanout(
+			slog.NewJSONHandler(w, &slog.HandlerOptions{Level: level}),
+			withMinLevel(otelslog.NewHandler("movieswithfriends", otelslog.WithLoggerProvider(lp), otelslog.WithSource(true))),
+		))
 }
 
 // MeterInt64UpDownCounter creates a new int64 up down counter metric.
