@@ -1,8 +1,10 @@
 package http
 
 import (
+	"errors"
 	"net/http"
 
+	"github.com/jm96441n/movieswithfriends/identityaccess"
 	"github.com/jm96441n/movieswithfriends/partymgmt"
 	"github.com/jm96441n/movieswithfriends/web"
 )
@@ -29,7 +31,13 @@ type InviteModalTemplateData struct {
 	PendingInvites []partymgmt.Invite
 	PartyID        int
 	ShowModal      bool
+	// Email is the text in the form, which may be invalid.
+	Email string
+	// HasEmailError is only set when the email is too long, so that the form never marks the email valid.
+	HasEmailError *bool
 }
+
+func (InviteModalTemplateData) MaxEmailLength() int { return identityaccess.MaxEmailLength }
 
 type PartiesTemplateData struct {
 	Party                 partymgmt.Party
@@ -39,18 +47,35 @@ type PartiesTemplateData struct {
 	web.BaseTemplateData
 }
 
-// partyEditTemplateData holds the data for the party settings page.
-type partyEditTemplateData struct {
-	PartyID int
+// partyNameField holds the party name input of the forms that create and rename a party.
+type partyNameField struct {
 	// Name is the text in the form, which may be invalid.
 	Name string
 	// HasNameError is only set on an error, so that the form never marks the name valid.
 	HasNameError *bool
 	NameTooLong  bool
+}
+
+func (partyNameField) MaxNameLength() int { return partymgmt.MaxPartyNameLength }
+
+// setError marks the field invalid. The error must be ErrPartyNameRequired or ErrPartyNameTooLong.
+func (f *partyNameField) setError(err error) {
+	f.HasNameError = new(true)
+	f.NameTooLong = errors.Is(err, partymgmt.ErrPartyNameTooLong)
+}
+
+// partyNewTemplateData holds the data for the new party page.
+type partyNewTemplateData struct {
+	partyNameField
 	web.BaseTemplateData
 }
 
-func (partyEditTemplateData) MaxNameLength() int { return partymgmt.MaxPartyNameLength }
+// partyEditTemplateData holds the data for the party settings page.
+type partyEditTemplateData struct {
+	PartyID int
+	partyNameField
+	web.BaseTemplateData
+}
 
 type PartiesIndexTemplateData struct {
 	Parties        []partymgmt.Party
@@ -87,10 +112,17 @@ func (h *Handlers) NewPartiesTemplateData(r *http.Request, w http.ResponseWriter
 	}
 }
 
+func (h *Handlers) newPartyNewTemplateData(r *http.Request, w http.ResponseWriter, name string) partyNewTemplateData {
+	return partyNewTemplateData{
+		partyNameField:   partyNameField{Name: name},
+		BaseTemplateData: h.newBaseTemplateData(r, w, "/parties"),
+	}
+}
+
 func (h *Handlers) newPartyEditTemplateData(r *http.Request, w http.ResponseWriter, idParty int, name string) partyEditTemplateData {
 	return partyEditTemplateData{
 		PartyID:          idParty,
-		Name:             name,
+		partyNameField:   partyNameField{Name: name},
 		BaseTemplateData: h.newBaseTemplateData(r, w, "/parties"),
 	}
 }

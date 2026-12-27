@@ -289,14 +289,18 @@ type partyApp struct {
 	handlerFor       func(idWatcher int) http.Handler
 	tmdbMovieLookups *atomic.Int64
 	errorLog         *bytes.Buffer
+	infoLog          *bytes.Buffer
 	flash            *recordingFlash
 }
 
 func newPartyApp(t *testing.T, conn *pgxpool.Pool) partyApp {
 	t.Helper()
 
-	errorLog := &bytes.Buffer{}
-	logger := slog.New(slog.NewTextHandler(errorLog, &slog.HandlerOptions{Level: slog.LevelError}))
+	errorLog, infoLog := &bytes.Buffer{}, &bytes.Buffer{}
+	logger := slog.New(slog.NewMultiHandler(
+		slog.NewTextHandler(errorLog, &slog.HandlerOptions{Level: slog.LevelError}),
+		slog.NewTextHandler(infoLog, &slog.HandlerOptions{Level: slog.LevelInfo}),
+	))
 	loader, err := web.NewLoader(fstest.MapFS{"manifest.json": {Data: []byte("{}")}}, "manifest.json")
 	testhelpers.Ok(t, err, "failed to create asset loader")
 	renderer, err := web.NewRenderer(logger, nil, loader)
@@ -323,6 +327,7 @@ func newPartyApp(t *testing.T, conn *pgxpool.Pool) partyApp {
 		flash:            flash,
 		tmdbMovieLookups: lookups,
 		errorLog:         errorLog,
+		infoLog:          infoLog,
 		handlerFor: func(idWatcher int) http.Handler {
 			handlers := partymgmthttp.NewHandlers(partymgmthttp.Config{
 				Renderer:      renderer,

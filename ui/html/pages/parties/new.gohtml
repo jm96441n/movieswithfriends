@@ -19,19 +19,28 @@
             <form
               method="POST"
               action="/parties"
-              class="needs-validation"
               novalidate
             >
               <div class="mb-4">
                 <label for="partyName" class="form-label">Party Name</label>
                 <input
                   type="text"
-                  class="form-control form-control-lg"
+                  class="form-control form-control-lg {{ isInvalidClass .HasNameError }}"
                   id="partyName"
+                  {{ fieldAria .HasNameError "partyNameFeedback" }}
+                  value="{{ .Name }}"
                   name="partyName"
                   placeholder="Enter party name"
+                  maxlength="{{ .MaxNameLength }}"
                   required
                 />
+                <div id="partyNameFeedback" class="invalid-feedback">
+                  {{ if .NameTooLong }}
+                    Party Name must be {{ .MaxNameLength }} characters or fewer
+                  {{ else }}
+                    Party Name is required
+                  {{ end }}
+                </div>
               </div>
 
               <div class="d-grid gap-2">

@@ -8,6 +8,7 @@ import (
 	"net/http"
 	"strconv"
 
+	"github.com/jm96441n/movieswithfriends/identityaccess"
 	"github.com/jm96441n/movieswithfriends/metrics"
 	"github.com/jm96441n/movieswithfriends/partymgmt"
 	"github.com/jm96441n/movieswithfriends/web"
@@ -27,9 +28,16 @@ func (h *Handlers) createInvite(w http.ResponseWriter, r *http.Request, party pa
 		ShowModal: true,
 	}
 	err := h.invitationsService.CreateInvite(ctx, h.watcherService, partyID, email)
-	if err != nil {
+	switch {
+	case errors.Is(err, identityaccess.ErrEmailTooLong):
+		templateData.Email = email
+		templateData.HasEmailError = new(true)
+	case err != nil:
 		logger.ErrorContext(ctx, "Failed to create invite", slog.Any("error", err))
+		templateData.Email = email
 		templateData.CreateErrorMsg = "There was an error inviting this member, try again."
+	default:
+		logger.InfoContext(ctx, "successfully invited user")
 	}
 
 	invited, err := h.invitationsService.GetInvitationsForParty(ctx, partyID)
@@ -39,8 +47,6 @@ func (h *Handlers) createInvite(w http.ResponseWriter, r *http.Request, party pa
 	} else {
 		templateData.PendingInvites = invited
 	}
-
-	logger.InfoContext(ctx, "successfully invited user")
 
 	h.renderer.RenderPartial(w, r, http.StatusOK, "parties/partials/invite_modal.gohtml", templateData)
 }

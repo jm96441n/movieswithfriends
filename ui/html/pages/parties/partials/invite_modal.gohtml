@@ -22,13 +22,16 @@
       <div class="mb-4">
         <input type="hidden" name="partyID" value="{{ .PartyID }}" />
         <label for="inviteEmail" class="form-label">Email Address</label>
-        <div class="input-group">
+        <div class="input-group has-validation">
           <input
             type="email"
             name="email"
-            class="form-control"
+            class="form-control {{ isInvalidClass .HasEmailError }}"
             id="inviteEmail"
+            {{ fieldAria .HasEmailError "inviteEmailFeedback" }}
+            value="{{ .Email }}"
             placeholder="Enter email address"
+            maxlength="{{ .MaxEmailLength }}"
             required
           />
           <button
@@ -40,6 +43,11 @@
           >
             <i aria-hidden="true" class="fas fa-paper-plane me-2"></i>Send Invite
           </button>
+          {{ if .HasEmailError }}
+            <div id="inviteEmailFeedback" class="invalid-feedback" role="alert">
+              Email must be {{ .MaxEmailLength }} characters or fewer
+            </div>
+          {{ end }}
         </div>
         <div class="form-text">
           They'll see the invitation when they log in or sign up with this address.

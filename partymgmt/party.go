@@ -118,14 +118,19 @@ func (s PartyService) NewParty(ctx context.Context, id int, name string, movieCo
 	}
 }
 
+// CreateParty creates a party owned by the member. It returns ErrPartyNameRequired or ErrPartyNameTooLong for an invalid
+// name.
 func (s PartyService) CreateParty(ctx context.Context, idMember int, name string) (int, error) {
 	ctx, span, _ := metrics.SpanFromContext(ctx, "PartyService.CreateParty")
 	defer span.End()
+
+	name, err := cleanPartyName(name)
+	if err != nil {
+		return 0, err
+	}
+
 	successFullyCreated := false
-	var (
-		id  int
-		err error
-	)
+	var id int
 	for i := 0; i < 5; i++ {
 		shortID := generateRandomString()
 		id, err = s.db.CreateParty(ctx, idMember, name, shortID)

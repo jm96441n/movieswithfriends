@@ -365,3 +365,66 @@ func TestCreateInviteHandler(t *testing.T) {
 	testhelpers.Assert(t, strings.Contains(registeredBody, "EMAIL"), "expected the pending invitation in the response")
 	testhelpers.Equals(t, registeredBody, unregisteredBody)
 }
+
+func TestCreateInviteHandler_InvalidEmail(t *testing.T) {
+	t.Parallel()
+
+	ctx := t.Context()
+	connPool := testhelpers.SetupConnPool(ctx, t, "partymgmt_http_invalid_invite_schema")
+	t.Cleanup(connPool.Close)
+
+	const (
+		tooLong    = "Email must be 100 characters or fewer"
+		generic    = "There was an error inviting this member, try again."
+		successLog = "successfully invited user"
+	)
+	send := func(t *testing.T, app partyApp, f partyFixture, email string) string {
+		t.Helper()
+		rec := app.send(f.idOwner, http.MethodPost, "/invitations", url.Values{"email": {email}, "partyID": {fmt.Sprint(f.idParty)}}, true)
+		testhelpers.Equals(t, http.StatusOK, rec.Code)
+		body := rec.Body.String()
+		testhelpers.Assert(t, strings.Contains(body, `maxlength="100"`), "expected the maximum length")
+		return body
+	}
+	longest := strings.Repeat("é", 88) + "@example.com"
+
+	t.Run("the longest email is invited and the form is emptied", func(t *testing.T) {
+		app, f := newPartyApp(t, connPool), seedPartyFixture(ctx, t, connPool)
+		body := send(t, app, f, " "+longest+" ")
+		testhelpers.Assert(t, strings.Contains(body, "<div>"+longest+"</div>"), "expected the pending invitation")
+		testhelpers.Assert(t, strings.Contains(body, `value=""`), "expected an empty field")
+		testhelpers.Assert(t, !strings.Contains(body, "is-invalid") && !strings.Contains(body, tooLong), "expected no error")
+		testhelpers.Assert(t, strings.Contains(app.infoLog.String(), successLog), "expected the invitation to be logged")
+	})
+
+	t.Run("a longer email is rejected and kept in the form", func(t *testing.T) {
+		app, f := newPartyApp(t, connPool), seedPartyFixture(ctx, t, connPool)
+		before := databaseState(ctx, t, connPool)
+		body := send(t, app, f, "É"+longest)
+		for _, want := range []string{
+			tooLong,
+			fmt.Sprintf(`value="É%s"`, longest),
+			"is-invalid",
+			`aria-invalid="true" aria-describedby="inviteEmailFeedback"`,
+			pendingEmail,
+		} {
+			testhelpers.Assert(t, strings.Contains(body, want), "expected %q", want)
+		}
+		testhelpers.Assert(t, !strings.Contains(body, generic), "unexpected generic error")
+		testhelpers.Equals(t, before, databaseState(ctx, t, connPool))
+		testhelpers.Equals(t, "", app.errorLog.String())
+		testhelpers.Assert(t, !strings.Contains(app.infoLog.String(), successLog), "expected no success to be logged")
+	})
+
+	t.Run("other failures keep the email too", func(t *testing.T) {
+		app, f := newPartyApp(t, connPool), seedPartyFixture(ctx, t, connPool)
+		_, err := connPool.Exec(ctx, "alter table invitations add constraint no_sam check (email <> 'sam@example.com')")
+		testhelpers.Ok(t, err, "failed to add constraint")
+		body := send(t, app, f, "sam@example.com")
+		testhelpers.Assert(t, strings.Contains(body, generic), "expected the generic error")
+		testhelpers.Assert(t, strings.Contains(body, `value="sam@example.com"`), "expected the email in the form")
+		testhelpers.Assert(t, !strings.Contains(body, "is-invalid"), "expected the field not to be marked")
+		testhelpers.Assert(t, strings.Contains(app.errorLog.String(), "Failed to create invite"), "expected the error to be logged")
+		testhelpers.Assert(t, !strings.Contains(app.infoLog.String(), successLog), "expected no success to be logged")
+	})
+}

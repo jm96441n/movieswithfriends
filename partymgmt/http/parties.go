@@ -17,8 +17,7 @@ func (h *Handlers) NewPartyHandler(w http.ResponseWriter, r *http.Request) {
 	ctx := r.Context()
 	logger := h.logger.With("handler", "NewPartyHandler")
 	logger.InfoContext(ctx, "calling NewPartyHandler")
-	templateData := h.NewPartiesTemplateData(r, w, "/parties")
-	h.renderer.Render(w, r, http.StatusOK, "parties/new.gohtml", templateData)
+	h.renderer.Render(w, r, http.StatusOK, "parties/new.gohtml", h.newPartyNewTemplateData(r, w, ""))
 }
 
 // editParty handles the party settings page.
@@ -47,8 +46,7 @@ func (h *Handlers) updateParty(w http.ResponseWriter, r *http.Request, req party
 	switch {
 	case errors.Is(err, partymgmt.ErrPartyNameRequired), errors.Is(err, partymgmt.ErrPartyNameTooLong):
 		templateData := h.newPartyEditTemplateData(r, w, id, name)
-		templateData.HasNameError = new(true)
-		templateData.NameTooLong = errors.Is(err, partymgmt.ErrPartyNameTooLong)
+		templateData.setError(err)
 		h.renderer.Render(w, r, http.StatusBadRequest, "parties/edit.gohtml", templateData)
 		return
 	case errors.Is(err, partymgmt.ErrPartyNotFound):
@@ -72,8 +70,7 @@ func (h *Handlers) CreatePartyHandler(w http.ResponseWriter, r *http.Request) {
 	if err != nil {
 		logger.ErrorContext(ctx, "failed to get profile ID from session", slog.Any("error", err))
 		h.flashMessager.SetErrorFlashMessage(w, r, "There was an error creating this party, try again.")
-		data := h.NewPartiesTemplateData(r, w, "/parties")
-		h.renderer.Render(w, r, http.StatusInternalServerError, "parties/new.gohtml", data)
+		h.renderer.Render(w, r, http.StatusInternalServerError, "parties/new.gohtml", h.newPartyNewTemplateData(r, w, ""))
 		return
 	}
 
@@ -81,26 +78,22 @@ func (h *Handlers) CreatePartyHandler(w http.ResponseWriter, r *http.Request) {
 	if err != nil {
 		logger.ErrorContext(ctx, "failed to get parseForm", slog.Any("error", err))
 		h.flashMessager.SetErrorFlashMessage(w, r, "There was an error creating this party, try again.")
-		data := h.NewPartiesTemplateData(r, w, "/parties")
-		h.renderer.Render(w, r, http.StatusInternalServerError, "parties/new.gohtml", data)
+		h.renderer.Render(w, r, http.StatusInternalServerError, "parties/new.gohtml", h.newPartyNewTemplateData(r, w, ""))
 		return
 	}
 
 	name := r.FormValue("partyName")
-	if name == "" {
-		logger.ErrorContext(ctx, "failed to get partyName from form")
-		h.flashMessager.SetErrorFlashMessage(w, r, "A Name is required to create this party.")
-		data := h.NewPartiesTemplateData(r, w, "/parties")
+	id, err := h.partyService.CreateParty(ctx, profileID, name)
+	switch {
+	case errors.Is(err, partymgmt.ErrPartyNameRequired), errors.Is(err, partymgmt.ErrPartyNameTooLong):
+		data := h.newPartyNewTemplateData(r, w, name)
+		data.setError(err)
 		h.renderer.Render(w, r, http.StatusBadRequest, "parties/new.gohtml", data)
 		return
-	}
-
-	id, err := h.partyService.CreateParty(ctx, profileID, name)
-	if err != nil {
+	case err != nil:
 		logger.ErrorContext(ctx, "failed to create party", slog.Any("error", err))
 		h.flashMessager.SetErrorFlashMessage(w, r, "There was an error creating this party, try again.")
-		data := h.NewPartiesTemplateData(r, w, "/parties")
-		h.renderer.Render(w, r, http.StatusInternalServerError, "parties/new.gohtml", data)
+		h.renderer.Render(w, r, http.StatusInternalServerError, "parties/new.gohtml", h.newPartyNewTemplateData(r, w, name))
 		return
 	}
 

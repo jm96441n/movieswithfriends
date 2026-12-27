@@ -22,6 +22,7 @@ func TestCreateParty(t *testing.T) {
 
 	tests := map[string]func(t *testing.T){
 		"testCreatePartyIsSuccessful": testCreatePartyIsSuccessful(ctx, connPool, page, port),
+		"testLengthLimits":            testLengthLimits(ctx, connPool, page, port),
 		"testPartyPageShowsActivity":  testPartyPageShowsActivity(ctx, connPool, page, port),
 		"testPartyPageAccess":         testPartyPageAccess(ctx, connPool, page, port),
 		"testPickMovie":               testPickMovie(ctx, connPool, page, port),
@@ -96,6 +97,60 @@ func testCreatePartyIsSuccessful(ctx context.Context, testConn *pgxpool.Pool, pa
 				helpers.Assert(t, flashMsg != nil, "expected success message, got nil")
 			})
 		}
+	}
+}
+
+func testLengthLimits(ctx context.Context, testConn *pgxpool.Pool, page playwright.Page, appPort string) func(*testing.T) {
+	return func(t *testing.T) {
+		helpers.Setup(ctx, t, testConn, page)
+		owner := helpers.SeedAccountWithProfile(ctx, t, testConn, helpers.TestAccountInfo{Email: "santa@santa.com", Password: "anotherpassword", FirstName: "Santa", LastName: "Claus"})
+		_, partyID := helpers.SeedPartyWithUsersAndMovies(ctx, t, testConn, helpers.PartyConfig{NumMovies: 1, CurrentAccount: owner, CurrentUserOwns: true})
+		helpers.LoginAs(t, page, owner)
+
+		asserter := playwright.NewPlaywrightAssertions()
+		// removeLimit lets the browser send a longer value, so that the server has to reject it.
+		removeLimit := func(field playwright.Locator) {
+			t.Helper()
+			helpers.Ok(t, asserter.Locator(field).ToHaveAttribute("maxlength", "100"), "expected a limit")
+			_, err := field.Evaluate("input => input.removeAttribute('maxlength')", nil)
+			helpers.Ok(t, err, "could not remove the limit")
+		}
+		expectError := func(field playwright.Locator, message, value string) {
+			t.Helper()
+			helpers.Ok(t, asserter.Locator(page.GetByText(message)).ToBeVisible(), "expected %q", message)
+			helpers.Ok(t, asserter.Locator(field).ToHaveAttribute("aria-invalid", "true"), "expected the field to be marked")
+			helpers.Ok(t, asserter.Locator(field).ToHaveValue(value), "expected the submitted value")
+		}
+
+		_, err := page.Goto(fmt.Sprintf("http://localhost:%s/parties/new", appPort))
+		helpers.Ok(t, err, "could not goto new party page")
+		nameField := page.GetByLabel("Party Name")
+		create := page.GetByRole("button", playwright.PageGetByRoleOptions{Name: "Create Party"})
+		helpers.Ok(t, create.Click(), "could not submit without a name")
+		expectError(nameField, "Party Name is required", "")
+		longName := strings.Repeat("n", 101)
+		removeLimit(nameField)
+		helpers.Ok(t, nameField.Fill(longName), "could not enter the name")
+		helpers.Ok(t, create.Click(), "could not submit a long name")
+		expectError(nameField, "Party Name must be 100 characters or fewer", longName)
+		helpers.Ok(t, nameField.Fill("Friday Film Club"), "could not enter the name")
+		helpers.Ok(t, create.Click(), "could not submit a valid name")
+		helpers.Ok(t, asserter.Page(page).ToHaveURL(partyPathRegex), "expected the party page")
+
+		_, err = page.Goto(fmt.Sprintf("http://localhost:%s/parties/%d", appPort, partyID))
+		helpers.Ok(t, err, "could not goto party page")
+		helpers.Ok(t, page.GetByRole("button", playwright.PageGetByRoleOptions{Name: "Invite", Exact: playwright.Bool(true)}).Click(), "could not open the invite modal")
+		emailField := page.GetByLabel("Email Address")
+		send := page.GetByRole("button", playwright.PageGetByRoleOptions{Name: "Send Invite"})
+		longEmail := strings.Repeat("b", 60) + "@" + strings.Repeat("e", 40) + ".com"
+		removeLimit(emailField)
+		helpers.Ok(t, emailField.Fill(longEmail), "could not enter the email")
+		helpers.Ok(t, send.Click(), "could not send a long email")
+		expectError(emailField, "Email must be 100 characters or fewer", longEmail)
+		helpers.Ok(t, emailField.Fill("buddy@santa.com"), "could not enter the email")
+		helpers.Ok(t, send.Click(), "could not send the invite")
+		helpers.Ok(t, asserter.Locator(page.Locator("#invite-modal-body").GetByText("buddy@santa.com")).ToBeVisible(), "expected the pending invite")
+		helpers.Ok(t, asserter.Locator(emailField).ToHaveValue(""), "expected an empty form")
 	}
 }
 

@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"time"
+	"unicode/utf8"
 
 	"github.com/jm96441n/movieswithfriends/identityaccess"
 	"github.com/jm96441n/movieswithfriends/partymgmt/store"
@@ -37,8 +38,15 @@ func (i InvitationsService) GetInvitationsForParty(ctx context.Context, idParty 
 	return invites, nil
 }
 
+// CreateInvite invites the email to the party, whether or not it has an account. It returns identityaccess.ErrEmailTooLong
+// for an email that no account can have, because such an invitation could never be accepted.
 func (i InvitationsService) CreateInvite(ctx context.Context, watcherService WatcherService, idParty int, email string) error {
 	email = identityaccess.NormalizeEmail(email)
+	// Like Postgres, this counts characters rather than bytes.
+	if utf8.RuneCountInString(email) > identityaccess.MaxEmailLength {
+		return identityaccess.ErrEmailTooLong
+	}
+
 	watcher, err := watcherService.GetWatcherByEmail(ctx, email)
 
 	if err != nil && !errors.Is(err, ErrWatcherNotFound) {
