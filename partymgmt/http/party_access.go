@@ -10,6 +10,7 @@ import (
 
 	"github.com/jm96441n/movieswithfriends/metrics"
 	"github.com/jm96441n/movieswithfriends/partymgmt"
+	"github.com/jm96441n/movieswithfriends/web"
 )
 
 // partyRequest identifies the current watcher and the parties they were allowed to access.
@@ -108,7 +109,7 @@ func (h *Handlers) denyPartyAccess(ctx context.Context, logger *slog.Logger, w h
 
 // renderNotFound responds with the 404 page, or without a page to htmx, which expects a fragment.
 func (h *Handlers) renderNotFound(w http.ResponseWriter, r *http.Request) {
-	if r.Header.Get("HX-Request") != "" {
+	if web.WantsFragment(w, r) {
 		h.renderer.ClientError(w, r, http.StatusNotFound, "not found")
 		return
 	}

@@ -32,6 +32,11 @@ func TestRedirect(t *testing.T) {
 			wantStatus:   http.StatusOK,
 			wantHXHeader: "/login",
 		},
+		"htmx history request": {
+			headers:      []string{"HX-Request", "HX-History-Restore-Request"},
+			wantStatus:   http.StatusSeeOther,
+			wantLocation: "/login",
+		},
 	}
 
 	for name, tc := range tests {
@@ -48,7 +53,7 @@ func TestRedirect(t *testing.T) {
 			testhelpers.Equals(t, tc.wantStatus, rec.Code)
 			testhelpers.Equals(t, tc.wantLocation, rec.Header().Get("Location"))
 			testhelpers.Equals(t, tc.wantHXHeader, rec.Header().Get("HX-Redirect"))
-			testhelpers.Equals(t, "HX-Request", rec.Header().Get("Vary"))
+			testhelpers.Equals(t, []string{"HX-Request, HX-History-Restore-Request"}, rec.Header().Values("Vary"))
 		})
 	}
 }

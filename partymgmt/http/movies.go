@@ -36,7 +36,7 @@ func (h *Handlers) MoviesIndexHandler(w http.ResponseWriter, r *http.Request) {
 
 	templateData.Movies = movies
 
-	if r.Header.Get("HX-Request") != "" {
+	if web.WantsFragment(w, r) {
 		h.renderer.RenderPartial(w, r, http.StatusOK, "movies/partials/search_results.gohtml", templateData)
 		return
 	}

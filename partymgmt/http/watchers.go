@@ -5,6 +5,7 @@ import (
 	"strconv"
 
 	"github.com/jm96441n/movieswithfriends/identityaccess/services"
+	"github.com/jm96441n/movieswithfriends/web"
 )
 
 // ProfilesTemplateData represents template data for profile pages.
@@ -50,7 +51,7 @@ func (h *Handlers) WatchedMoviesHandler(w http.ResponseWriter, r *http.Request) 
 	templateData.NumPages = movieData.NumPages
 	templateData.CurPage = pageNum
 
-	if r.Header.Get("HX-Request") != "" {
+	if web.WantsFragment(w, r) {
 		h.renderer.RenderPartial(w, r, http.StatusOK, "profiles/partials/watch_list.gohtml", templateData)
 		return
 	}

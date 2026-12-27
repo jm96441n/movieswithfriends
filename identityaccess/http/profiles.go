@@ -179,7 +179,7 @@ func (h *Handlers) GetPaginatedWatchHistoryHandler(w http.ResponseWriter, r *htt
 		return
 	}
 
-	if r.Header.Get("HX-Request") != "" {
+	if web.WantsFragment(w, r) {
 		templateData := h.NewProfilesTemplateData(r, w, "/profile")
 		templateData.SetWatchedMovies(movieData.WatchedMovies)
 		templateData.SetPagination(pageNum, movieData.NumPages)
