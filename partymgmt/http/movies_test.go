@@ -2,8 +2,10 @@ package http_test
 
 import (
 	"context"
+	"fmt"
 	"net/http"
 	"net/http/httptest"
+	"net/url"
 	"strings"
 	"testing"
 
@@ -43,6 +45,43 @@ func TestMoviesIndexHandler_FragmentOnlyForHTMXSwaps(t *testing.T) {
 			testhelpers.Equals(t, http.StatusOK, rec.Code)
 			testhelpers.Equals(t, tc.wantPage, strings.Contains(rec.Body.String(), "<html"))
 			testhelpers.Equals(t, []string{"HX-Request, HX-History-Restore-Request"}, rec.Header().Values("Vary"))
+		})
+	}
+}
+
+func TestMoviesCreateHandler_TMDBFails(t *testing.T) {
+	t.Parallel()
+
+	ctx := context.Background()
+	connPool := testhelpers.SetupConnPool(ctx, t, "partymgmt_http_create_movie_schema")
+	t.Cleanup(connPool.Close)
+
+	tests := map[string]struct {
+		tmdbID     int
+		wantFlash  string
+		wantWarns  int
+		wantErrors int
+	}{
+		"unknown movie": {tmdbID: missingTMDBID, wantFlash: "This movie could not be found.", wantWarns: 1},
+		"broken response": {
+			tmdbID:     brokenTMDBID,
+			wantFlash:  "There was an error navigating to this movie, try again.",
+			wantErrors: 1,
+		},
+	}
+	for name, tc := range tests {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+
+			app := newPartyApp(t, connPool)
+			rec := app.send(1, http.MethodPost, "/movies/create", url.Values{"tmdb_id": {fmt.Sprint(tc.tmdbID)}}, false)
+
+			testhelpers.Equals(t, http.StatusSeeOther, rec.Code)
+			testhelpers.Equals(t, "/movies", rec.Header().Get("Location"))
+			testhelpers.Equals(t, []string{tc.wantFlash}, app.flash.errors)
+			testhelpers.Equals(t, tc.wantWarns, strings.Count(app.infoLog.String(), "level=WARN"))
+			testhelpers.Equals(t, tc.wantErrors, strings.Count(app.errorLog.String(), "level=ERROR"))
+			testhelpers.Equals(t, "[]", databaseState(ctx, t, connPool)["movies"])
 		})
 	}
 }

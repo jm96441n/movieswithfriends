@@ -67,6 +67,12 @@ func (h *Handlers) MoviesCreateHandler(w http.ResponseWriter, r *http.Request) {
 	}
 
 	movieID, err := h.moviesService.CreateMovie(ctx, logger, id)
+	if errors.Is(err, partymgmt.ErrMovieDoesNotExist) {
+		logger.WarnContext(ctx, "movie does not exist", slog.Any("error", err))
+		h.flashMessager.SetErrorFlashMessage(w, r, "This movie could not be found.")
+		http.Redirect(w, r, "/movies", http.StatusSeeOther)
+		return
+	}
 	if err != nil {
 		logger.ErrorContext(ctx, "failed to create movie", slog.Any("error", err))
 		h.flashMessager.SetErrorFlashMessage(w, r, "There was an error navigating to this movie, try again.")

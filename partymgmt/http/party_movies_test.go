@@ -48,6 +48,10 @@ func TestAddMovieToParties(t *testing.T) {
 			form:       func(partyFixture) url.Values { return url.Values{"movie_id": {"999999"}} },
 			wantStatus: http.StatusNotFound,
 		},
+		"movie unknown to TMDB": {
+			form:       func(partyFixture) url.Values { return url.Values{"tmdb_id": {fmt.Sprint(missingTMDBID)}} },
+			wantStatus: http.StatusNotFound,
+		},
 		"no movie": {
 			form:       func(partyFixture) url.Values { return url.Values{} },
 			wantStatus: http.StatusBadRequest,
@@ -93,7 +97,9 @@ func TestAddMovieToParties(t *testing.T) {
 				form.Set("party_ids[]", fmt.Sprint(f.idParty))
 			}
 			before := countRows(ctx, t, connPool, "party_movies", f.idParty)
+			moviesBefore := databaseState(ctx, t, connPool)["movies"]
 			app.errorLog.Reset()
+			app.infoLog.Reset()
 
 			if tc.brokenTable != "" {
 				_, err := connPool.Exec(ctx, fmt.Sprintf("alter table %[1]s rename to %[1]s_gone", tc.brokenTable))
@@ -112,6 +118,10 @@ func TestAddMovieToParties(t *testing.T) {
 			}
 			testhelpers.Equals(t, wantTrigger, rec.Header().Get("HX-Trigger"))
 			testhelpers.Equals(t, before+tc.wantAdded, countRows(ctx, t, connPool, "party_movies", f.idParty))
+			testhelpers.Equals(t, moviesBefore, databaseState(ctx, t, connPool)["movies"])
+			if tc.wantStatus == http.StatusNotFound {
+				testhelpers.Equals(t, 1, strings.Count(app.infoLog.String(), "level=WARN"))
+			}
 			testhelpers.Assert(t, strings.Count(app.errorLog.String(), "\n") == tc.wantErrors, "expected %d logged errors, got: %s", tc.wantErrors, app.errorLog)
 		})
 	}

@@ -26,6 +26,7 @@ import (
 const (
 	missingPartyID = 999999
 	brokenTMDBID   = 535353
+	missingTMDBID  = 646464
 	pendingEmail   = "ingrid@example.com"
 )
 
@@ -313,6 +314,11 @@ func newPartyApp(t *testing.T, conn *pgxpool.Pool) partyApp {
 		}
 		if strings.Contains(r.URL.Path, fmt.Sprint(brokenTMDBID)) {
 			fmt.Fprint(w, "not JSON")
+			return
+		}
+		if strings.Contains(r.URL.Path, fmt.Sprint(missingTMDBID)) {
+			w.WriteHeader(http.StatusNotFound)
+			fmt.Fprint(w, `{"success":false,"status_code":34,"status_message":"The resource you requested could not be found."}`)
 			return
 		}
 		fmt.Fprint(w, "{}")

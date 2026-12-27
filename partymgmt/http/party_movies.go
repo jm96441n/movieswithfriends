@@ -24,6 +24,11 @@ func (h *Handlers) addMovieToParties(w http.ResponseWriter, r *http.Request, par
 	// Without a party there is nothing to save, and the dialog closes.
 	if len(parties.idParties) > 0 {
 		movieID, err := h.moviesService.GetOrCreateMovie(ctx, logger, mgmtMovieID)
+		if errors.Is(err, partymgmt.ErrMovieDoesNotExist) {
+			logger.WarnContext(ctx, "movie does not exist", slog.Any("error", err))
+			h.renderer.ClientError(w, r, http.StatusNotFound, "movie not found")
+			return
+		}
 		if err != nil {
 			h.renderer.ServerError(w, r, err)
 			return

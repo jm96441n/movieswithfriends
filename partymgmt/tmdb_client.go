@@ -8,17 +8,23 @@ import (
 	"log/slog"
 	"net/http"
 	"net/url"
+	"time"
 
 	"github.com/hashicorp/go-retryablehttp"
 	"github.com/jm96441n/movieswithfriends/metrics"
 	"github.com/jm96441n/movieswithfriends/partymgmt/store"
 )
 
+// trailerTimeout leaves time for one retry. It must stay well below the server's write timeout, because the retries of a
+// failing request take longer than that, and the user would get no response.
+const trailerTimeout = 3 * time.Second
+
 type TMDBClient struct {
 	client     *retryablehttp.Client
 	tmdbKey    string
 	baseURL    string
 	genreCache genreCache
+	logger     *slog.Logger
 }
 
 type genreCache struct {
@@ -68,6 +74,7 @@ func NewTMDBClient(ctx context.Context, baseURL, apiKey string, logger *slog.Log
 		baseURL:    baseURL,
 		tmdbKey:    apiKey,
 		genreCache: genreCache{genres: make(map[int]Genre)},
+		logger:     logger,
 	}
 	err := client.fillCache(ctx)
 	if err != nil {
@@ -144,27 +151,17 @@ func (t *TMDBClient) Search(ctx context.Context, term string, page int) (SearchR
 	return result, nil
 }
 
+// GetMovie returns ErrMovieDoesNotExist if TMDB does not know the movie. A movie whose videos cannot be loaded is returned
+// without a trailer, unless ctx is done.
 func (t *TMDBClient) GetMovie(ctx context.Context, id int) (*TMDBMovie, error) {
 	ctx, span, _ := metrics.SpanFromContext(ctx, "TMDBClient.GetMovie")
 	defer span.End()
-	req, err := t.newRequest(ctx, http.MethodGet, fmt.Sprintf("%s/movie/%d?append_to_response=credits", t.baseURL, id))
-	if err != nil {
-		return nil, err
-	}
-
-	res, err := t.client.Do(req)
-	if err != nil {
-		return nil, err
-	}
-
-	defer res.Body.Close()
-	respBody, err := io.ReadAll(res.Body)
-	if err != nil {
-		return nil, err
-	}
 
 	result := &TMDBMovie{}
-	err = json.Unmarshal(respBody, result)
+	status, err := t.getJSON(ctx, fmt.Sprintf("%s/movie/%d?append_to_response=credits", t.baseURL, id), result)
+	if status == http.StatusNotFound {
+		return nil, fmt.Errorf("%w: %w", ErrMovieDoesNotExist, err)
+	}
 	if err != nil {
 		return nil, err
 	}
@@ -175,26 +172,16 @@ func (t *TMDBClient) GetMovie(ctx context.Context, id int) (*TMDBMovie, error) {
 		result.PosterURL = "https://placehold.co/270x400?text=No+Poster+Available"
 	}
 
-	req, err = t.newRequest(ctx, http.MethodGet, fmt.Sprintf("%s/movie/%d/videos", t.baseURL, id))
-	if err != nil {
-		return nil, err
-	}
-
-	res, err = t.client.Do(req)
-	if err != nil {
-		return nil, err
-	}
-
-	defer res.Body.Close()
-	respBody, err = io.ReadAll(res.Body)
-	if err != nil {
-		return nil, err
-	}
-
 	trailers := trailerResults{}
-	err = json.Unmarshal(respBody, &trailers)
+	trailerCtx, cancel := context.WithTimeout(ctx, trailerTimeout)
+	defer cancel()
+	_, err = t.getJSON(trailerCtx, fmt.Sprintf("%s/movie/%d/videos", t.baseURL, id), &trailers)
 	if err != nil {
-		return nil, err
+		if ctx.Err() != nil {
+			return nil, err
+		}
+		t.logger.WarnContext(ctx, "failed to get trailer, continuing without it", slog.Int("tmdb_id", id), slog.Any("error", err))
+		return result, nil
 	}
 
 	for _, trailer := range trailers.Results {
@@ -205,6 +192,31 @@ func (t *TMDBClient) GetMovie(ctx context.Context, id int) (*TMDBMovie, error) {
 	}
 
 	return result, nil
+}
+
+// getJSON decodes the response into result. Any status other than 200 is an error. The error leaves out the response body,
+// because errors are logged and the body is not ours. The returned status is 0 if there was no response.
+func (t *TMDBClient) getJSON(ctx context.Context, url string, result any) (int, error) {
+	req, err := t.newRequest(ctx, http.MethodGet, url)
+	if err != nil {
+		return 0, err
+	}
+
+	res, err := t.client.Do(req)
+	if err != nil {
+		return 0, err
+	}
+	defer res.Body.Close()
+
+	if res.StatusCode != http.StatusOK {
+		return res.StatusCode, fmt.Errorf("tmdb request failed: status %d", res.StatusCode)
+	}
+
+	respBody, err := io.ReadAll(res.Body)
+	if err != nil {
+		return res.StatusCode, err
+	}
+	return res.StatusCode, json.Unmarshal(respBody, result)
 }
 
 func (t *TMDBClient) newRequest(ctx context.Context, method, url string) (*retryablehttp.Request, error) {
