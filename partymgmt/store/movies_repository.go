@@ -130,21 +130,20 @@ type CreateMovieParams struct {
 func (p *MoviesRepository) CreateMovie(ctx context.Context, createParams CreateMovieParams) (int, error) {
 	ctx, span, _ := metrics.SpanFromContext(ctx, "MoviesRepository.CreateMovie")
 	defer span.End()
-	var (
-		releaseDate time.Time
-		err         error
-	)
 
+	// The date is saved as NULL when it is not known.
+	var releaseDate *time.Time
 	if createParams.ReleaseDate != "" {
-		releaseDate, err = time.Parse("2006-01-02", createParams.ReleaseDate)
+		date, err := time.Parse(time.DateOnly, createParams.ReleaseDate)
 		if err != nil {
 			return 0, err
 		}
+		releaseDate = &date
 	}
 
 	var movieID int
 
-	err = p.db.QueryRow(ctx, insertMovieQuery,
+	err := p.db.QueryRow(ctx, insertMovieQuery,
 		createParams.Title,
 		releaseDate,
 		createParams.Overview,

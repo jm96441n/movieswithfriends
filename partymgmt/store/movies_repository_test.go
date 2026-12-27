@@ -37,6 +37,38 @@ func TestCreateMovie_LongText(t *testing.T) {
 	}
 }
 
+func TestCreateMovie_ReleaseDate(t *testing.T) {
+	t.Parallel()
+
+	ctx := t.Context()
+	connPool := testhelpers.SetupConnPool(ctx, t, baseSchemaName+"_create_movie_release_date_schema")
+	t.Cleanup(connPool.Close)
+	repo := store.NewMoviesRepository(connPool)
+
+	tests := map[string]struct {
+		releaseDate string
+		// want is the value of the column.
+		want string
+	}{
+		"known":   {"1999-03-31", "1999-03-31 00:00:00"},
+		"missing": {"", "null"},
+	}
+
+	tmdbID := 0
+	for name, tc := range tests {
+		tmdbID++
+		t.Run(name, func(t *testing.T) {
+			id, err := repo.CreateMovie(ctx, store.CreateMovieParams{Title: "The Matrix", ReleaseDate: tc.releaseDate, Genres: []string{}, TMDBID: tmdbID})
+			testhelpers.Ok(t, err, "failed to create movie")
+
+			var got string
+			err = connPool.QueryRow(ctx, "select coalesce(release_date::text, 'null') from movies where id_movie = $1", id).Scan(&got)
+			testhelpers.Ok(t, err, "failed to read release date")
+			testhelpers.Equals(t, tc.want, got)
+		})
+	}
+}
+
 func TestGetMovie_NullDetails(t *testing.T) {
 	t.Parallel()
 

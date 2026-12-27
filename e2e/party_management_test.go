@@ -508,7 +508,7 @@ func testSelectedMovieDetails(ctx context.Context, testConn *pgxpool.Pool, page 
 		trailer := page.GetByRole("link", playwright.PageGetByRoleOptions{Name: "Watch Trailer"})
 
 		update(`runtime = 170, release_date = '1995-06-15', genres = '{Crime,Drama}', tagline = 'A crime saga', trailer_url = 'https://www.youtube.com/watch?v=heat'`)
-		helpers.Ok(t, asserter.Locator(details).ToHaveText(regexp.MustCompile(`^\s*Jun \d\d, 1995\s+•\s+Crime, Drama\s+•\s+2h 50m\s*$`)), "expected all details")
+		helpers.Ok(t, asserter.Locator(details).ToHaveText(regexp.MustCompile(`^\s*Jun 15, 1995\s+•\s+Crime, Drama\s+•\s+2h 50m\s*$`)), "expected all details")
 		helpers.Ok(t, asserter.Locator(page.GetByText("A crime saga")).ToBeVisible(), "expected the tagline")
 		helpers.Ok(t, asserter.Locator(trailer).ToHaveAttribute("href", "https://www.youtube.com/watch?v=heat"), "expected a link to the trailer")
 		helpers.Ok(t, asserter.Locator(trailer).ToHaveAttribute("target", "_blank"), "expected the trailer to open in a new tab")

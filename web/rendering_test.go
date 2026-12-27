@@ -109,3 +109,32 @@ func TestCountNoun(t *testing.T) {
 		})
 	}
 }
+
+func TestFormatStringDate(t *testing.T) {
+	t.Parallel()
+
+	formatStringDate, ok := (&Renderer{}).templFunctions()["formatStringDate"].(func(string) string)
+	if !ok {
+		t.Fatal("expected formatStringDate to take and return a string")
+	}
+
+	tests := map[string]struct {
+		in   string
+		want string
+	}{
+		"last day of a month": {"1999-03-31", "Mar 31, 1999"},
+		"first day of a year": {"2000-01-01", "Jan 01, 2000"},
+		"missing":             {"", ""},
+		"invalid":             {"soon", ""},
+	}
+
+	for name, tc := range tests {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+
+			if got := formatStringDate(tc.in); got != tc.want {
+				t.Errorf("expected %q, got %q", tc.want, got)
+			}
+		})
+	}
+}

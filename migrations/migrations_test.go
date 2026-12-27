@@ -7,6 +7,7 @@ import (
 	"io/fs"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgconn"
@@ -230,6 +231,38 @@ func TestMigrations_GoingDownFitsMoviesIntoLengthLimits(t *testing.T) {
 	_, err = provider.Up(ctx)
 	testhelpers.Ok(t, err, "failed to migrate up again")
 	testhelpers.Equals(t, want, queryStrings(ctx, t, connPool, movieText))
+}
+
+func TestMigrations_ClearMissingReleaseDates(t *testing.T) {
+	t.Parallel()
+
+	// beforeClearMissingReleaseDates is the version before the one that clears them.
+	const beforeClearMissingReleaseDates = 20261227170000
+
+	ctx := t.Context()
+	connPool := testhelpers.SetupConnPool(ctx, t, "migrations_missing_release_dates")
+	t.Cleanup(connPool.Close)
+	provider := newProvider(t, connPool)
+	_, err := provider.DownTo(ctx, beforeClearMissingReleaseDates)
+	testhelpers.Ok(t, err, "failed to migrate down")
+
+	// The first movie has Go's zero time, which is how a missing date was saved.
+	_, err = connPool.Exec(ctx, `
+		INSERT INTO movies (title, poster_url, tmdb_id, overview, tagline, release_date)
+		VALUES ('Missing', '', 1, '', '', $1), ('Known', '', 2, '', '', '1999-03-31'), ('Null', '', 3, '', '', NULL)`, time.Time{})
+	testhelpers.Ok(t, err, "failed to insert movies")
+
+	const releaseDates = "SELECT coalesce(release_date::text, 'null') FROM movies ORDER BY id_movie"
+	testhelpers.Equals(t, []string{"0001-01-01 00:00:00", "1999-03-31 00:00:00", "null"}, queryStrings(ctx, t, connPool, releaseDates))
+
+	want := []string{"null", "1999-03-31 00:00:00", "null"}
+	_, err = provider.Up(ctx)
+	testhelpers.Ok(t, err, "failed to migrate up")
+	testhelpers.Equals(t, want, queryStrings(ctx, t, connPool, releaseDates))
+
+	_, err = provider.DownTo(ctx, beforeClearMissingReleaseDates)
+	testhelpers.Ok(t, err, "failed to migrate down again")
+	testhelpers.Equals(t, want, queryStrings(ctx, t, connPool, releaseDates))
 }
 
 func queryStrings(ctx context.Context, t *testing.T, connPool *pgxpool.Pool, query string) []string {

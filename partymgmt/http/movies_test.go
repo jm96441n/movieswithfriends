@@ -96,7 +96,7 @@ func TestMoviesShowHandler_UnknownDetails(t *testing.T) {
 	app := newPartyApp(t, connPool)
 
 	// The icons are in the quick info row and the labels in the Details card.
-	date := []string{"fa-calendar", ">Release Date<"}
+	date := []string{"fa-calendar", ">Release Date<", "Jun 15, 1995"}
 	runtime := []string{"fa-clock", ">Runtime<", "2h 50m"}
 	genres := []string{"fa-film", "Crime, Drama"}
 	trailer := []string{"Watch Trailer"}

@@ -391,7 +391,6 @@ func (p PartyRepository) IsPartyMember(ctx context.Context, idWatcher, idParty i
 	return isMember, err
 }
 
-// Movies without a release date are stored with Go's zero time, which is returned as null.
 const getMoviesForPartyQuery = `
 SELECT watch_status, jsonb_agg(
   jsonb_build_object(
@@ -420,7 +419,7 @@ FROM (
           movies.poster_url,
           movies.genres,
           movies.runtime,
-          to_char(nullif(movies.release_date, '0001-01-01'), 'YYYY-MM-DD') as release_date,
+          to_char(movies.release_date, 'YYYY-MM-DD') as release_date,
           movies.tagline,
           movies.trailer_url,
           profiles.first_name,

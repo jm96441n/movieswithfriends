@@ -431,26 +431,25 @@ func TestPartyPage_SelectedMovieDetails(t *testing.T) {
 	tests := map[string]struct {
 		// set is applied to a movie that has all details.
 		set string
-		// wantDetails is the line with the release date, genres and runtime, without the day of the release.
+		// wantDetails is the line with the release date, genres and runtime.
 		wantDetails              string
 		wantTagline, wantTrailer bool
 	}{
-		"complete":           {"title = title", "1995 • Crime, Drama • 2h 50m", true, true},
+		"complete":           {"title = title", "Jun 15, 1995 • Crime, Drama • 2h 50m", true, true},
 		"null":               {"runtime = null, release_date = null, genres = null, tagline = '', trailer_url = null", "", false, false},
-		"empty":              {"runtime = 0, release_date = '0001-01-01', genres = '{}', tagline = '', trailer_url = ''", "", false, false},
-		"no date":            {"release_date = '0001-01-01'", "Crime, Drama • 2h 50m", true, true},
-		"no genres":          {"genres = null", "1995 • 2h 50m", true, true},
-		"no runtime":         {"runtime = null", "1995 • Crime, Drama", true, true},
-		"only the date":      {"runtime = 0, genres = '{}'", "1995", true, true},
+		"empty":              {"runtime = 0, release_date = null, genres = '{}', tagline = '', trailer_url = ''", "", false, false},
+		"no date":            {"release_date = null", "Crime, Drama • 2h 50m", true, true},
+		"no genres":          {"genres = null", "Jun 15, 1995 • 2h 50m", true, true},
+		"no runtime":         {"runtime = null", "Jun 15, 1995 • Crime, Drama", true, true},
+		"only the date":      {"runtime = 0, genres = '{}'", "Jun 15, 1995", true, true},
 		"only genres":        {"runtime = 0, release_date = null", "Crime, Drama", true, true},
 		"only the runtime":   {"release_date = null, genres = null", "2h 50m", true, true},
-		"script trailer":     {"trailer_url = 'javascript:alert(1)'", "1995 • Crime, Drama • 2h 50m", true, false},
-		"mail trailer":       {"trailer_url = 'mailto:a@example.com'", "1995 • Crime, Drama • 2h 50m", true, false},
-		"relative trailer":   {"trailer_url = '/watch'", "1995 • Crime, Drama • 2h 50m", true, false},
-		"plain http trailer": {"trailer_url = 'http://example.com/heat'", "1995 • Crime, Drama • 2h 50m", true, true},
+		"script trailer":     {"trailer_url = 'javascript:alert(1)'", "Jun 15, 1995 • Crime, Drama • 2h 50m", true, false},
+		"mail trailer":       {"trailer_url = 'mailto:a@example.com'", "Jun 15, 1995 • Crime, Drama • 2h 50m", true, false},
+		"relative trailer":   {"trailer_url = '/watch'", "Jun 15, 1995 • Crime, Drama • 2h 50m", true, false},
+		"plain http trailer": {"trailer_url = 'http://example.com/heat'", "Jun 15, 1995 • Crime, Drama • 2h 50m", true, true},
 	}
 	detailsLine := regexp.MustCompile(`(?s)id="selected-movie-details">(.*?)</p>`)
-	day := regexp.MustCompile(`^Jun \d\d, `)
 	// The titles also appear in Recent Activity, so these match the title within a row of each list.
 	unwatchedRow := regexp.MustCompile(`class="list-group-item unwatched-movie">\s*<div [^>]*>\s*<div [^>]*>\s*<h6 [^>]*>Unwatched \d+</h6>`)
 	watchedRow := regexp.MustCompile(`<h6 [^>]*>Other \d+</h6>\s*<small [^>]*>Watched on Mar 15, 2024</small`)
@@ -475,7 +474,7 @@ func TestPartyPage_SelectedMovieDetails(t *testing.T) {
 				details = strings.Join(strings.Fields(match[1]), " ")
 				testhelpers.Assert(t, details != "", "expected no empty paragraph")
 			}
-			testhelpers.Equals(t, tc.wantDetails, day.ReplaceAllString(details, ""))
+			testhelpers.Equals(t, tc.wantDetails, details)
 			testhelpers.Equals(t, tc.wantTagline, strings.Contains(body, "A crime saga"))
 			testhelpers.Equals(t, tc.wantTrailer, strings.Contains(body, "Watch Trailer"))
 			for _, unwanted := range []string{"0h 0m", "Trailer Not Available", `<p class="mb-4"></p>`, "ZgotmplZ"} {

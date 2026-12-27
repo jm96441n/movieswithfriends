@@ -338,22 +338,19 @@ func (rr *Renderer) templFunctions() template.FuncMap {
 			dateOnly := date.In(est).Format("Jan 02, 2006")
 			return dateOnly
 		},
+		// formatStringDate formats a YYYY-MM-DD calendar date. It has no time zone, so it must not be converted to one.
 		"formatStringDate": func(in string) string {
-			utcTime, err := time.Parse("2006-01-02", in)
-			if err != nil {
-				fmt.Printf("Error parsing time: %v\n", err)
+			if in == "" {
 				return ""
 			}
 
-			est, err := time.LoadLocation("America/New_York")
+			date, err := time.Parse(time.DateOnly, in)
 			if err != nil {
-				fmt.Printf("Error loading timezone: %v\n", err)
+				fmt.Printf("Error parsing date: %v\n", err)
 				return ""
 			}
 
-			// Convert to EST and format date only
-			dateOnly := utcTime.In(est).Format("Jan 02, 2006")
-			return dateOnly
+			return date.Format("Jan 02, 2006")
 		},
 	}
 }
