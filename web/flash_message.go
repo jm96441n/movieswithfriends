@@ -3,6 +3,7 @@ package web
 import (
 	"log/slog"
 	"net/http"
+	"slices"
 
 	"github.com/gorilla/sessions"
 	"github.com/jm96441n/movieswithfriends/metrics"
@@ -34,6 +35,8 @@ func (a *FlashMessager) SetErrorFlashMessage(w http.ResponseWriter, r *http.Requ
 	a.setFlashMessage(w, r, FlashErrorKey, msg)
 }
 
+// setFlashMessage adds the message unless it is already waiting to be shown, because several requests can fail for the same
+// reason before the next page is rendered.
 func (a *FlashMessager) setFlashMessage(w http.ResponseWriter, r *http.Request, key, msg string) {
 	ctx, span, _ := metrics.SpanFromContext(r.Context(), "Application.setFlashMessage")
 	defer span.End()
@@ -45,7 +48,10 @@ func (a *FlashMessager) setFlashMessage(w http.ResponseWriter, r *http.Request, 
 	}
 
 	a.logger.DebugContext(ctx, "adding flash message")
-	session.AddFlash(msg, key)
+	pending, _ := session.Values[key].([]any)
+	if !slices.Contains(pending, any(msg)) {
+		session.AddFlash(msg, key)
+	}
 	if err := session.Save(r, w); err != nil {
 		a.logger.ErrorContext(ctx, "failed to save flash message", slog.Any("error", err))
 	}
