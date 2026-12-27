@@ -100,7 +100,7 @@ func (e *profileEditEnv) newHandlers(t *testing.T, logger *slog.Logger) *identit
 		e.profileSvc,
 		nil,
 		&identityaccess.Authenticator{ProfileRepository: store.NewProfileRepository(e.connPool)},
-		nil,
+		signupTelemetry{},
 		logger,
 	)
 }
@@ -267,6 +267,93 @@ func TestProfileEditHandler_ValidationErrors(t *testing.T) {
 
 	for name, test := range tests {
 		t.Run(name, test)
+	}
+}
+
+// fieldLengthTests submit names and emails around the longest length the database can store.
+var fieldLengthTests = map[string]struct {
+	field, value string
+	// wantMessage is empty when the value is accepted.
+	wantMessage string
+}{
+	"longest first name":            {field: "firstName", value: strings.Repeat("a", 100)},
+	"longest multi-byte first name": {field: "firstName", value: strings.Repeat("é", 100)},
+	"longest last name":             {field: "lastName", value: strings.Repeat("a", 100)},
+	"longest multi-byte last name":  {field: "lastName", value: strings.Repeat("🎬", 100)},
+	"longest email":                 {field: "email", value: strings.Repeat("a", 88) + "@example.com"},
+	"longest multi-byte email":      {field: "email", value: strings.Repeat("é", 88) + "@example.com"},
+
+	"too long first name":            {field: "firstName", value: strings.Repeat("a", 101), wantMessage: "First Name must be 100 characters or fewer"},
+	"too long multi-byte first name": {field: "firstName", value: strings.Repeat("é", 101), wantMessage: "First Name must be 100 characters or fewer"},
+	"too long last name":             {field: "lastName", value: strings.Repeat("a", 101), wantMessage: "Last Name must be 100 characters or fewer"},
+	"too long multi-byte last name":  {field: "lastName", value: strings.Repeat("🎬", 101), wantMessage: "Last Name must be 100 characters or fewer"},
+	"too long email":                 {field: "email", value: strings.Repeat("a", 89) + "@example.com", wantMessage: "Email must be 100 characters or fewer"},
+	"too long multi-byte email":      {field: "email", value: strings.Repeat("é", 89) + "@example.com", wantMessage: "Email must be 100 characters or fewer"},
+}
+
+// assertTooLong checks that the page marks only the given field as invalid, and says that it is too long.
+func assertTooLong(t *testing.T, rec *httptest.ResponseRecorder, field, wantMessage string) {
+	t.Helper()
+
+	if rec.Code != http.StatusBadRequest {
+		t.Fatalf("expected status %d, got %d", http.StatusBadRequest, rec.Code)
+	}
+	body := rec.Body.String()
+	if !strings.Contains(body, wantMessage) {
+		t.Errorf("expected the message %q in the page", wantMessage)
+	}
+	if got := strings.Count(body, "characters or fewer"); got != 1 {
+		t.Errorf("expected one length message, got %d", got)
+	}
+
+	inputs := parseInputs(body)
+	for _, name := range []string{"firstName", "lastName", "email"} {
+		if got, want := slices.Contains(strings.Fields(inputs[name]["class"]), "is-invalid"), name == field; got != want {
+			t.Errorf("expected %s invalid marker to be %t, got %t", name, want, got)
+		}
+		testhelpers.Equals(t, "100", inputs[name]["maxlength"])
+	}
+}
+
+func TestProfileEditHandler_FieldLengths(t *testing.T) {
+	t.Parallel()
+
+	env := newProfileEditEnv(t, "identityaccess_http_profile_edit_lengths_schema")
+
+	for name, tc := range fieldLengthTests {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+
+			email := strings.ReplaceAll(name, " ", "-") + "@example.com"
+			profile := env.createProfile(t, email)
+			form := url.Values{
+				"firstName":       {"Janet"},
+				"lastName":        {"Smith"},
+				"email":           {email},
+				"currentPassword": {profileEditPassword},
+			}
+			form.Set(tc.field, tc.value)
+
+			rec := env.submit(t, slog.New(slog.DiscardHandler), profile.ID, form)
+
+			want := map[string]string{"firstName": "Jane", "lastName": "Doe", "email": email}
+			if tc.wantMessage == "" {
+				testhelpers.Equals(t, http.StatusSeeOther, rec.Code)
+				for field := range want {
+					want[field] = form.Get(field)
+				}
+			} else {
+				assertTooLong(t, rec, tc.field, tc.wantMessage)
+				inputs := parseInputs(rec.Body.String())
+				for field := range want {
+					testhelpers.Equals(t, form.Get(field), inputs[field]["value"])
+				}
+			}
+
+			got, err := env.profileSvc.GetProfileByID(context.Background(), profile.ID)
+			testhelpers.Ok(t, err, "failed to get profile")
+			testhelpers.Equals(t, want, map[string]string{"firstName": got.FirstName, "lastName": got.LastName, "email": got.Account.Email})
+		})
 	}
 }
 

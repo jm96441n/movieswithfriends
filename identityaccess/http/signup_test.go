@@ -110,6 +110,44 @@ func TestSignUpHandler_PendingInvitations(t *testing.T) {
 	testhelpers.Equals(t, 2, countAll(ctx, t, connPool, "invitations"))
 }
 
+func TestSignUpHandler_FieldLengths(t *testing.T) {
+	t.Parallel()
+
+	ctx := context.Background()
+	env := newProfileEditEnv(t, "identityaccess_http_signup_lengths_schema")
+	handlers := env.newHandlers(t, slog.New(slog.DiscardHandler))
+
+	// The handler gives each signup half a second, so they run one at a time to not slow each other down.
+	for name, tc := range fieldLengthTests {
+		t.Run(name, func(t *testing.T) {
+			form := url.Values{
+				"firstName": {"Jane"},
+				"lastName":  {"Doe"},
+				"email":     {strings.ReplaceAll(name, " ", "-") + "@example.com"},
+				"password":  {"1Password"},
+			}
+			form.Set(tc.field, tc.value)
+
+			req := httptest.NewRequest(http.MethodPost, "/signup", strings.NewReader(form.Encode()))
+			req.Header.Set("Content-Type", "application/x-www-form-urlencoded")
+			rec := httptest.NewRecorder()
+			handlers.SignUpHandler(rec, req)
+
+			got, err := store.NewProfileRepository(env.connPool).GetProfileByEmail(ctx, form.Get("email"))
+			if tc.wantMessage != "" {
+				assertTooLong(t, rec, tc.field, tc.wantMessage)
+				testhelpers.Assert(t, errors.Is(err, store.ErrNoRecord), "expected no account, got error %v", err)
+				return
+			}
+
+			testhelpers.Equals(t, http.StatusSeeOther, rec.Code)
+			testhelpers.Ok(t, err, "failed to get the new profile")
+			testhelpers.Equals(t, form.Get("firstName"), got.FirstName)
+			testhelpers.Equals(t, form.Get("lastName"), got.LastName)
+		})
+	}
+}
+
 func countAll(ctx context.Context, t *testing.T, conn *pgxpool.Pool, table string) int {
 	t.Helper()
 

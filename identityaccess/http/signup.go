@@ -46,6 +46,7 @@ func (h *Handlers) SignUpHandler(w http.ResponseWriter, r *http.Request) {
 			// Get signup-specific template data
 			data := h.NewSignupTemplateData(r, w, "/signup")
 			data.InitHasErrorFields()
+			data.setLengthErrors(signupErr.FirstNameError, signupErr.LastNameError, signupErr.EmailError)
 
 			// Get pointers to error fields
 			email, password, firstName, lastName := data.GetErrorFields()

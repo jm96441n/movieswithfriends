@@ -105,6 +105,7 @@ func (h *Handlers) ProfileEditHandler(w http.ResponseWriter, r *http.Request) {
 			status = http.StatusBadRequest
 
 			templateData.InitHasErrorFields()
+			templateData.setLengthErrors(editErr.FirstNameError, editErr.LastNameError, editErr.EmailError)
 			email, password, firstName, lastName := templateData.GetErrorFields()
 
 			if editErr.EmailError != nil {

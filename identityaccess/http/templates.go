@@ -1,12 +1,30 @@
 package http
 
 import (
+	"errors"
 	"net/http"
 
 	"github.com/jm96441n/movieswithfriends/identityaccess"
 	"github.com/jm96441n/movieswithfriends/partymgmt"
 	"github.com/jm96441n/movieswithfriends/web"
 )
+
+// lengthErrors tells the signup and profile forms which fields are too long, and how long they may be.
+type lengthErrors struct {
+	FirstNameTooLong bool
+	LastNameTooLong  bool
+	EmailTooLong     bool
+}
+
+func (lengthErrors) MaxNameLength() int { return identityaccess.MaxNameLength }
+
+func (lengthErrors) MaxEmailLength() int { return identityaccess.MaxEmailLength }
+
+func (l *lengthErrors) setLengthErrors(firstNameErr, lastNameErr, emailErr error) {
+	l.FirstNameTooLong = errors.Is(firstNameErr, identityaccess.ErrFirstNameTooLong)
+	l.LastNameTooLong = errors.Is(lastNameErr, identityaccess.ErrLastNameTooLong)
+	l.EmailTooLong = errors.Is(emailErr, identityaccess.ErrEmailTooLong)
+}
 
 type ProfilesTemplateData struct {
 	Profile               *identityaccess.Profile
@@ -23,6 +41,7 @@ type ProfilesTemplateData struct {
 	HasPasswordMatchError *bool
 	// HasNewPasswordError is only set on an error, so that the cleared field is never marked valid.
 	HasNewPasswordError *bool
+	lengthErrors
 	web.BaseTemplateData
 }
 
@@ -73,6 +92,7 @@ type SignupTemplateData struct {
 	HasPasswordError  *bool
 	HasFirstNameError *bool
 	HasLastNameError  *bool
+	lengthErrors
 	web.BaseTemplateData
 }
 

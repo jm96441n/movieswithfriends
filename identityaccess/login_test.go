@@ -84,6 +84,28 @@ func TestSignupReq_Validate(t *testing.T) {
 			},
 			want: &identityaccess.SignupValidationError{LastNameError: identityaccess.ErrMissingLastName},
 		},
+		"longestValues": {
+			req: &identityaccess.SignupReq{
+				Email:     strings.Repeat("a", 88) + "@example.com",
+				Password:  "1Password",
+				FirstName: strings.Repeat("a", 100),
+				LastName:  strings.Repeat("é", 100),
+			},
+			want: nil,
+		},
+		"tooLongValues": {
+			req: &identityaccess.SignupReq{
+				Email:     strings.Repeat("a", 89) + "@example.com",
+				Password:  "1Password",
+				FirstName: strings.Repeat("a", 101),
+				LastName:  strings.Repeat("é", 101),
+			},
+			want: &identityaccess.SignupValidationError{
+				EmailError:     identityaccess.ErrEmailTooLong,
+				FirstNameError: identityaccess.ErrFirstNameTooLong,
+				LastNameError:  identityaccess.ErrLastNameTooLong,
+			},
+		},
 	}
 
 	for name, tc := range testCases {

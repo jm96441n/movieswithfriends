@@ -32,9 +32,16 @@
                     name="firstName"
                     class="form-control {{ isInvalidClass .HasFirstNameError }}"
                     id="firstName"
+                    maxlength="{{ .MaxNameLength }}"
                     required
                   />
-                  <div class="invalid-feedback">First Name is required</div>
+                  <div class="invalid-feedback">
+                    {{ if .FirstNameTooLong }}
+                      First Name must be {{ .MaxNameLength }} characters or fewer
+                    {{ else }}
+                      First Name is required
+                    {{ end }}
+                  </div>
                 </div>
                 <div class="col-md-6">
                   <label for="lastName" class="form-label">Last Name</label>
@@ -43,9 +50,16 @@
                     name="lastName"
                     class="form-control {{ isInvalidClass .HasLastNameError }}"
                     id="lastName"
+                    maxlength="{{ .MaxNameLength }}"
                     required
                   />
-                  <div class="invalid-feedback">Last Name is required</div>
+                  <div class="invalid-feedback">
+                    {{ if .LastNameTooLong }}
+                      Last Name must be {{ .MaxNameLength }} characters or fewer
+                    {{ else }}
+                      Last Name is required
+                    {{ end }}
+                  </div>
                 </div>
               </div>
 
@@ -57,9 +71,16 @@
                   name="email"
                   class="form-control {{ isInvalidClass .HasEmailError }}"
                   id="email"
+                  maxlength="{{ .MaxEmailLength }}"
                   required
                 />
-                <div class="invalid-feedback">Email is required</div>
+                <div class="invalid-feedback">
+                  {{ if .EmailTooLong }}
+                    Email must be {{ .MaxEmailLength }} characters or fewer
+                  {{ else }}
+                    Email is required
+                  {{ end }}
+                </div>
               </div>
 
               <!-- Password Field -->

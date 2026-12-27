@@ -207,23 +207,15 @@ func (s *ProfileEditValidationError) IsNil() bool {
 	return s.EmailError == nil && s.PasswordError == nil && s.NewPasswordError == nil && s.NewPasswordMatchError == nil && s.FirstNameError == nil && s.LastNameError == nil
 }
 
-// validateUpdateRequest checks the required fields, the strength of a new password if there is one and, when the email or
-// password is changing, the current password.
+// validateUpdateRequest checks the required fields and their lengths, the strength of a new password if there is one and,
+// when the email or password is changing, the current password.
 func (p *Profile) validateUpdateRequest(ctx context.Context, req ProfileUpdateReq) error {
 	_, span, _ := metrics.SpanFromContext(ctx, "validateUpdateRequest")
 	defer span.End()
 	var err ProfileEditValidationError
-	if req.FirstName == "" {
-		err.FirstNameError = ErrFirstNameIsRequired
-	}
-
-	if req.LastName == "" {
-		err.LastNameError = ErrLastNameIsRequired
-	}
-
-	if req.Email == "" {
-		err.EmailError = ErrEmailIsRequired
-	}
+	err.FirstNameError = validateText(req.FirstName, MaxNameLength, ErrFirstNameIsRequired, ErrFirstNameTooLong)
+	err.LastNameError = validateText(req.LastName, MaxNameLength, ErrLastNameIsRequired, ErrLastNameTooLong)
+	err.EmailError = validateText(req.Email, MaxEmailLength, ErrEmailIsRequired, ErrEmailTooLong)
 
 	if req.NewPassword != "" {
 		err.NewPasswordError = validatePassword(req.NewPassword)

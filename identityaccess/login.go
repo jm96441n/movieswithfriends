@@ -7,10 +7,17 @@ import (
 	"log/slog"
 	"regexp"
 	"strings"
+	"unicode/utf8"
 
 	"github.com/jm96441n/movieswithfriends/identityaccess/store"
 	"github.com/jm96441n/movieswithfriends/metrics"
 	"golang.org/x/crypto/bcrypt"
+)
+
+// Longest values, in characters, that fit the columns of the accounts and profiles tables.
+const (
+	MaxNameLength  = 100
+	MaxEmailLength = 100
 )
 
 type SignupReq struct {
@@ -47,6 +54,9 @@ var (
 	ErrPasswordMissingUppercaseChar = errors.New("password must contain at least one uppercase character")
 	ErrMissingFirstName             = errors.New("first name is required")
 	ErrMissingLastName              = errors.New("last name is required")
+	ErrFirstNameTooLong             = fmt.Errorf("first name must be %d characters or fewer", MaxNameLength)
+	ErrLastNameTooLong              = fmt.Errorf("last name must be %d characters or fewer", MaxNameLength)
+	ErrEmailTooLong                 = fmt.Errorf("email must be %d characters or fewer", MaxEmailLength)
 
 	ErrInvalidCredentials = errors.New("invalid credentials")
 	ErrAccountExists      = errors.New("account already exists")
@@ -58,21 +68,28 @@ func (s SignupReq) Validate(ctx context.Context) error {
 	_, span, _ := metrics.SpanFromContext(ctx, "signupReq.Validate")
 	defer span.End()
 	var err SignupValidationError
-	if s.Email == "" {
-		err.EmailError = ErrEmptyEmail
-	}
+	err.EmailError = validateText(s.Email, MaxEmailLength, ErrEmptyEmail, ErrEmailTooLong)
 	err.PasswordError = validatePassword(s.Password)
 
-	if s.FirstName == "" {
-		err.FirstNameError = ErrMissingFirstName
-	}
-
-	if s.LastName == "" {
-		err.LastNameError = ErrMissingLastName
-	}
+	err.FirstNameError = validateText(s.FirstName, MaxNameLength, ErrMissingFirstName, ErrFirstNameTooLong)
+	err.LastNameError = validateText(s.LastName, MaxNameLength, ErrMissingLastName, ErrLastNameTooLong)
 
 	if !err.IsNil() {
 		return &err
+	}
+
+	return nil
+}
+
+// validateText returns errMissing if value is empty and errTooLong if it has more than maxLength characters. Like Postgres,
+// it counts characters rather than bytes.
+func validateText(value string, maxLength int, errMissing, errTooLong error) error {
+	if value == "" {
+		return errMissing
+	}
+
+	if utf8.RuneCountInString(value) > maxLength {
+		return errTooLong
 	}
 
 	return nil
