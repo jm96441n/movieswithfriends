@@ -101,3 +101,39 @@ func TestNewCookieStore_CookieAttributes(t *testing.T) {
 		t.Errorf("expected SameSite=Lax, HttpOnly and Secure, got %q", c.Raw)
 	}
 }
+
+func TestRoutes_AssetCaching(t *testing.T) {
+	t.Parallel()
+
+	assets := fstest.MapFS{
+		"js/main-7b066d7c.js": {Data: []byte("app()")},
+		"manifest.json":       {Data: []byte("{}")},
+	}
+	handler := web.Routes(assets, passthroughMiddlewares{})
+
+	tests := map[string]struct {
+		path       string
+		wantStatus int
+		wantCache  string
+	}{
+		"fingerprinted asset": {"/dist/js/main-7b066d7c.js", http.StatusOK, "public, max-age=31536000, immutable"},
+		"manifest":            {"/dist/manifest.json", http.StatusOK, ""},
+		"missing asset":       {"/dist/js/main-00000000.js", http.StatusNotFound, ""},
+	}
+
+	for name, tc := range tests {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+
+			rec := httptest.NewRecorder()
+			handler.ServeHTTP(rec, httptest.NewRequest(http.MethodGet, tc.path, nil))
+
+			if rec.Code != tc.wantStatus {
+				t.Errorf("expected status %d, got %d", tc.wantStatus, rec.Code)
+			}
+			if got := rec.Header().Get("Cache-Control"); got != tc.wantCache {
+				t.Errorf("expected Cache-Control %q, got %q", tc.wantCache, got)
+			}
+		})
+	}
+}

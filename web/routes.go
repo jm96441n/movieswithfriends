@@ -31,7 +31,7 @@ func Routes(assets fs.FS, authMiddlewares AuthMiddlewares, registerers ...routeR
 
 	// Create a file server handler
 	fileServer := http.FileServer(http.FS(assets))
-	router.Handle("/dist/", http.StripPrefix("/dist", fileServer))
+	router.Handle("/dist/", http.StripPrefix("/dist", cacheFingerprinted(fileServer)))
 
 	for _, resisterer := range registerers {
 		routes := resisterer.RegisterRoutes()
@@ -48,4 +48,15 @@ func Routes(assets fs.FS, authMiddlewares AuthMiddlewares, registerers ...routeR
 
 	// Rejects state-changing requests that browsers report as coming from another origin.
 	return http.NewCrossOriginProtection().Handler(router)
+}
+
+// cacheFingerprinted lets browsers keep assets forever, because a changed asset gets a new name. The manifest is the only
+// file with a fixed name. The file server removes the header again when it responds with an error.
+func cacheFingerprinted(next http.Handler) http.Handler {
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path != "/manifest.json" {
+			w.Header().Set("Cache-Control", "public, max-age=31536000, immutable")
+		}
+		next.ServeHTTP(w, r)
+	})
 }

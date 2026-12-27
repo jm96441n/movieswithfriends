@@ -113,13 +113,14 @@ func buildAsset(sourceDir, outputDir, relPath string, built map[string]string) (
 		}
 	}
 
-	ext := filepath.Ext(relPath)
-	fingerprintedName := fmt.Sprintf("%s-%s%s", strings.TrimSuffix(relPath, ext), fingerprint(content), ext)
-
 	content, err = minifySource(relPath, content)
 	if err != nil {
 		return "", fmt.Errorf("failed to minify source: %w", err)
 	}
+
+	// The name covers the final content, because browsers keep a file for as long as its name stays the same.
+	ext := filepath.Ext(relPath)
+	fingerprintedName := fmt.Sprintf("%s-%s%s", strings.TrimSuffix(relPath, ext), fingerprint(content), ext)
 
 	outputPath := filepath.Join(outputDir, fingerprintedName)
 	if err := os.MkdirAll(filepath.Dir(outputPath), 0o755); err != nil {
