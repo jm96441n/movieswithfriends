@@ -428,7 +428,8 @@ func newServer(ctx context.Context, telemetry metrics.TelemetryProvider) (*http.
 			identityAccessHandlers,
 			partyMgmtHandlers,
 		), "movieswithfriends",
-			otelhttp.WithMessageEvents(otelhttp.ReadEvents, otelhttp.WriteEvents),
+			// Write events are left out, because compressed responses are written in many tiny pieces.
+			otelhttp.WithMessageEvents(otelhttp.ReadEvents),
 			otelhttp.WithMeterProvider(telemetry.MeterProvider()),
 			otelhttp.WithTracerProvider(telemetry.TracerProvider()),
 		),
