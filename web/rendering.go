@@ -192,6 +192,15 @@ var nonsidebarPaths = map[string]struct{}{
 	"/":       {},
 }
 
+// countNoun returns the count with its noun, such as "1 movie" or "2 movies". The noun is the
+// singular of one that takes an s in the plural.
+func countNoun(count int, noun string) string {
+	if count != 1 {
+		noun += "s"
+	}
+	return fmt.Sprintf("%d %s", count, noun)
+}
+
 func (rr *Renderer) templFunctions() template.FuncMap {
 	return template.FuncMap{
 		"navClasses": func(currentPath, targetPath string) string {
@@ -210,7 +219,8 @@ func (rr *Renderer) templFunctions() template.FuncMap {
 			}
 			return ""
 		},
-		"join": strings.Join,
+		"countNoun": countNoun,
+		"join":      strings.Join,
 		"joinGenres": func(genres []partymgmt.Genre) string {
 			res := ""
 			for i, g := range genres {

@@ -3,14 +3,14 @@
   <!-- Profile Header -->
   <div class="bg-dark text-white py-5">
     <div class="container">
-      <div class="row align-items-center">
+      <div class="row align-items-center gy-3">
         <div class="col-auto">
           <div class="mwf-avatar mwf-avatar-lg" aria-hidden="true">
             {{ printf "%.1s%.1s" .Profile.FirstName .Profile.LastName }}
           </div>
         </div>
         <div class="col">
-          <h1 class="h2 mb-1" id="profile-name">
+          <h1 class="h2 mb-1 text-break" id="profile-name">
             {{ .Profile.FirstName }}
             {{ .Profile.LastName }}
           </h1>
@@ -19,7 +19,7 @@
             {{ formatDate .Profile.CreatedAt }}
           </p>
         </div>
-        <div class="col-auto">
+        <div class="col-12 col-sm-auto d-grid">
           <a href="/profile/edit" class="btn btn-outline-light">
             <i aria-hidden="true" class="fas fa-cog me-2"></i>Edit Profile
           </a>

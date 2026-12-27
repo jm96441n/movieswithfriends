@@ -383,10 +383,41 @@ func testSelectedMovieDetails(ctx context.Context, testConn *pgxpool.Pool, page 
 		helpers.Ok(t, asserter.Locator(page.GetByText("A crime saga")).ToBeVisible(), "expected the tagline")
 		helpers.Ok(t, asserter.Locator(trailer).ToHaveAttribute("href", "https://www.youtube.com/watch?v=heat"), "expected a link to the trailer")
 		helpers.Ok(t, asserter.Locator(trailer).ToHaveAttribute("target", "_blank"), "expected the trailer to open in a new tab")
+		expectActionsStackedOnPhones(t, page, "Watch Trailer", "Mark as Watched", "Pick Another")
 
 		update(`runtime = NULL, release_date = NULL, genres = NULL, tagline = '', trailer_url = NULL`)
 		helpers.Ok(t, asserter.Locator(details).ToHaveCount(0), "expected no details")
 		helpers.Ok(t, asserter.Locator(page.GetByText("Trailer")).ToHaveCount(0), "expected no trailer button")
 		helpers.Ok(t, asserter.Locator(page.GetByRole("button", playwright.PageGetByRoleOptions{Name: "Mark as Watched"})).ToBeVisible(), "expected the other buttons")
+		expectActionsStackedOnPhones(t, page, "Mark as Watched", "Pick Another")
+	}
+}
+
+// expectActionsStackedOnPhones checks that the actions for the selected movie are below each other on
+// phones and beside each other on a desktop, in the given order and with each label on one line.
+func expectActionsStackedOnPhones(t *testing.T, page playwright.Page, labels ...string) {
+	t.Helper()
+
+	desktop := page.ViewportSize()
+	defer func() {
+		helpers.Ok(t, page.SetViewportSize(desktop.Width, desktop.Height), "could not restore the page size")
+	}()
+
+	for _, width := range []int{320, 390, 1280} {
+		helpers.Ok(t, page.SetViewportSize(width, 844), "could not resize page")
+
+		var previous *playwright.Rect
+		for _, label := range labels {
+			box, err := page.Locator(".btn", playwright.PageLocatorOptions{HasText: label}).BoundingBox()
+			helpers.Ok(t, err, "could not measure %q", label)
+			// A second line makes the button more than 60 pixels tall.
+			helpers.Assert(t, box.Height < 50, "expected %q on one line at %dpx, the button is %vpx tall", label, width, box.Height)
+			if previous != nil && width < 576 {
+				helpers.Assert(t, box.Y >= previous.Y+previous.Height && box.X == previous.X && box.Width == previous.Width, "expected %q below the previous button at %dpx", label, width)
+			} else if previous != nil {
+				helpers.Assert(t, box.X >= previous.X+previous.Width && box.Y == previous.Y, "expected %q beside the previous button at %dpx", label, width)
+			}
+			previous = box
+		}
 	}
 }

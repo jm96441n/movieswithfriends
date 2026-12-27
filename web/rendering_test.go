@@ -83,3 +83,29 @@ func TestNewRendererReturnsTemplateErrors(t *testing.T) {
 		t.Error("expected no renderer to be returned with the error")
 	}
 }
+
+func TestCountNoun(t *testing.T) {
+	t.Parallel()
+
+	tests := map[string]struct {
+		count int
+		noun  string
+		want  string
+	}{
+		"none":        {0, "movie", "0 movies"},
+		"one":         {1, "movie", "1 movie"},
+		"two":         {2, "movie", "2 movies"},
+		"one member":  {1, "member", "1 member"},
+		"ends in one": {21, "member", "21 members"},
+	}
+
+	for name, tc := range tests {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+
+			if got := countNoun(tc.count, tc.noun); got != tc.want {
+				t.Errorf("expected %q, got %q", tc.want, got)
+			}
+		})
+	}
+}
