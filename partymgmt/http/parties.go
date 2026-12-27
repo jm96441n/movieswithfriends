@@ -8,6 +8,7 @@ import (
 	"strconv"
 
 	"github.com/jm96441n/movieswithfriends/partymgmt/store"
+	"github.com/jm96441n/movieswithfriends/web"
 )
 
 // NewPartyHandler handles the new party form page.
@@ -167,7 +168,7 @@ func (h *Handlers) selectMovieForParty(w http.ResponseWriter, r *http.Request, p
 		// The page only offers to pick a movie when there is one, but it may be outdated.
 		logger.InfoContext(ctx, "no movie to pick", slog.Int("party_id", party.idParty()))
 		h.flashMessager.SetErrorFlashMessage(w, r, "There are no unwatched movies left to pick from. Add some movies first.")
-		redirect(w, r, partyPath)
+		web.Redirect(w, r, partyPath)
 		return
 	}
 	if err != nil {
@@ -176,5 +177,5 @@ func (h *Handlers) selectMovieForParty(w http.ResponseWriter, r *http.Request, p
 		return
 	}
 
-	redirect(w, r, partyPath)
+	web.Redirect(w, r, partyPath)
 }

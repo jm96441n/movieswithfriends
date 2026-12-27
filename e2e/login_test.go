@@ -22,6 +22,7 @@ func TestLogin(t *testing.T) {
 		"testLoginIsSuccessful":                           testLoginIsSuccessful(ctx, connPool, page, port),
 		"testLoginFailsWhenUsernameOrPasswordIsIncorrect": testLoginFailsWhenUsernameOrPasswordIsIncorrect(ctx, connPool, page, port),
 		"testLogoutShowsMessageAndEndsSession":            testLogoutShowsMessageAndEndsSession(ctx, connPool, page, port),
+		"testHtmxRequestsWithExpiredLoginOpenLoginPage":   testHtmxRequestsWithExpiredLoginOpenLoginPage(ctx, connPool, page, port),
 	}
 
 	for name, testFn := range tests {
@@ -170,5 +171,55 @@ func testLogoutShowsMessageAndEndsSession(ctx context.Context, testConn *pgxpool
 
 		err = pageAssertions.Page(page).ToHaveURL(regexp.MustCompile(`/login$`))
 		helpers.Ok(t, err, "expected the profile page to require a login")
+	}
+}
+
+func testHtmxRequestsWithExpiredLoginOpenLoginPage(ctx context.Context, testConn *pgxpool.Pool, page playwright.Page, appPort string) func(*testing.T) {
+	return func(t *testing.T) {
+		actions := map[string]func(t *testing.T){
+			"one request": func(t *testing.T) {
+				helpers.Ok(t, page.Locator("#notification-bell-btn").Click(), "could not click the bell")
+			},
+			"several requests at once": func(t *testing.T) {
+				// Elements of their own, because htmx queues the requests of one element
+				sent, err := page.Evaluate(`() => {
+					let sent = 0
+					document.body.addEventListener('htmx:beforeSend', () => sent++)
+					for (let i = 0; i < 5; i++) {
+						const source = document.body.appendChild(document.createElement('div'))
+						htmx.ajax('GET', '/notifications', { source, target: '#notifications-list' })
+					}
+					return sent
+				}`)
+				helpers.Ok(t, err, "could not send the requests")
+				helpers.Assert(t, sent == 5, "expected 5 requests, got %v", sent)
+			},
+		}
+
+		for name, act := range actions {
+			t.Run(name, func(t *testing.T) {
+				helpers.Setup(ctx, t, testConn, page)
+				account := helpers.SeedAccountWithProfile(ctx, t, testConn, helpers.TestAccountInfo{Email: "buddy@santa.com", Password: "anotherpassword", FirstName: "Buddy", LastName: "TheElf"})
+				helpers.LoginAs(t, page, account)
+
+				_, err := page.Goto(fmt.Sprintf("http://localhost:%s/profile", appPort))
+				helpers.Ok(t, err, "could not goto profile page")
+				helpers.Ok(t, page.Context().ClearCookies(), "could not clear cookies")
+
+				act(t)
+
+				pageAssertions := playwright.NewPlaywrightAssertions()
+				helpers.Ok(t, pageAssertions.Page(page).ToHaveURL(regexp.MustCompile(`/login$`)), "expected to be on login page")
+				helpers.Ok(t, pageAssertions.Locator(page.Locator("nav.sticky-top")).ToHaveCount(1), "expected one page, not one inside another")
+				helpers.Ok(t, pageAssertions.Locator(page.GetByLabel("Email Address")).ToBeVisible(), "expected the login form")
+				helpers.Ok(t, pageAssertions.Locator(page.Locator(".alert-danger")).ToHaveCount(1), "expected one flash message")
+				helpers.LocatorHasText(t, page, pageAssertions, ".alert-danger", "Please log in first.")
+
+				// The message is not shown again.
+				_, err = page.Reload()
+				helpers.Ok(t, err, "could not reload the login page")
+				helpers.Ok(t, pageAssertions.Locator(page.Locator(".alert-danger")).ToHaveCount(0), "expected no flash message after a reload")
+			})
+		}
 	}
 }

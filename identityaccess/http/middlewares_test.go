@@ -165,6 +165,33 @@ func TestAuthenticatedMiddleware(t *testing.T) {
 			assertRedirectedToLogin(t, rec)
 			assertLoginFlash(t, cookieStore, rec)
 		},
+		"makes htmx open login with one flash message": func(t *testing.T) {
+			t.Parallel()
+
+			cookieStore := sessions.NewCookieStore([]byte("test-key"))
+
+			// The second request is sent before the login page has shown the message of the first.
+			rec := httptest.NewRecorder()
+			for range 2 {
+				req := followUpRequest(http.MethodGet, "/notifications", rec)
+				req.Header.Set("HX-Request", "true")
+				rec = httptest.NewRecorder()
+
+				newAuthMiddlewares(cookieStore).AuthenticatedMiddleware()(unreachable(t))(rec, req)
+
+				// htmx does not see the headers of a redirect, because the browser follows it.
+				if rec.Code != http.StatusOK {
+					t.Errorf("expected status %d, got %d", http.StatusOK, rec.Code)
+				}
+				if path := rec.Header().Get("HX-Redirect"); path != "/login" {
+					t.Errorf("expected HX-Redirect to /login, got %q", path)
+				}
+				if rec.Body.Len() != 0 {
+					t.Errorf("expected no body, got %q", rec.Body)
+				}
+				assertLoginFlash(t, cookieStore, rec)
+			}
+		},
 		"calls the next handler when authenticated": func(t *testing.T) {
 			t.Parallel()
 

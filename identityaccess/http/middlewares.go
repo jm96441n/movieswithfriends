@@ -136,7 +136,7 @@ func (a *AuthMiddlewares) AuthenticatedMiddleware() func(http.HandlerFunc) http.
 			if !web.IsAuthenticated(ctx) {
 				a.logger.DebugContext(ctx, "user is not authenticated")
 				a.flashMessager.SetErrorFlashMessage(w, req, "Please log in first.")
-				http.Redirect(w, req, "/login", http.StatusSeeOther)
+				web.Redirect(w, req, "/login")
 				return
 			}
 

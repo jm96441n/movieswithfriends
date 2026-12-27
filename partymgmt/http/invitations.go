@@ -55,7 +55,7 @@ func (h *Handlers) AcceptInviteHandler(w http.ResponseWriter, r *http.Request) {
 	if err != nil {
 		logger.ErrorContext(ctx, "Failed to parse form", slog.Any("error", err))
 		h.flashMessager.SetErrorFlashMessage(w, r, "There was an error accepting this invite, try again.")
-		redirect(w, r, "/parties")
+		web.Redirect(w, r, "/parties")
 		return
 	}
 
@@ -63,14 +63,14 @@ func (h *Handlers) AcceptInviteHandler(w http.ResponseWriter, r *http.Request) {
 	if err != nil {
 		logger.ErrorContext(ctx, "failed to convert partyID to int", slog.Any("error", err))
 		h.flashMessager.SetErrorFlashMessage(w, r, "There was an error accepting this invite, try again.")
-		redirect(w, r, "/parties")
+		web.Redirect(w, r, "/parties")
 		return
 	}
 
 	if partyID == 0 {
 		logger.ErrorContext(ctx, "invalid partyID", slog.Int("partyID", 0))
 		h.flashMessager.SetErrorFlashMessage(w, r, "There was an error accepting this invite, try again.")
-		redirect(w, r, "/parties")
+		web.Redirect(w, r, "/parties")
 		return
 	}
 
@@ -86,7 +86,7 @@ func (h *Handlers) AcceptInviteHandler(w http.ResponseWriter, r *http.Request) {
 	if errors.Is(err, partymgmt.ErrInvitationNotFound) {
 		logger.WarnContext(ctx, "rejected accept without an invitation", slog.Int("watcher_id", watcher.ID), slog.Int("party_id", partyID))
 		h.flashMessager.SetErrorFlashMessage(w, r, "This invitation is no longer available.")
-		redirect(w, r, "/parties")
+		web.Redirect(w, r, "/parties")
 		return
 	}
 	if err != nil {
@@ -124,7 +124,7 @@ func (h *Handlers) DeclineInviteHandler(w http.ResponseWriter, r *http.Request) 
 	if err != nil || partyID == 0 {
 		logger.ErrorContext(ctx, "invalid partyID", slog.Any("error", err), slog.String("partyID", r.FormValue("partyID")))
 		h.flashMessager.SetErrorFlashMessage(w, r, "There was an error declining this invite, try again.")
-		redirect(w, r, "/parties")
+		web.Redirect(w, r, "/parties")
 		return
 	}
 

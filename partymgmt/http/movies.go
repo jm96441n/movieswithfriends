@@ -9,6 +9,7 @@ import (
 	"strings"
 
 	"github.com/jm96441n/movieswithfriends/partymgmt"
+	"github.com/jm96441n/movieswithfriends/web"
 )
 
 // MoviesIndexHandler handles the movies index page with optional search functionality.
@@ -92,7 +93,7 @@ func (h *Handlers) MoviesShowHandler(w http.ResponseWriter, r *http.Request) {
 		if errors.Is(err, partymgmt.ErrMovieDoesNotExist) {
 			logger.ErrorContext(ctx, "did not find movie in db", "id", id)
 			h.flashMessager.SetErrorFlashMessage(w, r, "Could not find the requested movie in the database, try again")
-			redirect(w, r, "/movies")
+			web.Redirect(w, r, "/movies")
 			return
 		}
 
