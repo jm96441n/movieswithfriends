@@ -117,7 +117,7 @@ func TestSignUpHandler_FieldLengths(t *testing.T) {
 	env := newProfileEditEnv(t, "identityaccess_http_signup_lengths_schema")
 	handlers := env.newHandlers(t, slog.New(slog.DiscardHandler))
 
-	// The handler gives each signup half a second, so they run one at a time to not slow each other down.
+	// Signups have a time limit and hashing is slow, so they run one at a time to not slow each other down.
 	for name, tc := range fieldLengthTests {
 		t.Run(name, func(t *testing.T) {
 			form := url.Values{
