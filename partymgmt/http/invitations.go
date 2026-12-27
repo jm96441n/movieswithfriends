@@ -108,6 +108,9 @@ func (h *Handlers) AcceptInviteHandler(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
+	// The profile page reloads its stats and watch history on this event, because both include the new party.
+	w.Header().Set("HX-Trigger", "InvitationAccepted")
+
 	templateData := h.NewPartiesIndexTemplateData(r, w, "/parties", parties, invites, watcher.ID)
 	h.renderer.RenderPartial(w, r, http.StatusOK, "partials/party_list.gohtml", templateData)
 	// this should remove the invitation, create the party_member record

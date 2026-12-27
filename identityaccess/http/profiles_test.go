@@ -762,3 +762,68 @@ func TestWatchHistory_ShowsRuntimeOfEachMovie(t *testing.T) {
 		})
 	}
 }
+
+func TestProfileShowHandler_Parties(t *testing.T) {
+	t.Parallel()
+
+	ctx := context.Background()
+	env := newProfileEditEnv(t, "identityaccess_http_profile_parties_schema")
+	handlers := env.newHandlers(t, slog.New(slog.DiscardHandler))
+	partyRepo := partymgmtstore.NewPartyRepository(env.connPool)
+	invitationsRepo := partymgmtstore.NewInvitationsRepository(env.connPool)
+	host := env.createProfile(t, "host@example.com")
+
+	const (
+		emptyMessage = "You're not in any parties yet"
+		createCard   = "Start a new movie watching party with friends"
+	)
+	tests := map[string]struct {
+		owns, invited bool
+		want, wantNot []string
+	}{
+		"neither":          {want: []string{emptyMessage}, wantNot: []string{createCard, "Invitation Pending", "View Party"}},
+		"only parties":     {owns: true, want: []string{"Own Party", "Invite Members", createCard}, wantNot: []string{emptyMessage, "Invitation Pending"}},
+		"only invitations": {invited: true, want: []string{"Host Party", "Invitation Pending", "Accept", "Decline", createCard}, wantNot: []string{emptyMessage, "View Party"}},
+		"both":             {owns: true, invited: true, want: []string{"Own Party", "Host Party", "Invitation Pending"}, wantNot: []string{emptyMessage}},
+	}
+
+	i := 0
+	for name, tc := range tests {
+		i++
+		email := fmt.Sprintf("guest%d@example.com", i)
+		profile := env.createProfile(t, email)
+		if tc.owns {
+			_, err := partyRepo.CreateParty(ctx, profile.ID, "Own Party", fmt.Sprintf("own%d", i))
+			testhelpers.Ok(t, err, "failed to create party")
+		}
+		if tc.invited {
+			idParty, err := partyRepo.CreateParty(ctx, host.ID, "Host Party", fmt.Sprintf("host%d", i))
+			testhelpers.Ok(t, err, "failed to create party")
+			testhelpers.Ok(t, invitationsRepo.CreateInviteForWatcher(ctx, idParty, profile.ID, email), "failed to invite")
+		}
+
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+
+			loginRec := httptest.NewRecorder()
+			err := env.sessionStore.SetProfileSessionValues(ctx, loginRec, httptest.NewRequest(http.MethodGet, "/login", nil), 0, 0, profile.ID, "", "")
+			testhelpers.Ok(t, err, "failed to create session")
+			req := httptest.NewRequest(http.MethodGet, "/profile", nil)
+			for _, c := range loginRec.Result().Cookies() {
+				req.AddCookie(c)
+			}
+			rec := httptest.NewRecorder()
+			handlers.ProfileShowHandler(rec, req)
+
+			testhelpers.Equals(t, http.StatusOK, rec.Code)
+			body := rec.Body.String()
+			testhelpers.Equals(t, 1, strings.Count(body, `id="party-list"`))
+			for _, text := range tc.want {
+				testhelpers.Assert(t, strings.Contains(body, text), "expected %q on the page", text)
+			}
+			for _, text := range tc.wantNot {
+				testhelpers.Assert(t, !strings.Contains(body, text), "did not expect %q on the page", text)
+			}
+		})
+	}
+}

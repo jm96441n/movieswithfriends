@@ -183,6 +183,7 @@ func TestAcceptInviteHandler(t *testing.T) {
 		t.Helper()
 		testhelpers.Equals(t, http.StatusOK, res.rec.Code)
 		testhelpers.Equals(t, 0, len(res.flash.errors))
+		testhelpers.Equals(t, "InvitationAccepted", res.rec.Header().Get("HX-Trigger"))
 		testhelpers.Equals(t, "partials/party_list.gohtml", res.renderer.page)
 		data, ok := res.renderer.data.(partymgmthttp.PartiesIndexTemplateData)
 		testhelpers.Assert(t, ok, "unexpected template data %T", res.renderer.data)
@@ -216,6 +217,7 @@ func TestAcceptInviteHandler(t *testing.T) {
 					testhelpers.Equals(t, wantStatus, res.rec.Code)
 					testhelpers.Equals(t, wantLocation, res.rec.Header().Get("Location"))
 					testhelpers.Equals(t, wantHXRedirect, res.rec.Header().Get("HX-Redirect"))
+					testhelpers.Equals(t, "", res.rec.Header().Get("HX-Trigger"))
 					testhelpers.Equals(t, "", res.renderer.page)
 					testhelpers.Equals(t, []string{"This invitation is no longer available."}, res.flash.errors)
 				}

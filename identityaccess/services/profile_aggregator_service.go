@@ -116,11 +116,12 @@ func (p *ProfileAggregatorService) GetProfilePageData(ctx context.Context, logge
 	profRes.profile.Stats = statsRes.stats
 
 	return ProfilePageData{
-		Profile:       profRes.profile,
-		Parties:       partiesRes.parties,
-		NumPages:      movieDataRes.movieData.NumPages,
-		CurPage:       movieDataRes.movieData.CurPage,
-		WatchedMovies: movieDataRes.movieData.WatchedMovies,
+		Profile:        profRes.profile,
+		Parties:        partiesRes.parties,
+		InvitedParties: partiesRes.invites,
+		NumPages:       movieDataRes.movieData.NumPages,
+		CurPage:        movieDataRes.movieData.CurPage,
+		WatchedMovies:  movieDataRes.movieData.WatchedMovies,
 	}, nil
 }
 

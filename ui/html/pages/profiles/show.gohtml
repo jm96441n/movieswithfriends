@@ -46,7 +46,14 @@
           </div>
         </div>
       </div>
-      <div class="col-sm-6 col-lg-3">
+      <!-- Accepting an invitation below changes every stat and the watch history, so all of them are reloaded -->
+      <div
+        class="col-sm-6 col-lg-3"
+        hx-get="/profile"
+        hx-trigger="InvitationAccepted from:body"
+        hx-select-oob="#count-joined-parties,#count-watched-movies,#watch-time,#movies-table"
+        hx-swap="none"
+      >
         <div class="card border-0 shadow-sm h-100">
           <div class="card-body">
             <div class="d-flex align-items-center mb-2">
@@ -99,9 +106,7 @@
         <h2 class="h4">My Movie Parties</h2>
         <a href="/parties" class="text-decoration-none">View All</a>
       </div>
-      <div class="row g-4">
-        {{ template "party_list" . }}
-      </div>
+      {{ template "party_list_container" . }}
 
       <!-- Recent Watch History -->
       <div class="d-flex justify-content-between align-items-center mb-3">

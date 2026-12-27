@@ -35,6 +35,7 @@ func (h *Handlers) ProfileShowHandler(w http.ResponseWriter, r *http.Request) {
 	templateData := h.NewProfilesTemplateData(r, w, "/profile")
 	templateData.SetProfile(pageData.Profile)
 	templateData.SetParties(pageData.Parties, pageData.InvitedParties)
+	templateData.CurrentUserID = profileID
 	templateData.SetWatchedMovies(pageData.WatchedMovies)
 	templateData.SetPagination(pageData.CurPage, pageData.NumPages)
 

@@ -18,6 +18,7 @@ func TestProfile(t *testing.T) {
 
 	tests := map[string]func(*testing.T){
 		"testCanViewProfile":                  testCanViewProfile(ctx, connPool, page, port),
+		"testAnswerInvitationsOnProfile":      testAnswerInvitationsOnProfile(ctx, connPool, page, port),
 		"testCanEditProfile":                  testCanEditProfile(ctx, connPool, page, port),
 		"testProfileEditErrors":               testProfileEditErrors(ctx, connPool, page, port),
 		"testPasswordChangeEndsOtherSessions": testPasswordChangeEndsOtherSessions(ctx, connPool, page, port),
@@ -105,6 +106,80 @@ func testCanViewProfile(ctx context.Context, testConn *pgxpool.Pool, page playwr
 
 		err = pageAssertions.Locator(recentlyWatchedMovies).ToHaveCount(5)
 		helpers.Ok(t, err, "expected 5 recently watched movies, got %v", err)
+	}
+}
+
+func testAnswerInvitationsOnProfile(ctx context.Context, testConn *pgxpool.Pool, page playwright.Page, appPort string) func(t *testing.T) {
+	return func(t *testing.T) {
+		helpers.Setup(ctx, t, testConn, page)
+		account := helpers.SeedAccountWithProfile(ctx, t, testConn, helpers.TestAccountInfo{Email: "buddy@santa.com", Password: "anotherpassword", FirstName: "Buddy", LastName: "TheElf"})
+
+		// More parties than the list shows, so that the count cannot come from the list.
+		for range 10 {
+			helpers.SeedPartyWithUsersAndMovies(ctx, t, testConn, helpers.PartyConfig{NumMembers: 1, CurrentAccount: account})
+		}
+		invite := func(cfg helpers.PartyConfig) string {
+			name, partyID := helpers.SeedPartyWithUsersAndMovies(ctx, t, testConn, cfg)
+			_, err := testConn.Exec(ctx, `INSERT INTO invitations (id_party, id_profile, email) VALUES ($1, $2, $3)`, partyID, account.ProfileID, account.Email)
+			helpers.Ok(t, err, "failed to seed invitation")
+			return name
+		}
+		accepted := invite(helpers.PartyConfig{NumMembers: 2, NumMovies: 3, NumWatchedMovies: 2, MovieRuntime: 90})
+		alsoAccepted := invite(helpers.PartyConfig{NumMembers: 2, NumMovies: 1, NumWatchedMovies: 1, MovieRuntime: 30})
+		declined := invite(helpers.PartyConfig{NumMembers: 2})
+
+		page.OnDialog(func(dialog playwright.Dialog) { _ = dialog.Accept() })
+		helpers.LoginAs(t, page, account)
+		_, err := page.Goto(fmt.Sprintf("http://localhost:%s/profile", appPort))
+		helpers.Ok(t, err, "could not goto profile page")
+
+		asserter := playwright.NewPlaywrightAssertions()
+		card := func(partyName string) playwright.Locator {
+			title := page.GetByRole("heading", playwright.PageGetByRoleOptions{Name: partyName, Exact: playwright.Bool(true)})
+			return page.Locator("#party-list > .party-card").Filter(playwright.LocatorFilterOptions{Has: title})
+		}
+		button := func(partyName, name string) playwright.Locator {
+			return card(partyName).GetByRole("button", playwright.LocatorGetByRoleOptions{Name: name})
+		}
+		assertPage := func(parties, movies, watchTime string, cards, historyRows int) {
+			t.Helper()
+			helpers.LocatorHasText(t, page, asserter, "#count-joined-parties", parties)
+			helpers.LocatorHasText(t, page, asserter, "#count-watched-movies", movies)
+			helpers.LocatorHasText(t, page, asserter, "#watch-time", watchTime)
+			helpers.Ok(t, asserter.Locator(page.Locator("#party-list > .party-card")).ToHaveCount(cards), "expected %d cards", cards)
+			helpers.Ok(t, asserter.Locator(page.Locator("#party-list")).ToHaveCount(1), "expected one party list")
+			helpers.Ok(t, asserter.Locator(page.Locator("#movies-table")).ToHaveCount(1), "expected one watch history")
+			helpers.Ok(t, asserter.Locator(page.Locator(".recently-watched-movie")).ToHaveCount(historyRows), "expected %d watched movies", historyRows)
+		}
+		viewParty := playwright.LocatorGetByRoleOptions{Name: "View Party"}
+
+		// 10 parties, the 3 invitations and the "Create New Party" card
+		assertPage("10", "0", "0h 0m", 14, 0)
+
+		helpers.Ok(t, button(declined, "Decline").Click(), "could not decline")
+		helpers.Ok(t, asserter.Locator(card(declined)).ToHaveCount(0), "expected the declined invitation to be gone")
+		assertPage("10", "0", "0h 0m", 13, 0)
+
+		helpers.Ok(t, button(accepted, "Accept").Click(), "could not accept")
+		helpers.Ok(t, asserter.Locator(card(accepted).GetByRole("link", viewParty)).ToBeVisible(), "expected to be in the party")
+		// The list only shows the 10 newest parties.
+		assertPage("11", "2", "3h 0m", 12, 2)
+
+		// The stats are updated again the second time.
+		helpers.Ok(t, button(alsoAccepted, "Accept").Click(), "could not accept")
+		helpers.Ok(t, asserter.Locator(card(alsoAccepted).GetByRole("link", viewParty)).ToBeVisible(), "expected to be in the party")
+		assertPage("12", "3", "3h 30m", 11, 3)
+
+		// Declining the only invitation without being in a party leaves the empty state.
+		_, err = testConn.Exec(ctx, `DELETE FROM party_members WHERE id_member = $1`, account.ProfileID)
+		helpers.Ok(t, err, "failed to leave the parties")
+		last := invite(helpers.PartyConfig{NumMembers: 2})
+		_, err = page.Reload()
+		helpers.Ok(t, err, "could not reload the page")
+		assertPage("0", "0", "0h 0m", 2, 0)
+		helpers.Ok(t, button(last, "Decline").Click(), "could not decline")
+		helpers.Ok(t, asserter.Locator(page.Locator("#party-list").GetByText("You're not in any parties yet")).ToBeVisible(), "expected an empty party list")
+		assertPage("0", "0", "0h 0m", 0, 0)
 	}
 }
 

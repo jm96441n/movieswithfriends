@@ -1,3 +1,10 @@
+{{/* The page's list of parties. Accept and Decline replace its contents with a new "party_list". */}}
+{{ define "party_list_container" }}
+  <div class="row g-4" id="party-list">
+    {{ template "party_list" . }}
+  </div>
+{{ end }}
+
 {{ define "party_list" }}
   {{ range .Parties }}
     <!-- Active Parties -->
