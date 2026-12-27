@@ -6,6 +6,9 @@ import (
 	"log/slog"
 	"net/http"
 	"net/http/httptest"
+	"strings"
+	"sync"
+	"sync/atomic"
 	"testing"
 
 	"github.com/jackc/pgx/v5/pgxpool"
@@ -18,15 +21,27 @@ import (
 	"github.com/jm96441n/movieswithfriends/web"
 )
 
-// countingTelemetry only supports counting declined invitations.
+// countingTelemetry only supports counting accepted and declined invitations.
 type countingTelemetry struct {
 	metrics.TelemetryProvider
-	declined int
+	accepted, declined atomic.Int64
+}
+
+func (c *countingTelemetry) IncreseInvitationAcceptedCounter(context.Context, *slog.Logger) {
+	c.accepted.Add(1)
 }
 
 func (c *countingTelemetry) IncreaseInvitationDeclinedCounter(context.Context, *slog.Logger) {
-	c.declined++
+	c.declined.Add(1)
 }
+
+// recordingFlash keeps the error messages shown to the user.
+type recordingFlash struct{ errors []string }
+
+func (f *recordingFlash) SetErrorFlashMessage(_ http.ResponseWriter, _ *http.Request, msg string) {
+	f.errors = append(f.errors, msg)
+}
+func (f *recordingFlash) SetInfoFlashMessage(http.ResponseWriter, *http.Request, string) {}
 
 // recordingRenderer keeps the data passed to the last partial.
 type recordingRenderer struct {
@@ -70,27 +85,13 @@ func TestDeclineInviteHandler(t *testing.T) {
 	err = store.NewInvitationsRepository(connPool).CreateInviteForWatcher(ctx, idParty, idInvited, "ingrid@example.com")
 	testhelpers.Ok(t, err, "failed to create invitation")
 
-	logger := slog.New(slog.DiscardHandler)
 	telemetry := &countingTelemetry{}
-	notifications := partymgmt.NewNotificationsService(store.NewNotificationsRepository(connPool))
 
 	decline := func(t *testing.T, idProfile int) partymgmthttp.PartiesIndexTemplateData {
 		t.Helper()
 
 		renderer := &recordingRenderer{}
-		handlers := partymgmthttp.NewHandlers(partymgmthttp.Config{
-			Renderer:     renderer,
-			Logger:       logger,
-			SessionStore: fixedSession{idProfile: idProfile},
-			NewBaseTemplateData: func(*http.Request, http.ResponseWriter, string) web.BaseTemplateData {
-				return web.BaseTemplateData{}
-			},
-			PartyService:         partymgmt.NewPartyService(logger, partyRepo),
-			WatcherService:       partymgmt.NewWatcherService(store.NewWatcherRepository(connPool)),
-			NotificationsService: notifications,
-			PartiesRepository:    partyRepo,
-			Telemetry:            telemetry,
-		})
+		handlers := newInvitationHandlers(connPool, idProfile, renderer, &recordingFlash{}, telemetry)
 
 		req := httptest.NewRequest(http.MethodDelete, fmt.Sprintf("/invitations?partyID=%d", idParty), nil)
 		req = req.WithContext(context.WithValue(req.Context(), web.FullNameContextKey, "Ingrid Test"))
@@ -104,31 +105,12 @@ func TestDeclineInviteHandler(t *testing.T) {
 		return data
 	}
 
-	ownerNotifications := func(t *testing.T) []string {
-		t.Helper()
-		recent, err := notifications.GetRecentNotifications(ctx, idOwner, 10)
-		testhelpers.Ok(t, err, "failed to get notifications")
-		messages := make([]string, 0, len(recent))
-		for _, n := range recent {
-			messages = append(messages, n.Message)
-		}
-		return messages
-	}
-
-	countInvitations := func(t *testing.T) int {
-		t.Helper()
-		var count int
-		err := connPool.QueryRow(ctx, "select count(*) from invitations where id_party = $1", idParty).Scan(&count)
-		testhelpers.Ok(t, err, "failed to count invitations")
-		return count
-	}
-
 	// The steps depend on each other, so they run in order.
 	t.Run("someone without an invitation changes nothing", func(t *testing.T) {
 		decline(t, idStranger)
-		testhelpers.Equals(t, 1, countInvitations(t))
-		testhelpers.Equals(t, []string{}, ownerNotifications(t))
-		testhelpers.Equals(t, 0, telemetry.declined)
+		testhelpers.Equals(t, 1, countRows(ctx, t, connPool, "invitations", idParty))
+		testhelpers.Equals(t, []string{}, ownerNotifications(ctx, t, connPool, idOwner))
+		testhelpers.Equals(t, int64(0), telemetry.declined.Load())
 	})
 
 	want := []string{"Ingrid Test declined your invitation to Movie Club"}
@@ -137,11 +119,196 @@ func TestDeclineInviteHandler(t *testing.T) {
 			data := decline(t, idInvited)
 			testhelpers.Equals(t, 0, len(data.InvitedParties))
 			testhelpers.Equals(t, 0, len(data.Parties))
-			testhelpers.Equals(t, 0, countInvitations(t))
-			testhelpers.Equals(t, want, ownerNotifications(t))
-			testhelpers.Equals(t, 1, telemetry.declined)
+			testhelpers.Equals(t, 0, countRows(ctx, t, connPool, "invitations", idParty))
+			testhelpers.Equals(t, want, ownerNotifications(ctx, t, connPool, idOwner))
+			testhelpers.Equals(t, int64(1), telemetry.declined.Load())
 		})
 	}
+}
+
+func TestAcceptInviteHandler(t *testing.T) {
+	t.Parallel()
+
+	ctx := context.Background()
+	connPool := testhelpers.SetupConnPool(ctx, t, "partymgmt_http_accept_invite_schema")
+	t.Cleanup(connPool.Close)
+
+	partyRepo := store.NewPartyRepository(connPool)
+	invitationsRepo := store.NewInvitationsRepository(connPool)
+
+	type fixture struct {
+		idOwner, idWatcher, idParty int
+		telemetry                   *countingTelemetry
+	}
+
+	setup := func(t *testing.T, shortID string) fixture {
+		t.Helper()
+		f := fixture{
+			idOwner:   insertProfile(ctx, t, connPool, "Olive"),
+			idWatcher: insertProfile(ctx, t, connPool, "Ingrid"),
+			telemetry: &countingTelemetry{},
+		}
+		var err error
+		f.idParty, err = partyRepo.CreateParty(ctx, f.idOwner, "Movie Club", shortID)
+		testhelpers.Ok(t, err, "failed to create party")
+		return f
+	}
+	invite := func(t *testing.T, f fixture) {
+		t.Helper()
+		err := invitationsRepo.CreateInviteForWatcher(ctx, f.idParty, f.idWatcher, "ingrid@example.com")
+		testhelpers.Ok(t, err, "failed to create invitation")
+	}
+
+	type response struct {
+		rec      *httptest.ResponseRecorder
+		renderer *recordingRenderer
+		flash    *recordingFlash
+	}
+	accept := func(f fixture, idParty int, htmx bool) response {
+		res := response{rec: httptest.NewRecorder(), renderer: &recordingRenderer{}, flash: &recordingFlash{}}
+		handlers := newInvitationHandlers(connPool, f.idWatcher, res.renderer, res.flash, f.telemetry)
+
+		req := httptest.NewRequest(http.MethodPost, "/party_members", strings.NewReader(fmt.Sprintf("partyID=%d", idParty)))
+		req.Header.Set("Content-Type", "application/x-www-form-urlencoded")
+		if htmx {
+			req.Header.Set("HX-Request", "true")
+		}
+		req = req.WithContext(context.WithValue(req.Context(), web.FullNameContextKey, "Ingrid Test"))
+		handlers.AcceptInviteHandler(res.rec, req)
+		return res
+	}
+
+	assertAccepted := func(t *testing.T, res response) {
+		t.Helper()
+		testhelpers.Equals(t, http.StatusOK, res.rec.Code)
+		testhelpers.Equals(t, 0, len(res.flash.errors))
+		testhelpers.Equals(t, "partials/party_list.gohtml", res.renderer.page)
+		data, ok := res.renderer.data.(partymgmthttp.PartiesIndexTemplateData)
+		testhelpers.Assert(t, ok, "unexpected template data %T", res.renderer.data)
+		testhelpers.Equals(t, 1, len(data.Parties))
+		testhelpers.Equals(t, 0, len(data.InvitedParties))
+	}
+	// assertState expects the owner to have been told about every counted accept.
+	assertState := func(t *testing.T, f fixture, members, accepted int) {
+		t.Helper()
+		want := []string{}
+		for range accepted {
+			want = append(want, "Ingrid Test accepted your invitation to Movie Club")
+		}
+		testhelpers.Equals(t, members, countRows(ctx, t, connPool, "party_members", f.idParty))
+		testhelpers.Equals(t, 0, countRows(ctx, t, connPool, "invitations", f.idParty))
+		testhelpers.Equals(t, want, ownerNotifications(ctx, t, connPool, f.idOwner))
+		testhelpers.Equals(t, int64(accepted), f.telemetry.accepted.Load())
+	}
+
+	tests := map[string]func(t *testing.T){
+		"without an invitation the request is rejected": func(t *testing.T) {
+			f := setup(t, "reject")
+			for _, idParty := range []int{f.idParty, 999999} {
+				for _, htmx := range []bool{true, false} {
+					res := accept(f, idParty, htmx)
+					wantStatus, wantLocation, wantHXRedirect := http.StatusSeeOther, "/parties", ""
+					if htmx {
+						wantStatus, wantLocation, wantHXRedirect = http.StatusOK, "", "/parties"
+						testhelpers.Equals(t, "", res.rec.Body.String())
+					}
+					testhelpers.Equals(t, wantStatus, res.rec.Code)
+					testhelpers.Equals(t, wantLocation, res.rec.Header().Get("Location"))
+					testhelpers.Equals(t, wantHXRedirect, res.rec.Header().Get("HX-Redirect"))
+					testhelpers.Equals(t, "", res.renderer.page)
+					testhelpers.Equals(t, []string{"This invitation is no longer available."}, res.flash.errors)
+				}
+			}
+			assertState(t, f, 1, 0)
+		},
+		"an invitation to another party does not help": func(t *testing.T) {
+			f := setup(t, "other1")
+			invited := setup(t, "other2")
+			invited.idWatcher = f.idWatcher
+			invite(t, invited)
+
+			testhelpers.Equals(t, "/parties", accept(f, f.idParty, true).rec.Header().Get("HX-Redirect"))
+			assertState(t, f, 1, 0)
+			testhelpers.Equals(t, 1, countRows(ctx, t, connPool, "invitations", invited.idParty))
+		},
+		"the invited person joins once, even when accepting again": func(t *testing.T) {
+			f := setup(t, "repeat")
+			invite(t, f)
+			for range 2 {
+				assertAccepted(t, accept(f, f.idParty, true))
+				assertState(t, f, 2, 1)
+			}
+		},
+		"a member's leftover invitation is removed": func(t *testing.T) {
+			f := setup(t, "member")
+			testhelpers.Ok(t, partyRepo.CreatePartyMember(ctx, f.idWatcher, f.idParty), "failed to add member")
+			invite(t, f)
+			assertAccepted(t, accept(f, f.idParty, true))
+			assertState(t, f, 2, 0)
+		},
+		"concurrent accepts join once": func(t *testing.T) {
+			f := setup(t, "concur")
+			invite(t, f)
+
+			responses := make([]response, 4)
+			var wg sync.WaitGroup
+			for i := range responses {
+				wg.Go(func() { responses[i] = accept(f, f.idParty, true) })
+			}
+			wg.Wait()
+
+			for _, res := range responses {
+				assertAccepted(t, res)
+			}
+			assertState(t, f, 2, 1)
+		},
+	}
+
+	for name, test := range tests {
+		t.Run(name, test)
+	}
+}
+
+func newInvitationHandlers(conn *pgxpool.Pool, idProfile int, renderer *recordingRenderer, flash *recordingFlash, telemetry *countingTelemetry) *partymgmthttp.Handlers {
+	logger := slog.New(slog.DiscardHandler)
+	partyRepo := store.NewPartyRepository(conn)
+	return partymgmthttp.NewHandlers(partymgmthttp.Config{
+		Renderer:      renderer,
+		Logger:        logger,
+		FlashMessager: flash,
+		SessionStore:  fixedSession{idProfile: idProfile},
+		NewBaseTemplateData: func(*http.Request, http.ResponseWriter, string) web.BaseTemplateData {
+			return web.BaseTemplateData{}
+		},
+		PartyService:         partymgmt.NewPartyService(logger, partyRepo),
+		WatcherService:       partymgmt.NewWatcherService(store.NewWatcherRepository(conn)),
+		NotificationsService: partymgmt.NewNotificationsService(store.NewNotificationsRepository(conn)),
+		PartiesRepository:    partyRepo,
+		Telemetry:            telemetry,
+	})
+}
+
+func ownerNotifications(ctx context.Context, t *testing.T, conn *pgxpool.Pool, idOwner int) []string {
+	t.Helper()
+
+	notifications := partymgmt.NewNotificationsService(store.NewNotificationsRepository(conn))
+	recent, err := notifications.GetRecentNotifications(ctx, idOwner, 10)
+	testhelpers.Ok(t, err, "failed to get notifications")
+	messages := make([]string, 0, len(recent))
+	for _, n := range recent {
+		messages = append(messages, n.Message)
+	}
+	return messages
+}
+
+// countRows counts the rows of a table that belong to the party.
+func countRows(ctx context.Context, t *testing.T, conn *pgxpool.Pool, table string, idParty int) int {
+	t.Helper()
+
+	var count int
+	err := conn.QueryRow(ctx, fmt.Sprintf("select count(*) from %s where id_party = $1", table), idParty).Scan(&count)
+	testhelpers.Ok(t, err, "failed to count rows")
+	return count
 }
 
 func insertProfile(ctx context.Context, t *testing.T, conn *pgxpool.Pool, firstName string) int {

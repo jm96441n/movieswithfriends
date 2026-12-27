@@ -166,6 +166,30 @@ func TestCreatePartyMember(t *testing.T) {
 	}
 }
 
+func TestCreatePartyMember_ExistingMemberKeepsTransactionUsable(t *testing.T) {
+	t.Parallel()
+
+	ctx := context.Background()
+	schemaName := baseSchemaName + "_create_party_member_in_transaction_schema"
+	connPool := testhelpers.SetupConnPool(ctx, t, schemaName)
+	t.Cleanup(func() { testhelpers.CleanupAndResetDB(ctx, t, connPool, schemaName) })
+
+	idParty := seedParty(ctx, t, connPool, "test-party", "abcdef")
+	idMember := seedProfile(ctx, t, connPool)
+	idOther := seedProfile(ctx, t, connPool)
+
+	repo := store.NewPartyRepository(connPool)
+	testhelpers.Ok(t, repo.CreatePartyMember(ctx, idMember, idParty), "failed to add member")
+
+	err := repo.RunInTransaction(ctx, func(ctx context.Context, tx store.PartyRepository) error {
+		err := tx.CreatePartyMember(ctx, idMember, idParty)
+		testhelpers.Assert(t, errors.Is(err, store.ErrMemberPartyCombinationNotUnique), "expected %v, got %v", store.ErrMemberPartyCombinationNotUnique, err)
+		return tx.CreatePartyMember(ctx, idOther, idParty)
+	})
+	testhelpers.Ok(t, err, "expected the transaction to commit")
+	testhelpers.Equals(t, 2, getPartyMemberCount(ctx, t, connPool, idParty))
+}
+
 func seedParty(ctx context.Context, t *testing.T, conn *pgxpool.Pool, name, shortID string) int {
 	t.Helper()
 	var idParty int

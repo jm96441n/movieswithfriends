@@ -12,7 +12,10 @@ import (
 	"github.com/jm96441n/movieswithfriends/partymgmt/store"
 )
 
-var ErrMemberExistsInParty = errors.New("member already exists in party")
+var (
+	ErrMemberExistsInParty = errors.New("member already exists in party")
+	ErrInvitationNotFound  = errors.New("invitation not found")
+)
 
 const charset = "abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789"
 
@@ -184,36 +187,50 @@ func (s PartyService) GetPartyByShortID(ctx context.Context, shortID string) (Pa
 	}, nil
 }
 
-func (p Party) AcceptInvite(ctx context.Context, logger *slog.Logger, watcherID int) error {
-	ctx, span, _ := metrics.SpanFromContext(ctx, "Party.AddMember")
+// AcceptInvite uses up the watcher's invitation to the party and makes them a member. It reports false when they
+// already were one, and returns ErrInvitationNotFound when they are neither invited nor a member.
+func (p Party) AcceptInvite(ctx context.Context, logger *slog.Logger, watcherID int) (bool, error) {
+	ctx, span, _ := metrics.SpanFromContext(ctx, "Party.AcceptInvite")
 	defer span.End()
 
+	joined := false
 	err := p.db.RunInTransaction(ctx, func(ctx context.Context, db store.PartyRepository) error {
-		_, err := db.DeleteInvite(ctx, watcherID, p.ID)
+		invited, err := db.DeleteInvite(ctx, watcherID, p.ID)
 		if err != nil {
 			logger.ErrorContext(ctx, "failed to delete invite", slog.Any("watcher_id", watcherID), slog.Any("party_id", p.ID))
 			return err
 		}
 
-		err = db.CreatePartyMember(ctx, watcherID, p.ID)
-
-		// if the party member exists then it's fine because it's all done
-		if errors.Is(err, store.ErrMemberPartyCombinationNotUnique) {
-			logger.DebugContext(ctx, "watcher already in party", slog.Any("watcher_id", watcherID), slog.Any("party_id", p.ID))
+		if !invited {
+			// The delete waits for a concurrent accept to finish, so its membership is visible by now.
+			isMember, err := db.IsPartyMember(ctx, watcherID, p.ID)
+			if err != nil {
+				return err
+			}
+			if !isMember {
+				return ErrInvitationNotFound
+			}
 			return nil
 		}
 
+		err = db.CreatePartyMember(ctx, watcherID, p.ID)
+		if errors.Is(err, store.ErrMemberPartyCombinationNotUnique) {
+			// Still commit, to remove the leftover invitation.
+			logger.DebugContext(ctx, "watcher already in party", slog.Any("watcher_id", watcherID), slog.Any("party_id", p.ID))
+			return nil
+		}
 		if err != nil {
 			return err
 		}
 
+		joined = true
 		return nil
 	})
 	if err != nil {
-		return err
+		return false, err
 	}
 
-	return nil
+	return joined, nil
 }
 
 // DeclineInvite removes the watcher's invitation to the party. It reports false when there was none, for example

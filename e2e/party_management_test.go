@@ -23,6 +23,7 @@ func TestCreateParty(t *testing.T) {
 	tests := map[string]func(t *testing.T){
 		"testCreatePartyIsSuccessful": testCreatePartyIsSuccessful(ctx, connPool, page, port),
 		"testPartyPageShowsActivity":  testPartyPageShowsActivity(ctx, connPool, page, port),
+		"testAcceptInvitation":        testAcceptInvitation(ctx, connPool, page, port),
 		"testDeclineInvitation":       testDeclineInvitation(ctx, connPool, page, port),
 	}
 
@@ -90,6 +91,52 @@ func testCreatePartyIsSuccessful(ctx context.Context, testConn *pgxpool.Pool, pa
 				helpers.Assert(t, flashMsg != nil, "expected success message, got nil")
 			})
 		}
+	}
+}
+
+func testAcceptInvitation(ctx context.Context, testConn *pgxpool.Pool, page playwright.Page, appPort string) func(*testing.T) {
+	return func(t *testing.T) {
+		helpers.Setup(ctx, t, testConn, page)
+		partyName, partyID := helpers.SeedPartyWithUsersAndMovies(ctx, t, testConn, helpers.PartyConfig{NumMembers: 2, NumMovies: 1})
+		invited := helpers.SeedAccountWithProfile(ctx, t, testConn, helpers.TestAccountInfo{Email: "buddy@santa.com", Password: "anotherpassword", FirstName: "Buddy", LastName: "TheElf"})
+		invite := func() {
+			_, err := testConn.Exec(ctx, `INSERT INTO invitations (id_party, id_profile, email) VALUES ($1, $2, $3)`, partyID, invited.ProfileID, invited.Email)
+			helpers.Ok(t, err, "failed to seed invitation")
+		}
+		helpers.LoginAs(t, page, invited)
+
+		asserter := playwright.NewPlaywrightAssertions()
+		accept := page.GetByRole("button", playwright.PageGetByRoleOptions{Name: "Accept"})
+		openParties := func() {
+			_, err := page.Goto(fmt.Sprintf("http://localhost:%s/parties", appPort))
+			helpers.Ok(t, err, "could not goto parties page")
+			helpers.Ok(t, asserter.Locator(accept).ToBeVisible(), "expected to see the invitation")
+		}
+		assertAcceptedCount := func(want int) {
+			t.Helper()
+			var got int
+			err := testConn.QueryRow(ctx, `SELECT count(*) FROM notifications JOIN parties ON id_owner = id_profile WHERE id_party = $1 AND message = $2`,
+				partyID, fmt.Sprintf("Buddy TheElf accepted your invitation to %s", partyName)).Scan(&got)
+			helpers.Ok(t, err, "failed to count notifications")
+			helpers.Equals(t, want, got)
+		}
+
+		// The page still shows an invitation that is gone by the time it is accepted.
+		invite()
+		openParties()
+		_, err := testConn.Exec(ctx, `DELETE FROM invitations WHERE id_party = $1`, partyID)
+		helpers.Ok(t, err, "failed to remove invitation")
+		helpers.Ok(t, accept.Click(), "could not click Accept")
+		helpers.Ok(t, asserter.Locator(page.GetByText("This invitation is no longer available.")).ToBeVisible(), "expected an error message")
+		helpers.Ok(t, asserter.Locator(page.GetByText(partyName)).ToHaveCount(0), "expected the party to be gone")
+		assertAcceptedCount(0)
+
+		invite()
+		openParties()
+		helpers.Ok(t, accept.Click(), "could not click Accept")
+		helpers.Ok(t, asserter.Locator(accept).ToHaveCount(0), "expected the invitation to be gone")
+		helpers.Ok(t, asserter.Locator(page.GetByText(partyName)).ToBeVisible(), "expected to be in the party")
+		assertAcceptedCount(1)
 	}
 }
 

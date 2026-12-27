@@ -326,23 +326,38 @@ func (p PartyRepository) updatePartyMovieStatus(ctx context.Context, idParty, id
 	return nil
 }
 
-const createPartyMemberQuery = `insert into party_members (id_member, id_party) values($1, $2)`
+// A unique violation would abort the surrounding transaction, so existing members are skipped instead.
+const createPartyMemberQuery = `
+  INSERT INTO party_members (id_member, id_party) VALUES ($1, $2)
+  ON CONFLICT (id_party, id_member) DO NOTHING`
 
+// CreatePartyMember adds the watcher to the party. It returns ErrMemberPartyCombinationNotUnique when they already
+// are a member, which leaves a surrounding transaction usable.
 func (p PartyRepository) CreatePartyMember(ctx context.Context, idWatcher, idParty int) error {
 	ctx, span, _ := metrics.SpanFromContext(ctx, "PartyRepository.CreatePartyMember")
 	defer span.End()
 
-	_, err := p.getQuerier(ctx).Exec(ctx, createPartyMemberQuery, idWatcher, idParty)
+	tag, err := p.getQuerier(ctx).Exec(ctx, createPartyMemberQuery, idWatcher, idParty)
 	if err != nil {
-		var pgErr *pgconn.PgError
-		if errors.As(err, &pgErr) {
-			if pgErr.Code == pgUniqueViolationCode {
-				return ErrMemberPartyCombinationNotUnique
-			}
-		}
 		return err
 	}
+	if tag.RowsAffected() == 0 {
+		return ErrMemberPartyCombinationNotUnique
+	}
 	return nil
+}
+
+const isPartyMemberQuery = `
+  SELECT EXISTS (SELECT 1 FROM party_members WHERE id_member = $1 AND id_party = $2)`
+
+// IsPartyMember reports whether the watcher is a member of the party.
+func (p PartyRepository) IsPartyMember(ctx context.Context, idWatcher, idParty int) (bool, error) {
+	ctx, span, _ := metrics.SpanFromContext(ctx, "PartyRepository.IsPartyMember")
+	defer span.End()
+
+	var isMember bool
+	err := p.getQuerier(ctx).QueryRow(ctx, isPartyMemberQuery, idWatcher, idParty).Scan(&isMember)
+	return isMember, err
 }
 
 const getMoviesForPartyQuery = `

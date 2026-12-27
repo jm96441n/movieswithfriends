@@ -2,12 +2,14 @@ package http
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"log/slog"
 	"net/http"
 	"strconv"
 
 	"github.com/jm96441n/movieswithfriends/metrics"
+	"github.com/jm96441n/movieswithfriends/partymgmt"
 	"github.com/jm96441n/movieswithfriends/web"
 )
 
@@ -87,7 +89,17 @@ func (h *Handlers) AcceptInviteHandler(w http.ResponseWriter, r *http.Request) {
 
 	party := h.partyService.NewParty(ctx, partyID, "", 0, 0, 0)
 
-	err = party.AcceptInvite(ctx, logger, watcher.ID)
+	joined, err := party.AcceptInvite(ctx, logger, watcher.ID)
+	if errors.Is(err, partymgmt.ErrInvitationNotFound) {
+		logger.WarnContext(ctx, "rejected accept without an invitation", slog.Int("watcher_id", watcher.ID), slog.Int("party_id", partyID))
+		h.flashMessager.SetErrorFlashMessage(w, r, "This invitation is no longer available.")
+		if r.Header.Get("HX-Request") != "" {
+			w.Header().Set("HX-Redirect", "/parties")
+			return
+		}
+		http.Redirect(w, r, "/parties", http.StatusSeeOther)
+		return
+	}
 	if err != nil {
 		logger.ErrorContext(ctx, "failed to add member to party", slog.Any("error", err))
 		h.flashMessager.SetErrorFlashMessage(w, r, "There was an error accepting this invite, try again.")
@@ -95,9 +107,11 @@ func (h *Handlers) AcceptInviteHandler(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	h.telemetry.IncreseInvitationAcceptedCounter(ctx, logger)
-
-	h.notifyPartyOwner(ctx, r, logger, partyID, "accepted")
+	// Accepting again as a member is harmless, but there is nothing new to report.
+	if joined {
+		h.telemetry.IncreseInvitationAcceptedCounter(ctx, logger)
+		h.notifyPartyOwner(ctx, r, logger, partyID, "accepted")
+	}
 
 	parties, invites, err := watcher.GetPartiesAndInvitedParties(ctx, h.partyService)
 	if err != nil {
