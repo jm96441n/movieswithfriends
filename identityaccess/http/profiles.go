@@ -118,6 +118,13 @@ func (h *Handlers) ProfileEditHandler(w http.ResponseWriter, r *http.Request) {
 		templateData.SetProfile(profile)
 
 		if errors.As(err, &editErr) {
+			// Keep the submitted values in the form so the user only has to fix the invalid fields.
+			submitted := *profile
+			submitted.FirstName = req.FirstName
+			submitted.LastName = req.LastName
+			submitted.Account.Email = req.Email
+			templateData.SetProfile(&submitted)
+
 			templateData.InitHasErrorFields()
 			email, password, firstName, lastName := templateData.GetErrorFields()
 
