@@ -8,6 +8,7 @@ import (
 	"net/http/httptest"
 	"testing"
 
+	"github.com/jackc/pgx/v5/pgxpool"
 	"github.com/jm96441n/movieswithfriends/identityaccess"
 	identityaccesshttp "github.com/jm96441n/movieswithfriends/identityaccess/http"
 	"github.com/jm96441n/movieswithfriends/identityaccess/services"
@@ -147,8 +148,13 @@ func TestProfileHandlers_SessionWithoutProfile(t *testing.T) {
 		t.Run(name, func(t *testing.T) {
 			t.Parallel()
 
+			req := httptest.NewRequest(http.MethodGet, "/profile", nil)
+			session, err := web.NewCookieStore([]byte("test-key")).Get(req, sessionCookieName)
+			testhelpers.Ok(t, err, "failed to create session")
+			session.Values["accountID"] = 1
+
 			rec := httptest.NewRecorder()
-			handler(rec, httptest.NewRequest(http.MethodGet, "/profile", nil))
+			handler(rec, req)
 
 			assertLoginRedirect(t, rec, web.FlashErrorKey, loadProfileErrMsg)
 			assertLoggedOut(t, accessor, rec)
@@ -156,20 +162,25 @@ func TestProfileHandlers_SessionWithoutProfile(t *testing.T) {
 	}
 }
 
-func TestProfileHandlers_ProfileNotInDatabase(t *testing.T) {
-	t.Parallel()
+// serverErrorRenderer only supports server errors.
+type serverErrorRenderer struct {
+	*web.Renderer
+}
 
+func (serverErrorRenderer) ServerError(w http.ResponseWriter, _ *http.Request, _ error) {
+	w.WriteHeader(http.StatusInternalServerError)
+}
+
+// newProfileHandlers returns the handlers that load the profile, keyed by name.
+func newProfileHandlers(connPool *pgxpool.Pool) (map[string]http.HandlerFunc, *web.SessionAccessor) {
 	logger := slog.New(slog.DiscardHandler)
-	connPool := testhelpers.SetupConnPool(context.Background(), t, "identityaccess_http_missing_profile_schema")
-	t.Cleanup(connPool.Close)
-
 	cookieStore := web.NewCookieStore([]byte("test-key"))
 	accessor := web.NewSessionAccessor(cookieStore, logger)
 	profileRepo := store.NewProfileRepository(connPool)
 	watcherRepo := partymgmtstore.NewWatcherRepository(connPool)
 
 	handlers := identityaccesshttp.NewHandlers(
-		nil,
+		serverErrorRenderer{},
 		web.NewFlashMessager(logger, cookieStore),
 		accessor,
 		nil,
@@ -185,13 +196,21 @@ func TestProfileHandlers_ProfileNotInDatabase(t *testing.T) {
 		logger,
 	)
 
-	tests := map[string]http.HandlerFunc{
+	return map[string]http.HandlerFunc{
 		"show":      handlers.ProfileShowHandler,
 		"edit page": handlers.ProfileEditPageHandler,
 		"edit":      handlers.ProfileEditHandler,
-	}
+	}, accessor
+}
 
-	for name, handler := range tests {
+func TestProfileHandlers_ProfileNotInDatabase(t *testing.T) {
+	t.Parallel()
+
+	connPool := testhelpers.SetupConnPool(context.Background(), t, "identityaccess_http_missing_profile_schema")
+	t.Cleanup(connPool.Close)
+
+	handlers, accessor := newProfileHandlers(connPool)
+	for name, handler := range handlers {
 		t.Run(name, func(t *testing.T) {
 			t.Parallel()
 
@@ -200,6 +219,32 @@ func TestProfileHandlers_ProfileNotInDatabase(t *testing.T) {
 
 			assertLoginRedirect(t, rec, web.FlashErrorKey, loadProfileErrMsg)
 			assertLoggedOut(t, accessor, rec)
+		})
+	}
+}
+
+func TestProfileHandlers_DatabaseFailureKeepsUserLoggedIn(t *testing.T) {
+	t.Parallel()
+
+	// Every query on a closed pool fails.
+	connPool, err := pgxpool.New(context.Background(), "postgres://localhost/unused")
+	testhelpers.Ok(t, err, "failed to create pool")
+	connPool.Close()
+
+	handlers, accessor := newProfileHandlers(connPool)
+	for name, handler := range handlers {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+
+			rec := httptest.NewRecorder()
+			handler(rec, newLoggedInRequest(t, accessor, http.MethodGet, "/profile", 1))
+
+			if rec.Code != http.StatusInternalServerError {
+				t.Errorf("expected status %d, got %d", http.StatusInternalServerError, rec.Code)
+			}
+			if cookies := rec.Result().Cookies(); len(cookies) != 0 {
+				t.Errorf("expected the session to be left alone, got cookies %v", cookies)
+			}
 		})
 	}
 }

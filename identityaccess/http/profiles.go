@@ -10,6 +10,7 @@ import (
 	"github.com/jm96441n/movieswithfriends/identityaccess/services"
 	"github.com/jm96441n/movieswithfriends/identityaccess/store"
 	"github.com/jm96441n/movieswithfriends/metrics"
+	"github.com/jm96441n/movieswithfriends/web"
 	"golang.org/x/crypto/bcrypt"
 )
 
@@ -191,10 +192,16 @@ func parseEditProfileForm(r *http.Request) (identityaccess.ProfileUpdateReq, err
 	return req, nil
 }
 
-// handleFailedToLoadProfile logs the user out and sends them to the login page.
+// handleFailedToLoadProfile logs the user out and sends them to the login page when their profile does not exist. Logging
+// in again does not help with any other error, so those are server errors.
 func (h *Handlers) handleFailedToLoadProfile(w http.ResponseWriter, r *http.Request, logger *slog.Logger, err error) {
 	ctx := r.Context()
 	logger.ErrorContext(ctx, "failed to load profile", slog.Any("error", err))
+
+	if !errors.Is(err, store.ErrNoRecord) && !errors.Is(err, web.ErrFailedToGetProfileIDFromSession) {
+		h.renderer.ServerError(w, r, err)
+		return
+	}
 
 	if err := h.Logout(w, r); err != nil {
 		logger.ErrorContext(ctx, "failed to log user out", slog.Any("error", err))
