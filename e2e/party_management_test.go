@@ -382,6 +382,7 @@ func testSelectedMovieDetails(ctx context.Context, testConn *pgxpool.Pool, page 
 		helpers.Ok(t, asserter.Locator(details).ToHaveText(regexp.MustCompile(`^\s*Jun \d\d, 1995\s+•\s+Crime, Drama\s+•\s+2h 50m\s*$`)), "expected all details")
 		helpers.Ok(t, asserter.Locator(page.GetByText("A crime saga")).ToBeVisible(), "expected the tagline")
 		helpers.Ok(t, asserter.Locator(trailer).ToHaveAttribute("href", "https://www.youtube.com/watch?v=heat"), "expected a link to the trailer")
+		helpers.Ok(t, asserter.Locator(trailer).ToHaveAttribute("target", "_blank"), "expected the trailer to open in a new tab")
 
 		update(`runtime = NULL, release_date = NULL, genres = NULL, tagline = '', trailer_url = NULL`)
 		helpers.Ok(t, asserter.Locator(details).ToHaveCount(0), "expected no details")

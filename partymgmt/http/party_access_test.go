@@ -426,6 +426,9 @@ func TestPartyPage_SelectedMovieDetails(t *testing.T) {
 	}
 	detailsLine := regexp.MustCompile(`(?s)id="selected-movie-details">(.*?)</p>`)
 	day := regexp.MustCompile(`^Jun \d\d, `)
+	// The titles also appear in Recent Activity, so these match the title within a row of each list.
+	unwatchedRow := regexp.MustCompile(`class="list-group-item unwatched-movie">\s*<div [^>]*>\s*<div [^>]*>\s*<h6 [^>]*>Unwatched \d+</h6>`)
+	watchedRow := regexp.MustCompile(`<h6 [^>]*>Other \d+</h6>\s*<small [^>]*>Watched on Mar 15, 2024</small`)
 
 	for name, tc := range tests {
 		t.Run(name, func(t *testing.T) {
@@ -434,6 +437,9 @@ func TestPartyPage_SelectedMovieDetails(t *testing.T) {
 				_, err := connPool.Exec(ctx, "update movies set "+set+" where id_movie = $1", f.idSelected)
 				testhelpers.Ok(t, err, "failed to set details")
 			}
+			testhelpers.Ok(t, store.NewPartyRepository(connPool).CreatePartyMovie(ctx, f.idParty, f.idOtherMovie, f.idMember), "failed to add movie")
+			_, err := connPool.Exec(ctx, "update party_movies set watch_status = 'watched', watch_date = '2024-03-15 12:00:00+00' where id_party = $1 and id_movie = $2", f.idParty, f.idOtherMovie)
+			testhelpers.Ok(t, err, "failed to mark movie as watched")
 
 			rec := app.send(f.idMember, http.MethodGet, fmt.Sprintf("/parties/%d", f.idParty), nil, false)
 			testhelpers.Equals(t, http.StatusOK, rec.Code)
@@ -451,7 +457,8 @@ func TestPartyPage_SelectedMovieDetails(t *testing.T) {
 				testhelpers.Assert(t, !strings.Contains(body, unwanted), "unexpected %q", unwanted)
 			}
 			testhelpers.Assert(t, strings.Contains(body, `alt="Poster of Selected `), "expected the poster to name the movie")
-			testhelpers.Assert(t, strings.Contains(body, "Unwatched "), "expected the unwatched movie")
+			testhelpers.Assert(t, unwatchedRow.MatchString(body), "expected the movie in the unwatched list")
+			testhelpers.Assert(t, watchedRow.MatchString(body), "expected the movie in the watch history")
 		})
 	}
 }
