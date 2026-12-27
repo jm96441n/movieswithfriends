@@ -3,9 +3,9 @@ package partymgmt
 import (
 	"context"
 	"errors"
-	"strings"
 	"time"
 
+	"github.com/jm96441n/movieswithfriends/identityaccess"
 	"github.com/jm96441n/movieswithfriends/partymgmt/store"
 )
 
@@ -38,7 +38,7 @@ func (i InvitationsService) GetInvitationsForParty(ctx context.Context, idParty 
 }
 
 func (i InvitationsService) CreateInvite(ctx context.Context, watcherService WatcherService, idParty int, email string) error {
-	email = strings.TrimSpace(email)
+	email = identityaccess.NormalizeEmail(email)
 	watcher, err := watcherService.GetWatcherByEmail(ctx, email)
 
 	if err != nil && !errors.Is(err, ErrWatcherNotFound) {

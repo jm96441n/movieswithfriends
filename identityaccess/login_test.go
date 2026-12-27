@@ -147,6 +147,7 @@ func TestAuthenticator_Authenticate(t *testing.T) {
 	testhelpers.Ok(t, err, "failed to generate password hash")
 
 	seedProfile(ctx, t, connPool, existingUserEmail, hashedPassword)
+	seedProfile(ctx, t, connPool, identityaccess.NormalizeEmail("JOSÉ@example.com"), hashedPassword)
 
 	authenticator := &identityaccess.Authenticator{
 		ProfileRepository: store.NewProfileRepository(connPool),
@@ -160,6 +161,19 @@ func TestAuthenticator_Authenticate(t *testing.T) {
 		"accountIsAuthenticated": {
 			expectedErr: nil,
 			email:       existingUserEmail,
+			password:    existingUserPassword,
+		},
+		"emailInOtherCaseWithSpaces": {
+			email:    " EMAIL@Email.com\t",
+			password: existingUserPassword,
+		},
+		"nonASCIIEmail": {
+			email:    "JOSÉ@Example.com",
+			password: existingUserPassword,
+		},
+		"nonASCIIEmailInOtherCase": {
+			expectedErr: identityaccess.ErrInvalidCredentials,
+			email:       "josé@example.com",
 			password:    existingUserPassword,
 		},
 		"emailDoesNotExist": {

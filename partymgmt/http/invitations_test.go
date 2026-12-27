@@ -350,7 +350,7 @@ func TestCreateInviteHandler(t *testing.T) {
 		var stored string
 		err = connPool.QueryRow(ctx, "select email, id_profile from invitations where id_party = $1", idParty).Scan(&stored, &idProfile)
 		testhelpers.Ok(t, err, "failed to get invitation")
-		testhelpers.Equals(t, strings.TrimSpace(email), stored)
+		testhelpers.Equals(t, strings.ToLower(strings.TrimSpace(email)), stored)
 
 		// Only the address and the party may differ between responses.
 		body = strings.ReplaceAll(rec.Body.String(), stored, "EMAIL")

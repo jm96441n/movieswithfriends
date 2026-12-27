@@ -179,7 +179,10 @@ func TestProfileUpdate_PendingInvitations(t *testing.T) {
 		// want has the emails of the invitations linked to the profile. The one linked before the update always stays.
 		want []string
 	}{
-		"email changed":                {linker: linker, email: newEmail, current: password, want: []string{"New@Example.com", "earlier@example.com"}},
+		"email changed":                {linker: linker, email: newEmail, current: password, want: []string{"earlier@example.com", "new@example.com"}},
+		"email changed, other case":    {linker: linker, email: " NEW@Example.com ", current: password, want: []string{"earlier@example.com", "new@example.com"}},
+		"only case and spaces changed": {linker: failingLinker{}, email: " JANE@Example.com\t", want: []string{"earlier@example.com"}},
+		"email in use, other case":     {linker: linker, email: "Taken@Example.com ", current: password, wantErr: true, want: []string{"earlier@example.com"}},
 		"email unchanged":              {linker: linker, email: email, want: []string{"earlier@example.com"}},
 		"email unchanged never links":  {linker: failingLinker{}, email: email, want: []string{"earlier@example.com"}},
 		"wrong password":               {linker: linker, email: newEmail, current: "wrong", wantErr: true, want: []string{"earlier@example.com"}},
@@ -205,7 +208,7 @@ func TestProfileUpdate_PendingInvitations(t *testing.T) {
 
 			idParty, err := partymgmtstore.NewPartyRepository(connPool).CreateParty(ctx, idOther, "party", "party1")
 			testhelpers.Ok(t, err, "failed to create party")
-			for _, invited := range []string{email, "New@Example.com", takenEmail, "sam@example.com"} {
+			for _, invited := range []string{email, newEmail, takenEmail, "sam@example.com"} {
 				testhelpers.Ok(t, linker.CreateInviteWatcherDoesNotExist(ctx, idParty, invited), "failed to invite")
 			}
 			testhelpers.Ok(t, linker.CreateInviteForWatcher(ctx, idParty, idProfile, "earlier@example.com"), "failed to invite")
@@ -216,7 +219,7 @@ func TestProfileUpdate_PendingInvitations(t *testing.T) {
 			err = profile.Update(ctx, logger, identityaccess.ProfileUpdateReq{FirstName: "Janet", LastName: "Doe", Email: tc.email, CurrentPassword: tc.current})
 			testhelpers.Assert(t, (err != nil) == tc.wantErr, "expected an error: %t, got %v", tc.wantErr, err)
 
-			wantEmail, wantName := tc.email, "Janet"
+			wantEmail, wantName := identityaccess.NormalizeEmail(tc.email), "Janet"
 			if tc.wantErr {
 				wantEmail, wantName = email, "Jane"
 			}

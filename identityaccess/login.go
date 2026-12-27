@@ -149,6 +149,7 @@ type Authenticator struct {
 func (a *Authenticator) Authenticate(ctx context.Context, logger *slog.Logger, email, password string) (*Profile, error) {
 	ctx, span, _ := metrics.SpanFromContext(ctx, "authenticator.Authenticate")
 	defer span.End()
+	email = NormalizeEmail(email)
 	res, err := a.ProfileRepository.GetProfileByEmail(ctx, email)
 	if err != nil {
 		if errors.Is(err, store.ErrNoRecord) {

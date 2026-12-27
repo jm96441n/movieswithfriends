@@ -73,14 +73,15 @@ func (i InvitationsRepository) CreateInviteForWatcher(ctx context.Context, idPar
 const linkInvitationsQuery = `
   UPDATE invitations
   SET id_profile = $1
-  WHERE id_profile IS NULL AND lower(trim(email)) = lower(trim($2))
+  WHERE id_profile IS NULL AND email = $2
   AND NOT EXISTS (
     SELECT 1 FROM party_members
     WHERE party_members.id_party = invitations.id_party AND party_members.id_member = $1
   )`
 
 // LinkInvitations assigns the invitations sent to the email before it had an account to the profile, except those for
-// parties the profile is already in. It runs in the transaction that gives the profile the email.
+// parties the profile is already in. Invitations store normalized emails, so the email has to be normalized too. It runs in
+// the transaction that gives the profile the email.
 func (i InvitationsRepository) LinkInvitations(ctx context.Context, txn pgx.Tx, idProfile int, email string) error {
 	ctx, span, _ := metrics.SpanFromContext(ctx, "InvitationsRepository.LinkInvitations")
 	defer span.End()

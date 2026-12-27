@@ -129,7 +129,7 @@ func TestCreateProfile(t *testing.T) {
 	}{
 		"sucessfullyCreateProfile": {
 			expectedErr:     nil,
-			newProfileEmail: "newEmail@email.com",
+			newProfileEmail: "newemail@email.com",
 		},
 		"duplicateEmailCausesError": {
 			expectedErr:     store.ErrDuplicateEmailAddress,
@@ -232,7 +232,7 @@ func TestUpdateProfile(t *testing.T) {
 	newEmail := "new@email.com"
 	newPassword := []byte("newpassword")
 
-	dupeEmail := "DUPE@email.com"
+	dupeEmail := "dupe@email.com"
 
 	testCases := map[string]struct {
 		accountUpdateAttrs store.AccountUpdateAttrs

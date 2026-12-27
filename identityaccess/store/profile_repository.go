@@ -84,6 +84,7 @@ const getProfileByEmailQuery = `
   join accounts on profiles.id_account = accounts.id_account
   where accounts.email = $1`
 
+// GetProfileByEmail expects a normalized email, which is how accounts store it.
 func (p *ProfileRepository) GetProfileByEmail(ctx context.Context, email string) (GetProfileResult, error) {
 	ctx, span, _ := metrics.SpanFromContext(ctx, "profileRepository.GetProfileByEmail")
 	defer span.End()
@@ -139,7 +140,8 @@ type CreateProfileResult struct {
 // ProfileTxnFunc runs in the transaction that creates or updates a profile.
 type ProfileTxnFunc func(ctx context.Context, txn pgx.Tx, idProfile int) error
 
-// CreateProfile creates an account with its profile. If onCreated is set and fails, neither is created.
+// CreateProfile creates an account with its profile. The database only accepts a normalized email. If onCreated is
+// set and fails, neither is created.
 func (p *ProfileRepository) CreateProfile(ctx context.Context, email, firstName, lastName string, password []byte, onCreated ProfileTxnFunc) (CreateProfileResult, error) {
 	ctx, span, _ := metrics.SpanFromContext(ctx, "profileRepository.CreateProfile")
 	defer span.End()
@@ -256,7 +258,7 @@ type ProfileUpdateAttrs struct {
 }
 
 // UpdateProfile updates the account and profile and returns the account's session version, which increases when the
-// password is updated. If onUpdated is set and fails, neither is updated.
+// password is updated. The database only accepts a normalized email. If onUpdated is set and fails, neither is updated.
 func (p *ProfileRepository) UpdateProfile(ctx context.Context, accountAttrs AccountUpdateAttrs, profileAttrs ProfileUpdateAttrs, onUpdated ProfileTxnFunc) (int, error) {
 	ctx, span, _ := metrics.SpanFromContext(ctx, "profileRepository.UpdateProfile")
 	defer span.End()

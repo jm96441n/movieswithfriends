@@ -2,14 +2,19 @@ package migrations_test
 
 import (
 	"context"
+	"errors"
+	"fmt"
 	"io/fs"
+	"strings"
 	"testing"
 
 	"github.com/jackc/pgx/v5"
+	"github.com/jackc/pgx/v5/pgconn"
 	"github.com/jackc/pgx/v5/pgxpool"
 	"github.com/jackc/pgx/v5/stdlib"
 	"github.com/pressly/goose/v3"
 
+	"github.com/jm96441n/movieswithfriends/identityaccess"
 	"github.com/jm96441n/movieswithfriends/migrations"
 	"github.com/jm96441n/movieswithfriends/testhelpers"
 )
@@ -76,6 +81,127 @@ func TestMigrations_GoingDownRestoresPartyOwner(t *testing.T) {
 	owners, err := pgx.CollectRows(rows, pgx.RowTo[int])
 	testhelpers.Ok(t, err, "failed to read owners")
 	testhelpers.Equals(t, []int{ownerID}, owners)
+}
+
+const (
+	// beforeNormalizeEmails is the version before the one that normalizes emails.
+	beforeNormalizeEmails = 20261227150000
+
+	insertAccount = "INSERT INTO accounts (email, password) VALUES ($1, 'hash') RETURNING id_account"
+)
+
+func TestMigrations_NormalizeEmails(t *testing.T) {
+	t.Parallel()
+
+	ctx := t.Context()
+	connPool := testhelpers.SetupConnPool(ctx, t, "migrations_normalize_emails")
+	t.Cleanup(connPool.Close)
+	provider := newProvider(t, connPool)
+	_, err := provider.DownTo(ctx, beforeNormalizeEmails)
+	testhelpers.Ok(t, err, "failed to migrate down")
+
+	emails := []string{
+		"jane@example.com", " Sam@Example.com ", "\t\n\v\f\rTABS@example.com\r\f\v\n\t", "JOSÉ.İK@Example.com", "José.İk@example.com", "\u00a0Nbsp@example.com",
+	}
+	var normalized []string
+	for _, email := range emails {
+		normalized = append(normalized, identityaccess.NormalizeEmail(email))
+		_, err = connPool.Exec(ctx, insertAccount, email)
+		testhelpers.Ok(t, err, "failed to insert account")
+	}
+	_, err = connPool.Exec(ctx, `
+		WITH owner AS (INSERT INTO profiles (first_name, last_name) VALUES ('Olive', 'Test') RETURNING id_profile),
+		party AS (INSERT INTO parties (name, id_owner) SELECT 'Party', id_profile FROM owner RETURNING id_party)
+		INSERT INTO invitations (id_party, email) SELECT id_party, unnest($1::text[]) FROM party`, append(emails, "sam@example.com"))
+	testhelpers.Ok(t, err, "failed to insert invitations")
+
+	_, err = provider.Up(ctx)
+	testhelpers.Ok(t, err, "failed to migrate up")
+	const accountEmails, invitationEmails = "SELECT email FROM accounts ORDER BY id_account", "SELECT email FROM invitations ORDER BY id_invitation"
+	testhelpers.Equals(t, normalized, queryStrings(ctx, t, connPool, accountEmails))
+	testhelpers.Equals(t, append(normalized, "sam@example.com"), queryStrings(ctx, t, connPool, invitationEmails))
+
+	assertViolates := func(email, constraint string) {
+		t.Helper()
+		_, err := connPool.Exec(ctx, insertAccount, email)
+		var pgErr *pgconn.PgError
+		testhelpers.Assert(t, errors.As(err, &pgErr), "expected a database error, got %v", err)
+		testhelpers.Equals(t, constraint, pgErr.ConstraintName)
+	}
+	for _, email := range []string{"Sam@example.com", "sam@example.com ", "\vnew@example.com"} {
+		assertViolates(email, "accounts_email_normalized")
+	}
+	assertViolates("sam@example.com", "unique_email_addresses")
+
+	// Going down allows other spellings again, but does not bring back the original ones.
+	_, err = provider.DownTo(ctx, beforeNormalizeEmails)
+	testhelpers.Ok(t, err, "failed to migrate down again")
+	testhelpers.Equals(t, normalized, queryStrings(ctx, t, connPool, accountEmails))
+	assertViolates("sam@example.com", "unique_email_addresses")
+	_, err = connPool.Exec(ctx, insertAccount, "Sam@example.com")
+	testhelpers.Ok(t, err, "expected another case to be allowed")
+}
+
+func TestMigrations_NormalizeEmailsStopsOnConflicts(t *testing.T) {
+	t.Parallel()
+
+	const schema = "migrations_normalize_emails_conflict"
+
+	ctx := t.Context()
+	connPool := testhelpers.SetupConnPool(ctx, t, schema)
+	t.Cleanup(connPool.Close)
+	provider := newProvider(t, connPool)
+	_, err := provider.DownTo(ctx, beforeNormalizeEmails)
+	testhelpers.Ok(t, err, "failed to migrate down")
+
+	var ids []any
+	for _, email := range []string{"jane@example.com", "Sam@example.com", "Jane@Example.com", "Alone@example.com", "sam@example.com\t", " jane@example.com"} {
+		var id int
+		err = connPool.QueryRow(ctx, insertAccount, email).Scan(&id)
+		testhelpers.Ok(t, err, "failed to insert account")
+		ids = append(ids, id)
+	}
+	_, err = connPool.Exec(ctx, `
+		WITH owner AS (INSERT INTO profiles (first_name, last_name) VALUES ('Olive', 'Test') RETURNING id_profile),
+		party AS (INSERT INTO parties (name, id_owner) SELECT 'Party', id_profile FROM owner RETURNING id_party)
+		INSERT INTO invitations (id_party, email) SELECT id_party, 'Invited@Example.com' FROM party`)
+	testhelpers.Ok(t, err, "failed to insert invitation")
+
+	const rows = "SELECT row_to_json(a)::text FROM accounts a UNION ALL SELECT row_to_json(i)::text FROM invitations i ORDER BY 1"
+	rowsBefore, objectsBefore := queryStrings(ctx, t, connPool, rows), schemaObjects(ctx, t, connPool, schema)
+
+	_, err = provider.Up(ctx)
+	var pgErr *pgconn.PgError
+	testhelpers.Assert(t, errors.As(err, &pgErr), "expected a database error, got %v", err)
+	wantIDs := fmt.Sprintf(": %d, %d, %d; %d, %d", ids[0], ids[2], ids[5], ids[1], ids[4])
+	testhelpers.Assert(t, strings.HasSuffix(pgErr.Message, wantIDs), "expected the message to end in %q, got %q", wantIDs, pgErr.Message)
+	// This covers the fields that are not part of the error's text, such as the detail.
+	logged := strings.ToLower(fmt.Sprintf("%v %+v", err, *pgErr))
+	testhelpers.Assert(t, !strings.Contains(logged, "example.com"), "expected no addresses in %s", logged)
+
+	testhelpers.Equals(t, rowsBefore, queryStrings(ctx, t, connPool, rows))
+	testhelpers.Equals(t, objectsBefore, schemaObjects(ctx, t, connPool, schema))
+	version, err := provider.GetDBVersion(ctx)
+	testhelpers.Ok(t, err, "failed to get version")
+	testhelpers.Equals(t, int64(beforeNormalizeEmails), version)
+
+	// Once the conflicts are resolved, migrating again works.
+	_, err = connPool.Exec(ctx, "DELETE FROM accounts WHERE id_account IN ($1, $2, $3)", ids[2], ids[5], ids[1])
+	testhelpers.Ok(t, err, "failed to delete accounts")
+	_, err = provider.Up(ctx)
+	testhelpers.Ok(t, err, "failed to migrate up")
+	testhelpers.Equals(t, []string{"alone@example.com", "jane@example.com", "sam@example.com"},
+		queryStrings(ctx, t, connPool, `SELECT email FROM accounts ORDER BY email COLLATE "C"`))
+}
+
+func queryStrings(ctx context.Context, t *testing.T, connPool *pgxpool.Pool, query string) []string {
+	t.Helper()
+
+	rows, err := connPool.Query(ctx, query)
+	testhelpers.Ok(t, err, "failed to query")
+	values, err := pgx.CollectRows(rows, pgx.RowTo[string])
+	testhelpers.Ok(t, err, "failed to read rows")
+	return values
 }
 
 // assertPublicSchemaEmpty checks that every migration stays in the schema it runs in. Otherwise tests running in parallel

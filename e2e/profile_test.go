@@ -474,7 +474,7 @@ func loginThroughUI(t *testing.T, page playwright.Page, email, password string) 
 
 func setupProfileViewData(ctx context.Context, t *testing.T, testConn *pgxpool.Pool, currentAccount helpers.TestAccountInfo) {
 	// user not in any party
-	helpers.SeedAccountWithProfile(ctx, t, testConn, helpers.TestAccountInfo{Email: "anotherUser@gmail.com", Password: "anotherpassword", FirstName: "Another", LastName: "User"})
+	helpers.SeedAccountWithProfile(ctx, t, testConn, helpers.TestAccountInfo{Email: "anotheruser@gmail.com", Password: "anotherpassword", FirstName: "Another", LastName: "User"})
 	partyCfgs := []helpers.PartyConfig{
 		{
 			NumMembers:       2,

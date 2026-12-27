@@ -31,7 +31,7 @@ func TestLinkInvitations(t *testing.T) {
 	linked := []int{
 		seedInvitation(ctx, t, connPool, idParty, nil, "ingrid@example.com"),
 		seedInvitation(ctx, t, connPool, idParty, nil, "ingrid@example.com"),
-		seedInvitation(ctx, t, connPool, idOtherParty, nil, " Ingrid@Example.com "),
+		seedInvitation(ctx, t, connPool, idOtherParty, nil, "ingrid@example.com"),
 	}
 	unlinked := seedInvitation(ctx, t, connPool, idParty, nil, "not-ingrid@example.com")
 	alreadyJoined := seedInvitation(ctx, t, connPool, idJoinedParty, nil, "ingrid@example.com")
@@ -40,7 +40,7 @@ func TestLinkInvitations(t *testing.T) {
 	txn, err := connPool.Begin(ctx)
 	testhelpers.Ok(t, err, "failed to begin transaction")
 	defer txn.Rollback(ctx)
-	err = store.NewInvitationsRepository(connPool).LinkInvitations(ctx, txn, idNew, "INGRID@example.com ")
+	err = store.NewInvitationsRepository(connPool).LinkInvitations(ctx, txn, idNew, "ingrid@example.com")
 	testhelpers.Ok(t, err, "failed to link invitations")
 
 	for _, id := range linked {
@@ -63,19 +63,16 @@ func TestGetWatcherByEmail(t *testing.T) {
 	connPool := testhelpers.SetupConnPool(ctx, t, fmt.Sprintf("%s_get_watcher_by_email_schema", baseSchemaName))
 	t.Cleanup(connPool.Close)
 
-	idFirst := seedProfileWithEmail(ctx, t, connPool, "Ingrid@example.com")
-	idSecond := seedProfileWithEmail(ctx, t, connPool, "ingrid@example.com")
+	idIngrid := seedProfileWithEmail(ctx, t, connPool, "ingrid@example.com")
+	seedProfileWithEmail(ctx, t, connPool, "not-ingrid@example.com")
 
 	tests := map[string]struct {
 		email   string
 		want    int
 		wantErr error
 	}{
-		"exact match of the first":  {email: "Ingrid@example.com", want: idFirst},
-		"exact match of the second": {email: "ingrid@example.com", want: idSecond},
-		"other case":                {email: "INGRID@example.com", want: idFirst},
-		"surrounding spaces":        {email: " INGRID@example.com ", want: idFirst},
-		"unknown":                   {email: "sam@example.com", wantErr: store.ErrNoRecord},
+		"registered": {email: "ingrid@example.com", want: idIngrid},
+		"unknown":    {email: "sam@example.com", wantErr: store.ErrNoRecord},
 	}
 	for name, tc := range tests {
 		t.Run(name, func(t *testing.T) {
@@ -96,6 +93,9 @@ func TestLinkInvitationsMigration(t *testing.T) {
 
 	idParty := seedParty(ctx, t, connPool, "party", "party1")
 	idJoinedParty := seedParty(ctx, t, connPool, "joined party", "party2")
+	// A later migration stops accounts from differing only in the case of their email.
+	_, err := connPool.Exec(ctx, "alter table accounts drop constraint accounts_email_normalized")
+	testhelpers.Ok(t, err, "failed to drop constraint")
 	idUpper := seedProfileWithEmail(ctx, t, connPool, "Ingrid@example.com")
 	idLower := seedProfileWithEmail(ctx, t, connPool, "ingrid@example.com")
 	testhelpers.Ok(t, store.NewPartyRepository(connPool).CreatePartyMember(ctx, idLower, idJoinedParty), "failed to add member")

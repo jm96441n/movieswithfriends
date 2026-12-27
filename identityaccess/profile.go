@@ -14,7 +14,8 @@ import (
 )
 
 type Account struct {
-	ID       int
+	ID int
+	// Email is normalized, see NormalizeEmail.
 	Email    string
 	Password []byte
 	// SessionVersion is stored in every session of the account. It increases when the password changes, which ends the
@@ -95,6 +96,7 @@ func (p *ProfileService) GetProfileByID(ctx context.Context, profileID int) (*Pr
 func (p *ProfileService) CreateProfile(ctx context.Context, logger *slog.Logger, req SignupReq) (Profile, error) {
 	ctx, span, _ := metrics.SpanFromContext(ctx, "profileService.CreateProfile")
 	defer span.End()
+	req.Email = NormalizeEmail(req.Email)
 	err := req.Validate(ctx)
 	if err != nil {
 		return Profile{}, err
@@ -147,6 +149,7 @@ func (p *Profile) Update(ctx context.Context, logger *slog.Logger, req ProfileUp
 	ctx, span, _ := metrics.SpanFromContext(ctx, "profile.Update")
 	defer span.End()
 	logger = logger.With(slog.Int("profileID", p.ID))
+	req.Email = NormalizeEmail(req.Email)
 
 	err := p.validateUpdateRequest(ctx, req)
 	if err != nil {
