@@ -175,6 +175,7 @@ var (
 type ProfileEditValidationError struct {
 	EmailError            error
 	PasswordError         error
+	NewPasswordError      error
 	NewPasswordMatchError error
 	FirstNameError        error
 	LastNameError         error
@@ -185,10 +186,11 @@ func (s *ProfileEditValidationError) Error() string {
 }
 
 func (s *ProfileEditValidationError) IsNil() bool {
-	return s.EmailError == nil && s.PasswordError == nil && s.NewPasswordMatchError == nil && s.FirstNameError == nil && s.LastNameError == nil
+	return s.EmailError == nil && s.PasswordError == nil && s.NewPasswordError == nil && s.NewPasswordMatchError == nil && s.FirstNameError == nil && s.LastNameError == nil
 }
 
-// validateUpdateRequest checks the required fields and, when the email or password is changing, the current password.
+// validateUpdateRequest checks the required fields, the strength of a new password if there is one and, when the email or
+// password is changing, the current password.
 func (p *Profile) validateUpdateRequest(ctx context.Context, req ProfileUpdateReq) error {
 	_, span, _ := metrics.SpanFromContext(ctx, "validateUpdateRequest")
 	defer span.End()
@@ -203,6 +205,10 @@ func (p *Profile) validateUpdateRequest(ctx context.Context, req ProfileUpdateRe
 
 	if req.Email == "" {
 		err.EmailError = ErrEmailIsRequired
+	}
+
+	if req.NewPassword != "" {
+		err.NewPasswordError = validatePassword(req.NewPassword)
 	}
 
 	if req.NewPassword != req.NewPasswordConfirmation {

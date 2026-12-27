@@ -186,6 +186,14 @@ func testCanEditProfile(ctx context.Context, testConn *pgxpool.Pool, page playwr
 		curURL = page.URL()
 		helpers.Assert(t, curURL == fmt.Sprintf("http://localhost:%s/profile/edit", appPort), "expected to be on the edit profile page, got %s", curURL)
 
+		// a weak password is rejected with the rules shown on the form
+		weakPassword := "weakpassword"
+		helpers.FillInField(t, helpers.FormField{Value: "anotherpassword", Label: "Current Password"}, page)
+		helpers.FillInField(t, helpers.FormField{Value: weakPassword, Label: "New Password"}, page, playwright.PageGetByLabelOptions{Exact: playwright.Bool(true)})
+		helpers.FillInField(t, helpers.FormField{Value: weakPassword, Label: "Confirm New Password"}, page)
+		helpers.Ok(t, page.Locator("button:has-text('Save Changes')").Click(), "Could not click the 'Save Changes' button")
+		helpers.Ok(t, pageAssertions.Locator(page.Locator("#newPassword ~ .invalid-feedback")).ToBeVisible(), "expected the password rules to be shown")
+
 		// fill in password fields
 		helpers.FillInField(t, helpers.FormField{Value: "anotherpassword", Label: "Current Password"}, page)
 		helpers.FillInField(t, helpers.FormField{Value: newPassword, Label: "New Password"}, page, playwright.PageGetByLabelOptions{Exact: playwright.Bool(true)})

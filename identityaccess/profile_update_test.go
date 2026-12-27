@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"errors"
 	"log/slog"
+	"slices"
 	"strings"
 	"testing"
 
@@ -37,6 +38,7 @@ func TestProfileUpdate(t *testing.T) {
 	tests := map[string]struct {
 		email, current, new, confirm string
 		wantPasswordErr              error
+		wantNewErrs                  []error
 		wantMatchErr                 error
 	}{
 		"name change needs no password":            {email: email},
@@ -48,7 +50,27 @@ func TestProfileUpdate(t *testing.T) {
 		"password change with wrong password":      {email: email, current: "wrong", new: newPassword, confirm: newPassword, wantPasswordErr: identityaccess.ErrCurrentPasswordIncorrect},
 		"password change with mismatch":            {email: email, current: password, new: newPassword, confirm: "other", wantMatchErr: identityaccess.ErrNewPasswordMustMatch},
 		"password change without confirmation":     {email: email, current: password, new: newPassword, wantMatchErr: identityaccess.ErrNewPasswordMustMatch},
-		"confirmation without new password":        {email: email, current: password, confirm: newPassword, wantMatchErr: identityaccess.ErrNewPasswordMustMatch},
+		"password change to a short password": {
+			email: email, current: password, new: "1Short", confirm: "1Short",
+			wantNewErrs: []error{identityaccess.ErrPasswordTooShort},
+		},
+		"password change without a number": {
+			email: email, current: password, new: "NewPassword", confirm: "NewPassword",
+			wantNewErrs: []error{identityaccess.ErrPasswordMissingNumber},
+		},
+		"password change without mixed case": {
+			email: email, current: password, new: "1newpassword", confirm: "1newpassword",
+			wantNewErrs: []error{identityaccess.ErrPasswordMissingUppercaseChar},
+		},
+		"weak password reported with the other password errors": {
+			email: email, current: "wrong", new: "weak", confirm: "other",
+			wantPasswordErr: identityaccess.ErrCurrentPasswordIncorrect,
+			wantNewErrs: []error{
+				identityaccess.ErrPasswordTooShort, identityaccess.ErrPasswordMissingNumber, identityaccess.ErrPasswordMissingUppercaseChar,
+			},
+			wantMatchErr: identityaccess.ErrNewPasswordMustMatch,
+		},
+		"confirmation without new password": {email: email, current: password, confirm: newPassword, wantMatchErr: identityaccess.ErrNewPasswordMustMatch},
 	}
 
 	// Subtests share one account table, so they run sequentially.
@@ -77,7 +99,7 @@ func TestProfileUpdate(t *testing.T) {
 				wantPassword = tc.new
 			}
 
-			if tc.wantPasswordErr != nil || tc.wantMatchErr != nil {
+			if tc.wantPasswordErr != nil || tc.wantNewErrs != nil || tc.wantMatchErr != nil {
 				wantEmail, wantPassword, wantName = email, password, "Jane"
 
 				var editErr *identityaccess.ProfileEditValidationError
@@ -86,6 +108,13 @@ func TestProfileUpdate(t *testing.T) {
 				}
 				if !errors.Is(editErr.PasswordError, tc.wantPasswordErr) {
 					t.Errorf("expected password error %v, got %v", tc.wantPasswordErr, editErr.PasswordError)
+				}
+				for _, rule := range []error{
+					identityaccess.ErrPasswordTooShort, identityaccess.ErrPasswordMissingNumber, identityaccess.ErrPasswordMissingUppercaseChar,
+				} {
+					if got, want := errors.Is(editErr.NewPasswordError, rule), slices.Contains(tc.wantNewErrs, rule); got != want {
+						t.Errorf("expected new password error %q to be reported: %t, got %v", rule, want, editErr.NewPasswordError)
+					}
 				}
 				if !errors.Is(editErr.NewPasswordMatchError, tc.wantMatchErr) {
 					t.Errorf("expected match error %v, got %v", tc.wantMatchErr, editErr.NewPasswordMatchError)

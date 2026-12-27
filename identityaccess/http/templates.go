@@ -21,6 +21,8 @@ type ProfilesTemplateData struct {
 	HasFirstNameError     *bool
 	HasLastNameError      *bool
 	HasPasswordMatchError *bool
+	// HasNewPasswordError is only set on an error, so that the cleared field is never marked valid.
+	HasNewPasswordError *bool
 	web.BaseTemplateData
 }
 

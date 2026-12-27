@@ -218,6 +218,42 @@ func TestProfileEditHandler_ValidationErrors(t *testing.T) {
 			assertInput(t, inputs, "firstName", "", true)
 			assertInput(t, inputs, "lastName", "Smith", false)
 			assertInput(t, inputs, "email", "", true)
+			assertInput(t, inputs, "newPassword", "", false)
+		},
+		"weak new password keeps the edits and explains the rules": func(t *testing.T) {
+			t.Parallel()
+
+			profileID := env.createProfile(t, "jill@example.com").ID
+
+			rec := env.submit(t, logger, profileID, url.Values{
+				"firstName":       {"Jillian"},
+				"lastName":        {"Smith"},
+				"email":           {"jillian@example.com"},
+				"currentPassword": {profileEditPassword},
+				"newPassword":     {"weak-secret"},
+				"confirmPassword": {"weak-secret"},
+			})
+			assertFormRejected(t, rec)
+
+			body := rec.Body.String()
+			inputs := parseInputs(body)
+			assertInput(t, inputs, "firstName", "Jillian", false)
+			assertInput(t, inputs, "lastName", "Smith", false)
+			assertInput(t, inputs, "email", "jillian@example.com", false)
+			assertInput(t, inputs, "newPassword", "", true)
+			assertInput(t, inputs, "confirmPassword", "", false)
+			assertInput(t, inputs, "currentPassword", "", false)
+			if !strings.Contains(body, "New password must contain:") {
+				t.Error("expected the page to explain the password rules")
+			}
+			if strings.Contains(body, "weak-secret") {
+				t.Error("expected the submitted new password not to be echoed")
+			}
+
+			got, err := env.profileSvc.GetProfileByID(ctx, profileID)
+			testhelpers.Ok(t, err, "failed to get profile")
+			testhelpers.Equals(t, "Jane", got.FirstName)
+			testhelpers.Equals(t, "jill@example.com", got.Account.Email)
 		},
 	}
 
