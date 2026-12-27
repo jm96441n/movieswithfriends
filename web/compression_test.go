@@ -4,6 +4,7 @@ import (
 	"compress/gzip"
 	"io"
 	"log/slog"
+	"math/rand/v2"
 	"net/http"
 	"net/http/httptest"
 	"strconv"
@@ -19,7 +20,18 @@ var (
 	largeHTML = "<!doctype html><p>" + strings.Repeat("hello ", 1000)
 	largeCSS  = strings.Repeat("a{color:red}", 1000)
 	largeFont = "wOF2" + strings.Repeat("\x00", 5000)
+	// randomHTML stays larger than the server's buffers when compressed.
+	randomHTML = newRandomHTML(200_000)
 )
+
+func newRandomHTML(size int) string {
+	random := rand.New(rand.NewPCG(1, 2))
+	text := make([]byte, size)
+	for i := range text {
+		text[i] = byte('a' + random.IntN(26))
+	}
+	return "<!doctype html><p>" + string(text)
+}
 
 type compressionRoutes struct{}
 
@@ -58,7 +70,7 @@ func (compressionRoutes) RegisterRoutes() []web.Route {
 			http.Redirect(w, r, "/page", http.StatusSeeOther)
 		}},
 		{Path: "GET /panic", Handler: func(w http.ResponseWriter, _ *http.Request) {
-			_, _ = io.WriteString(w, largeHTML)
+			_, _ = io.WriteString(w, randomHTML)
 			panic(http.ErrAbortHandler)
 		}},
 		{Path: "GET /stream", Handler: func(w http.ResponseWriter, r *http.Request) {
@@ -223,23 +235,31 @@ func TestRoutes_CompressionFlush(t *testing.T) {
 	testhelpers.Equals(t, "first", string(got))
 }
 
+func TestRoutes_CompressionPadding(t *testing.T) {
+	t.Parallel()
+
+	resp := send(t, newCompressionServer(t), http.MethodGet, "/page", map[string]string{"Accept-Encoding": "gzip"})
+
+	gz, err := gzip.NewReader(resp.Body)
+	testhelpers.Ok(t, err, "failed to read gzip header")
+	// gzhttp puts the padding in the comment.
+	if gz.Comment == "" {
+		t.Error("expected the compressed page to be padded")
+	}
+}
+
 // A page cut short by a panic must not look complete, with or without compression.
 func TestRoutes_CompressionPanic(t *testing.T) {
 	t.Parallel()
 
 	server := newCompressionServer(t)
-	for _, encoding := range []string{"identity", "gzip"} {
-		req, err := http.NewRequestWithContext(t.Context(), http.MethodGet, server.URL+"/panic", nil)
-		testhelpers.Ok(t, err, "failed to build request")
-		req.Header.Set("Accept-Encoding", encoding)
+	for encoding, want := range map[string]string{"identity": "", "gzip": "gzip"} {
+		// The response has started by the time the handler panics.
+		resp := send(t, server, http.MethodGet, "/panic", map[string]string{"Accept-Encoding": encoding})
+		testhelpers.Equals(t, http.StatusOK, resp.StatusCode)
+		testhelpers.Equals(t, want, resp.Header.Get("Content-Encoding"))
 
-		resp, err := (&http.Transport{DisableCompression: true}).RoundTrip(req)
-		if err != nil {
-			continue
-		}
-		_, err = io.ReadAll(resp.Body)
-		_ = resp.Body.Close()
-		if err == nil {
+		if _, err := io.Copy(io.Discard, resp.Body); err == nil {
 			t.Errorf("%s: expected the response to be cut off", encoding)
 		}
 	}

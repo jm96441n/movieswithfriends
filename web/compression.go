@@ -30,8 +30,9 @@ func newGzipWrapper() func(http.Handler) http.HandlerFunc {
 		gzhttp.EnableZstd(false),
 		gzhttp.ContentTypes(compressedContentTypes),
 		// The movie search shows both the query and the user's email address, so the compressed size hints at whether
-		// they match (BREACH). The padding hides small differences in size.
-		gzhttp.RandomJitter(maxCompressionPadding, 0, false),
+		// they match (BREACH). The padding hides small differences in size. It is derived with SHA-256, because
+		// whoever chooses the query can work out padding that is derived with the default CRC.
+		gzhttp.RandomJitter(maxCompressionPadding, 0, true),
 	)
 	if err != nil {
 		panic(fmt.Sprintf("invalid compression options: %v", err))
