@@ -1,0 +1,48 @@
+{{ define "title" }}Party Settings{{ end }}
+{{ define "main" }}
+  <div class="container py-5">
+    <div class="row justify-content-center">
+      <div class="col-lg-8">
+        <!-- Back Button and Header -->
+        <div class="d-flex align-items-center mb-4">
+          <a href="/parties/{{ .PartyID }}" class="btn btn-outline-secondary me-3">
+            <i aria-hidden="true" class="fas fa-arrow-left me-2"></i>Back to Party
+          </a>
+          <h1 class="h3 mb-0">Party Settings</h1>
+        </div>
+
+        <div class="card border-0 shadow-sm">
+          <div class="card-body p-4">
+            <form action="/parties/{{ .PartyID }}/edit" method="POST" novalidate>
+              <div class="mb-4">
+                <label for="partyName" class="form-label">Party Name</label>
+                <input
+                  type="text"
+                  class="form-control {{ isInvalidClass .HasNameError }}"
+                  id="partyName"
+                  {{ fieldAria .HasNameError "partyNameFeedback" }}
+                  value="{{ .Name }}"
+                  name="partyName"
+                  maxlength="{{ .MaxNameLength }}"
+                  required
+                />
+                <div id="partyNameFeedback" class="invalid-feedback">
+                  {{ if .NameTooLong }}
+                    Party Name must be {{ .MaxNameLength }} characters or fewer
+                  {{ else }}
+                    Party Name is required
+                  {{ end }}
+                </div>
+              </div>
+              <div class="d-flex gap-2 justify-content-end">
+                <button type="submit" class="btn btn-primary">
+                  Save Changes
+                </button>
+              </div>
+            </form>
+          </div>
+        </div>
+      </div>
+    </div>
+  </div>
+{{ end }}

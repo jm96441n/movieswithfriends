@@ -39,6 +39,19 @@ type PartiesTemplateData struct {
 	web.BaseTemplateData
 }
 
+// partyEditTemplateData holds the data for the party settings page.
+type partyEditTemplateData struct {
+	PartyID int
+	// Name is the text in the form, which may be invalid.
+	Name string
+	// HasNameError is only set on an error, so that the form never marks the name valid.
+	HasNameError *bool
+	NameTooLong  bool
+	web.BaseTemplateData
+}
+
+func (partyEditTemplateData) MaxNameLength() int { return partymgmt.MaxPartyNameLength }
+
 type PartiesIndexTemplateData struct {
 	Parties        []partymgmt.Party
 	InvitedParties []partymgmt.Party
@@ -71,6 +84,14 @@ func (h *Handlers) NewPartiesIndexTemplateData(r *http.Request, w http.ResponseW
 func (h *Handlers) NewPartiesTemplateData(r *http.Request, w http.ResponseWriter, path string) PartiesTemplateData {
 	return PartiesTemplateData{
 		BaseTemplateData: h.newBaseTemplateData(r, w, path),
+	}
+}
+
+func (h *Handlers) newPartyEditTemplateData(r *http.Request, w http.ResponseWriter, idParty int, name string) partyEditTemplateData {
+	return partyEditTemplateData{
+		PartyID:          idParty,
+		Name:             name,
+		BaseTemplateData: h.newBaseTemplateData(r, w, "/parties"),
 	}
 }
 

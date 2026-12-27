@@ -26,6 +26,7 @@ func TestCreateParty(t *testing.T) {
 		"testPartyPageAccess":         testPartyPageAccess(ctx, connPool, page, port),
 		"testPickMovie":               testPickMovie(ctx, connPool, page, port),
 		"testSelectedMovieDetails":    testSelectedMovieDetails(ctx, connPool, page, port),
+		"testRenameParty":             testRenameParty(ctx, connPool, page, port),
 		"testAcceptInvitation":        testAcceptInvitation(ctx, connPool, page, port),
 		"testInviteThenSignUp":        testInviteThenSignUp(ctx, connPool, page, port),
 		"testDeclineInvitation":       testDeclineInvitation(ctx, connPool, page, port),
@@ -356,6 +357,60 @@ func testPartyPageAccess(ctx context.Context, testConn *pgxpool.Pool, page playw
 	}
 }
 
+func testRenameParty(ctx context.Context, testConn *pgxpool.Pool, page playwright.Page, appPort string) func(*testing.T) {
+	return func(t *testing.T) {
+		helpers.Setup(ctx, t, testConn, page)
+		account := helpers.SeedAccountWithProfile(ctx, t, testConn, helpers.TestAccountInfo{Email: "buddy@santa.com", Password: "anotherpassword", FirstName: "Buddy", LastName: "TheElf"})
+		oldName, partyID := helpers.SeedPartyWithUsersAndMovies(ctx, t, testConn, helpers.PartyConfig{NumMembers: 1, NumMovies: 1, CurrentAccount: account, CurrentUserOwns: true})
+		helpers.LoginAs(t, page, account)
+
+		asserter := playwright.NewPlaywrightAssertions()
+		link := func(name string) playwright.Locator {
+			return page.GetByRole("link", playwright.PageGetByRoleOptions{Name: name, Exact: playwright.Bool(true)})
+		}
+		nameField := page.GetByLabel("Party Name")
+		save := page.GetByRole("button", playwright.PageGetByRoleOptions{Name: "Save Changes"})
+		partyURL := fmt.Sprintf("http://localhost:%s/parties/%d", appPort, partyID)
+		openParties := func() {
+			t.Helper()
+			_, err := page.Goto(fmt.Sprintf("http://localhost:%s/parties", appPort))
+			helpers.Ok(t, err, "could not goto parties page")
+		}
+
+		openParties()
+		card := page.Locator(".party-card").Filter(playwright.LocatorFilterOptions{HasText: oldName})
+		helpers.Ok(t, card.Locator("[data-bs-toggle=dropdown]").Click(), "could not open the party's menu")
+		helpers.Ok(t, card.GetByRole("link", playwright.LocatorGetByRoleOptions{Name: "Settings"}).Click(), "could not click Settings")
+		helpers.Ok(t, asserter.Page(page).ToHaveURL(partyURL+"/edit"), "expected the settings page")
+		helpers.Ok(t, asserter.Locator(nameField).ToHaveValue(oldName), "expected the current name")
+
+		message := page.GetByText("Party Name is required")
+		helpers.Ok(t, asserter.Locator(message).ToBeHidden(), "expected no error yet")
+		helpers.Ok(t, nameField.Fill("  "), "could not clear the name")
+		helpers.Ok(t, save.Click(), "could not save")
+		helpers.Ok(t, asserter.Locator(message).ToBeVisible(), "expected an error")
+		helpers.Ok(t, asserter.Locator(nameField).ToHaveAttribute("aria-invalid", "true"), "expected the field to be marked")
+
+		helpers.Ok(t, nameField.Fill("Friday Film Club"), "could not enter the name")
+		helpers.Ok(t, save.Click(), "could not save")
+		helpers.Ok(t, asserter.Page(page).ToHaveURL(partyURL), "expected the party page")
+		helpers.Ok(t, asserter.Locator(page.GetByText("Party successfully renamed!")).ToBeVisible(), "expected a message")
+		helpers.Ok(t, asserter.Locator(page.GetByRole("heading", playwright.PageGetByRoleOptions{Name: "Friday Film Club", Level: playwright.Int(1)})).ToBeVisible(), "expected the new name")
+		expectSettingsBelowNameOnPhones(t, page)
+
+		openParties()
+		helpers.Ok(t, asserter.Locator(page.Locator(".party-card").Filter(playwright.LocatorFilterOptions{HasText: "Friday Film Club"})).ToBeVisible(), "expected the new name in the list")
+		helpers.Ok(t, asserter.Locator(page.GetByText(oldName)).ToHaveCount(0), "expected the old name to be gone")
+
+		_, err := page.Goto(partyURL)
+		helpers.Ok(t, err, "could not goto party page")
+		helpers.Ok(t, link("Party Settings").Click(), "could not click Party Settings")
+		helpers.Ok(t, asserter.Locator(nameField).ToHaveValue("Friday Film Club"), "expected the new name in the form")
+		helpers.Ok(t, link("Back to Party").Click(), "could not go back")
+		helpers.Ok(t, asserter.Page(page).ToHaveURL(partyURL), "expected the party page")
+	}
+}
+
 func testSelectedMovieDetails(ctx context.Context, testConn *pgxpool.Pool, page playwright.Page, appPort string) func(*testing.T) {
 	return func(t *testing.T) {
 		helpers.Setup(ctx, t, testConn, page)
@@ -390,6 +445,30 @@ func testSelectedMovieDetails(ctx context.Context, testConn *pgxpool.Pool, page 
 		helpers.Ok(t, asserter.Locator(page.GetByText("Trailer")).ToHaveCount(0), "expected no trailer button")
 		helpers.Ok(t, asserter.Locator(page.GetByRole("button", playwright.PageGetByRoleOptions{Name: "Mark as Watched"})).ToBeVisible(), "expected the other buttons")
 		expectActionsStackedOnPhones(t, page, "Mark as Watched", "Pick Another")
+	}
+}
+
+// expectSettingsBelowNameOnPhones checks that the link to the settings does not take space from the party's name on phones,
+// and is beside it on a desktop.
+func expectSettingsBelowNameOnPhones(t *testing.T, page playwright.Page) {
+	t.Helper()
+
+	desktop := page.ViewportSize()
+	defer func() {
+		helpers.Ok(t, page.SetViewportSize(desktop.Width, desktop.Height), "could not restore the page size")
+	}()
+
+	for _, width := range []int{320, 390, 1280} {
+		helpers.Ok(t, page.SetViewportSize(width, 844), "could not resize page")
+		name, err := page.Locator("h1").BoundingBox()
+		helpers.Ok(t, err, "could not measure the name")
+		settings, err := page.Locator(".btn", playwright.PageLocatorOptions{HasText: "Party Settings"}).BoundingBox()
+		helpers.Ok(t, err, "could not measure the link")
+		if width < 576 {
+			helpers.Assert(t, settings.Y >= name.Y+name.Height && settings.Width == name.Width, "expected the link below the name at %dpx", width)
+		} else {
+			helpers.Assert(t, settings.X >= name.X+name.Width, "expected the link beside the name at %dpx", width)
+		}
 	}
 }
 

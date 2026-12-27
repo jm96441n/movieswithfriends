@@ -37,12 +37,14 @@ func (c *countingTelemetry) IncreaseInvitationDeclinedCounter(context.Context, *
 }
 
 // recordingFlash keeps the error messages shown to the user.
-type recordingFlash struct{ errors []string }
+type recordingFlash struct{ errors, infos []string }
 
 func (f *recordingFlash) SetErrorFlashMessage(_ http.ResponseWriter, _ *http.Request, msg string) {
 	f.errors = append(f.errors, msg)
 }
-func (f *recordingFlash) SetInfoFlashMessage(http.ResponseWriter, *http.Request, string) {}
+func (f *recordingFlash) SetInfoFlashMessage(_ http.ResponseWriter, _ *http.Request, msg string) {
+	f.infos = append(f.infos, msg)
+}
 
 // recordingRenderer keeps the data passed to the last partial.
 type recordingRenderer struct {

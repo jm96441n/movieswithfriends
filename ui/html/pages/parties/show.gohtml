@@ -3,8 +3,8 @@
   <!-- Party Header -->
   <div class="bg-dark text-white py-4 mb-4">
     <div class="container">
-      <div class="row align-items-center">
-        <div class="col">
+      <div class="row align-items-center gy-3">
+        <div class="col-12 col-sm">
           <h1 class="h2 mb-1 text-break">{{ .Party.Name }}</h1>
           <!-- The members are listed by name further down -->
           <div class="mwf-avatar-stack mb-2" aria-hidden="true">
@@ -30,11 +30,13 @@
             </div>
           </div>
         </div>
-        <div class="col-auto">
-          <!-- <button class="btn btn-outline-light"> -->
-          <!--   <i aria-hidden="true" class="fas fa-cog me-2"></i>Party Settings -->
-          <!-- </button> -->
-        </div>
+        {{ if .CurrentWatcherIsOwner }}
+          <div class="col-12 col-sm-auto d-grid">
+            <a href="/parties/{{ .Party.ID }}/edit" class="btn btn-outline-light">
+              <i aria-hidden="true" class="fas fa-cog me-2"></i>Party Settings
+            </a>
+          </div>
+        {{ end }}
       </div>
     </div>
   </div>

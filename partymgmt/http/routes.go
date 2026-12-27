@@ -64,6 +64,11 @@ func (h *Handlers) RegisterRoutes() []web.Route {
 			Handler:            h.ownerOnly(partyIDFromPath("id"), h.editParty),
 			AuthenticatedRoute: true,
 		},
+		{
+			Path:               "POST /parties/{id}/edit",
+			Handler:            h.ownerOnly(partyIDFromPath("id"), h.updateParty),
+			AuthenticatedRoute: true,
+		},
 		// Party movie routes
 		{
 			Path:               "POST /party_movies",

@@ -235,6 +235,22 @@ func (p PartyRepository) CreateParty(ctx context.Context, idWatcher int, name, s
 	return id, nil
 }
 
+const renamePartyQuery = `UPDATE parties SET name = $2, updated_at = now() WHERE id_party = $1`
+
+// RenameParty returns ErrNoRecord when the party does not exist.
+func (p PartyRepository) RenameParty(ctx context.Context, idParty int, name string) error {
+	ctx, span, _ := metrics.SpanFromContext(ctx, "PartyRepository.RenameParty")
+	defer span.End()
+	tag, err := p.getQuerier(ctx).Exec(ctx, renamePartyQuery, idParty, name)
+	if err != nil {
+		return err
+	}
+	if tag.RowsAffected() == 0 {
+		return ErrNoRecord
+	}
+	return nil
+}
+
 const AddMovietoPartyQuery = `insert into party_movies (id_party, id_movie, id_added_by) values ($1, $2, $3)`
 
 func (p PartyRepository) AddMovieToParty(ctx context.Context, idParty, idMovie, id_added_by int) error {

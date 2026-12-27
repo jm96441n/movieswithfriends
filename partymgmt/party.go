@@ -8,7 +8,9 @@ import (
 	"log/slog"
 	"math/rand"
 	"net/url"
+	"strings"
 	"time"
+	"unicode/utf8"
 
 	"github.com/jm96441n/movieswithfriends/metrics"
 	"github.com/jm96441n/movieswithfriends/partymgmt/store"
@@ -20,7 +22,13 @@ var (
 	// ErrPartyNotFound also covers parties the watcher is not a member of, so that callers cannot tell them apart.
 	ErrPartyNotFound = errors.New("party not found")
 	ErrNotPartyOwner = errors.New("not the owner of the party")
+
+	ErrPartyNameRequired = errors.New("party name is required")
+	ErrPartyNameTooLong  = fmt.Errorf("party name must be %d characters or fewer", MaxPartyNameLength)
 )
+
+// MaxPartyNameLength is the number of characters that fit in the database column.
+const MaxPartyNameLength = 100
 
 const charset = "abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789"
 
@@ -137,6 +145,40 @@ func (s PartyService) CreateParty(ctx context.Context, idMember int, name string
 	}
 
 	return id, nil
+}
+
+// cleanPartyName returns the name without surrounding whitespace, or ErrPartyNameRequired or ErrPartyNameTooLong. Like
+// Postgres, it counts characters rather than bytes.
+func cleanPartyName(name string) (string, error) {
+	name = strings.TrimSpace(name)
+	if name == "" {
+		return "", ErrPartyNameRequired
+	}
+	if utf8.RuneCountInString(name) > MaxPartyNameLength {
+		return "", ErrPartyNameTooLong
+	}
+	return name, nil
+}
+
+// RenameParty does not check who is asking, see RequireOwner. It returns ErrPartyNameRequired or ErrPartyNameTooLong for
+// an invalid name, and ErrPartyNotFound when the party does not exist.
+func (s PartyService) RenameParty(ctx context.Context, idParty int, name string) error {
+	ctx, span, _ := metrics.SpanFromContext(ctx, "PartyService.RenameParty")
+	defer span.End()
+
+	name, err := cleanPartyName(name)
+	if err != nil {
+		return err
+	}
+
+	err = s.db.RenameParty(ctx, idParty, name)
+	if errors.Is(err, store.ErrNoRecord) {
+		return ErrPartyNotFound
+	}
+	if err != nil {
+		return fmt.Errorf("failed to rename party: %w", err)
+	}
+	return nil
 }
 
 // RequireMember returns ErrPartyNotFound unless the watcher is a member of the party. Being invited is not enough.

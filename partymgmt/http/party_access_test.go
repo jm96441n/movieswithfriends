@@ -67,9 +67,14 @@ var partyRoutes = map[string]partyRouteTest{
 		wantOwner: http.StatusOK, wantMember: http.StatusOK,
 	},
 	"GET /parties/{id}/edit": {
-		request: noForm("/parties/%d/edit"),
-		// The owner gets past the check, but the page has no template yet (movieswithfriends-k1m).
-		wantOwner: http.StatusInternalServerError, wantMember: http.StatusForbidden,
+		request:   noForm("/parties/%d/edit"),
+		wantOwner: http.StatusOK, wantMember: http.StatusForbidden,
+	},
+	"POST /parties/{id}/edit": {
+		request: func(_ partyFixture, idParty int) (string, url.Values) {
+			return fmt.Sprintf("/parties/%d/edit", idParty), url.Values{"partyName": {"Renamed Club"}}
+		},
+		wantOwner: http.StatusSeeOther, wantMember: http.StatusForbidden,
 	},
 	"POST /parties/{party_id}/movies": {
 		request:   noForm("/parties/%d/movies"),

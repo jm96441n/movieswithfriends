@@ -7,6 +7,7 @@ import (
 	"net/http"
 	"strconv"
 
+	"github.com/jm96441n/movieswithfriends/partymgmt"
 	"github.com/jm96441n/movieswithfriends/partymgmt/store"
 	"github.com/jm96441n/movieswithfriends/web"
 )
@@ -20,13 +21,47 @@ func (h *Handlers) NewPartyHandler(w http.ResponseWriter, r *http.Request) {
 	h.renderer.Render(w, r, http.StatusOK, "parties/new.gohtml", templateData)
 }
 
-// editParty handles the edit party form page.
-func (h *Handlers) editParty(w http.ResponseWriter, r *http.Request, _ partyRequest) {
+// editParty handles the party settings page.
+func (h *Handlers) editParty(w http.ResponseWriter, r *http.Request, req partyRequest) {
 	ctx := r.Context()
 	logger := h.logger.With("handler", "editParty")
-	logger.InfoContext(ctx, "calling editParty")
-	templateData := h.NewPartiesTemplateData(r, w, "/parties")
-	h.renderer.Render(w, r, http.StatusOK, "parties/edit.gohtml", templateData)
+
+	party, err := h.partiesRepository.GetPartyByID(ctx, req.idParty())
+	if err != nil {
+		logger.ErrorContext(ctx, "failed to get party by ID", slog.Any("error", err))
+		h.renderer.ServerError(w, r, err)
+		return
+	}
+
+	h.renderer.Render(w, r, http.StatusOK, "parties/edit.gohtml", h.newPartyEditTemplateData(r, w, party.ID, party.Name))
+}
+
+// updateParty handles the form on the party settings page.
+func (h *Handlers) updateParty(w http.ResponseWriter, r *http.Request, req partyRequest) {
+	ctx := r.Context()
+	logger := h.logger.With("handler", "updateParty")
+	id := req.idParty()
+	name := r.FormValue("partyName")
+
+	err := h.partyService.RenameParty(ctx, id, name)
+	switch {
+	case errors.Is(err, partymgmt.ErrPartyNameRequired), errors.Is(err, partymgmt.ErrPartyNameTooLong):
+		templateData := h.newPartyEditTemplateData(r, w, id, name)
+		templateData.HasNameError = new(true)
+		templateData.NameTooLong = errors.Is(err, partymgmt.ErrPartyNameTooLong)
+		h.renderer.Render(w, r, http.StatusBadRequest, "parties/edit.gohtml", templateData)
+		return
+	case errors.Is(err, partymgmt.ErrPartyNotFound):
+		h.renderNotFound(w, r)
+		return
+	case err != nil:
+		logger.ErrorContext(ctx, "failed to rename party", slog.Any("error", err))
+		h.renderer.ServerError(w, r, err)
+		return
+	}
+
+	h.flashMessager.SetInfoFlashMessage(w, r, "Party successfully renamed!")
+	web.Redirect(w, r, fmt.Sprintf("/parties/%d", id))
 }
 
 // CreatePartyHandler handles creating a new party.

@@ -115,6 +115,48 @@ func TestCreatePartyFailsDueToDuplicateShortID(t *testing.T) {
 	testhelpers.Assert(t, got == want, "expected %v, got %v", want, got)
 }
 
+func TestRenameParty(t *testing.T) {
+	t.Parallel()
+
+	ctx := context.Background()
+	connPool := testhelpers.SetupConnPool(ctx, t, baseSchemaName+"_rename_party_schema")
+	t.Cleanup(connPool.Close)
+	repo := store.NewPartyRepository(connPool)
+
+	idParty, err := repo.CreateParty(ctx, seedProfile(ctx, t, connPool), "test-party", "abcdef")
+	testhelpers.Ok(t, err, "failed to create party")
+	idOther := seedParty(ctx, t, connPool, "other-party", "ghijkl")
+
+	// row returns the columns of a party that renaming must keep.
+	row := func(id int) string {
+		t.Helper()
+		var row string
+		err := connPool.QueryRow(ctx, "select (to_jsonb(p) - 'name' - 'updated_at')::text from parties p where id_party = $1", id).Scan(&row)
+		testhelpers.Ok(t, err, "failed to get party")
+		return row
+	}
+	party, other := row(idParty), row(idOther)
+
+	// Names do not have to be unique.
+	testhelpers.Ok(t, repo.RenameParty(ctx, idParty, "other-party"), "failed to rename party")
+
+	name, _ := getParty(ctx, t, connPool, idParty)
+	testhelpers.Equals(t, "other-party", name)
+	testhelpers.Equals(t, party, row(idParty))
+	testhelpers.Equals(t, other, row(idOther))
+
+	var updated, otherUpdated bool
+	err = connPool.QueryRow(ctx, "select coalesce(updated_at between now() - interval '1 minute' and now(), false) from parties where id_party = $1", idParty).Scan(&updated)
+	testhelpers.Ok(t, err, "failed to get updated_at")
+	testhelpers.Assert(t, updated, "expected updated_at to be set to the current time")
+	err = connPool.QueryRow(ctx, "select updated_at is not null from parties where id_party = $1", idOther).Scan(&otherUpdated)
+	testhelpers.Ok(t, err, "failed to get updated_at")
+	testhelpers.Assert(t, !otherUpdated, "expected the other party to be unchanged")
+
+	err = repo.RenameParty(ctx, 0, "new-name")
+	testhelpers.Assert(t, errors.Is(err, store.ErrNoRecord), "expected %v, got %v", store.ErrNoRecord, err)
+}
+
 func TestCreatePartyMember(t *testing.T) {
 	ctx := context.Background()
 	testCases := map[string]struct {
