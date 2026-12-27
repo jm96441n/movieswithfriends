@@ -747,10 +747,11 @@ func TestLoginHandler_MalformedStoredPassword(t *testing.T) {
 	if rec.Code != http.StatusInternalServerError {
 		t.Errorf("expected status %d, got %d", http.StatusInternalServerError, rec.Code)
 	}
-	if !strings.Contains(buf.String(), "error authenticating") {
-		t.Errorf("expected the failure to be logged, got %q", buf.String())
-	}
-	for _, secret := range []string{"Zq", profileEditPassword} {
+	testhelpers.Equals(t, 1, strings.Count(buf.String(), "\n"))
+	testhelpers.Equals(t, 1, strings.Count(buf.String(), `"level":"ERROR"`))
+	want := fmt.Sprintf("failed to authenticate: failed to compare password of profile %d", profile.ID)
+	testhelpers.Assert(t, strings.Contains(buf.String(), want), "expected a record with %q, got %s", want, buf.String())
+	for _, secret := range []string{"Zq", profileEditPassword, profile.Account.Email} {
 		if strings.Contains(buf.String(), secret) {
 			t.Errorf("log output contains %q: %s", secret, buf.String())
 		}

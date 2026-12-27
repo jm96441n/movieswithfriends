@@ -44,12 +44,9 @@ type ProfileUpdateReq struct {
 	NewPasswordConfirmation string
 }
 
-// LogValue implements slog.LogValuer so that logging the request never exposes the password fields.
+// LogValue implements slog.LogValuer so that logging the request never exposes the passwords, name or email.
 func (r ProfileUpdateReq) LogValue() slog.Value {
 	return slog.GroupValue(
-		slog.String("firstName", r.FirstName),
-		slog.String("lastName", r.LastName),
-		slog.String("email", r.Email),
 		slog.Bool("passwordChangeRequested", r.NewPassword != ""),
 	)
 }
@@ -93,29 +90,30 @@ func (p *ProfileService) GetProfileByID(ctx context.Context, profileID int) (*Pr
 	return prof, nil
 }
 
+// CreateProfile signs up a new user. It returns a SignupValidationError or ErrAccountExists if the request is rejected, and
+// logs the rejection. Any other error is left for the caller to log.
 func (p *ProfileService) CreateProfile(ctx context.Context, logger *slog.Logger, req SignupReq) (Profile, error) {
 	ctx, span, _ := metrics.SpanFromContext(ctx, "profileService.CreateProfile")
 	defer span.End()
 	req.Email = NormalizeEmail(req.Email)
 	err := req.Validate(ctx)
 	if err != nil {
+		logger.DebugContext(ctx, "signup rejected: invalid request")
 		return Profile{}, err
 	}
 
 	hashedPassword, err := hashPassword(req.Password)
 	if err != nil {
-		logger.ErrorContext(ctx, "error hashing password", slog.Any("error", err))
-		return Profile{}, err
+		return Profile{}, fmt.Errorf("failed to hash password: %w", err)
 	}
 
 	res, err := p.db.CreateProfile(ctx, req.Email, req.FirstName, req.LastName, hashedPassword, linkInvitations(p.invitations, req.Email))
 	if err != nil {
 		if errors.Is(err, store.ErrDuplicateEmailAddress) {
-			logger.DebugContext(ctx, "email exists for account")
+			logger.DebugContext(ctx, "signup rejected: email exists for account")
 			return Profile{}, ErrAccountExists
 		}
-		logger.ErrorContext(ctx, "error creating account", slog.Any("error", err))
-		return Profile{}, err
+		return Profile{}, fmt.Errorf("failed to create account: %w", err)
 	}
 	return Profile{
 		ID:        res.ProfileID,

@@ -9,7 +9,7 @@ import (
 	"github.com/jm96441n/movieswithfriends/identityaccess"
 )
 
-func TestProfileUpdateReq_LogValueOmitsPasswords(t *testing.T) {
+func TestProfileUpdateReq_LogValueOmitsPersonalData(t *testing.T) {
 	t.Parallel()
 
 	req := identityaccess.ProfileUpdateReq{
@@ -36,13 +36,13 @@ func TestProfileUpdateReq_LogValueOmitsPasswords(t *testing.T) {
 			logger.Info("by pointer", "req", &req)
 
 			out := buf.String()
-			for _, secret := range []string{req.CurrentPassword, req.NewPassword, req.NewPasswordConfirmation} {
+			for _, secret := range []string{req.FirstName, req.LastName, req.Email, req.CurrentPassword, req.NewPassword, req.NewPasswordConfirmation} {
 				if strings.Contains(out, secret) {
-					t.Errorf("log output contains password %q: %s", secret, out)
+					t.Errorf("log output contains %q: %s", secret, out)
 				}
 			}
-			if got := strings.Count(out, req.Email); got != 2 {
-				t.Errorf("expected email in both log lines, found %d: %s", got, out)
+			if got := strings.Count(out, "passwordChangeRequested"); got != 2 {
+				t.Errorf("expected passwordChangeRequested in both log lines, found %d: %s", got, out)
 			}
 		})
 	}

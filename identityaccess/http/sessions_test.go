@@ -1,11 +1,16 @@
 package http_test
 
 import (
+	"bytes"
+	"cmp"
 	"context"
 	"errors"
+	"fmt"
 	"log/slog"
 	"net/http"
 	"net/http/httptest"
+	"net/url"
+	"strings"
 	"sync"
 	"testing"
 	"testing/fstest"
@@ -143,6 +148,84 @@ func newSessionHandlers(revoker revoker) (*identityaccesshttp.Handlers, *web.Ses
 	return identityaccesshttp.NewHandlers(
 		nil, web.NewFlashMessager(logger, cookieStore), newTestSessionStore(accessor, revoker), nil, nil, nil, nil, nil, logger,
 	), accessor
+}
+
+func TestLoginHandler_LogsFailuresOnce(t *testing.T) {
+	t.Parallel()
+
+	env := newProfileEditEnv(t, "identityaccess_http_login_logs_schema")
+	profile := env.createProfile(t, "known@example.com")
+	brokenEnv := *env
+	brokenEnv.connPool = newClosedPool(t)
+
+	for name, tc := range map[string]struct {
+		env       *profileEditEnv
+		email     string
+		wantCode  int
+		wantLevel string
+		wantLog   string
+		// password defaults to a wrong one.
+		password string
+		// unsavable makes saving the session fail.
+		unsavable bool
+	}{
+		"unknown email": {
+			env: env, email: "unknown@example.com", wantCode: http.StatusSeeOther,
+			wantLevel: "INFO", wantLog: `"msg":"login rejected: account not found","handler":"LoginHandler"}`,
+		},
+		"wrong password": {
+			env: env, email: profile.Account.Email, wantCode: http.StatusSeeOther,
+			wantLevel: "INFO", wantLog: fmt.Sprintf(`"msg":"login rejected: incorrect password","handler":"LoginHandler","profileID":%d}`, profile.ID),
+		},
+		"database failure": {
+			env: &brokenEnv, email: profile.Account.Email, wantCode: http.StatusInternalServerError,
+			wantLevel: "ERROR", wantLog: `"msg":"failed to authenticate: failed to find profile by email: `,
+		},
+		"session failure": {
+			env: env, email: profile.Account.Email, wantCode: http.StatusInternalServerError, password: profileEditPassword, unsavable: true,
+			wantLevel: "ERROR", wantLog: `"msg":"failed to save session: `,
+		},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+
+			password := cmp.Or(tc.password, "1WrongPassword")
+			var buf bytes.Buffer
+			logger := slog.New(slog.NewJSONHandler(&buf, &slog.HandlerOptions{Level: slog.LevelDebug}))
+			env := *tc.env
+			if tc.unsavable {
+				// Sessions cannot be signed without a key.
+				env.sessionStore = newTestSessionStore(web.NewSessionAccessor(web.NewCookieStore(nil), logger), &fakeRevoker{})
+			}
+			handlers := env.newHandlers(t, logger)
+			form := url.Values{"email": {tc.email}, "password": {password}}
+			req := httptest.NewRequest(http.MethodPost, "/login", strings.NewReader(form.Encode()))
+			req.Header.Set("Content-Type", "application/x-www-form-urlencoded")
+			rec := httptest.NewRecorder()
+			handlers.LoginHandler(rec, req)
+
+			testhelpers.Equals(t, tc.wantCode, rec.Code)
+			logs := buf.String()
+			records := recordsAboveDebug(logs)
+			testhelpers.Assert(t, len(records) == 1, "expected one record above debug level, got %s", logs)
+			testhelpers.Assert(t, strings.Contains(records[0], fmt.Sprintf(`"level":%q`, tc.wantLevel)), "expected level %s, got %s", tc.wantLevel, records[0])
+			testhelpers.Assert(t, strings.Contains(records[0], tc.wantLog), "expected a record with %s, got %s", tc.wantLog, records[0])
+			for _, secret := range []string{tc.email, password} {
+				testhelpers.Assert(t, !strings.Contains(logs, secret), "expected %q not to be logged, got %s", secret, logs)
+			}
+		})
+	}
+}
+
+// recordsAboveDebug returns the JSON log records with a level above debug.
+func recordsAboveDebug(logs string) []string {
+	var records []string
+	for line := range strings.Lines(logs) {
+		if !strings.Contains(line, `"level":"DEBUG"`) {
+			records = append(records, line)
+		}
+	}
+	return records
 }
 
 func TestLogoutHandler(t *testing.T) {

@@ -222,15 +222,10 @@ func TestAuthenticator_Authenticate_MalformedStoredPassword(t *testing.T) {
 			if errors.Is(err, identityaccess.ErrInvalidCredentials) {
 				t.Errorf("expected an unexpected error, got invalid credentials: %v", err)
 			}
-			if !strings.Contains(buf.String(), "error comparing password") {
-				t.Errorf("expected the failure to be logged, got %q", buf.String())
-			}
+			testhelpers.Equals(t, "", buf.String())
 
-			// Callers log the returned error, so it must be as safe as the log output.
+			// Callers log the returned error, so it must be safe to log.
 			for _, secret := range []string{password, tc.stored, tc.leak} {
-				if strings.Contains(buf.String(), secret) {
-					t.Errorf("log output contains %q: %s", secret, buf.String())
-				}
 				if strings.Contains(err.Error(), secret) {
 					t.Errorf("returned error contains %q: %v", secret, err)
 				}

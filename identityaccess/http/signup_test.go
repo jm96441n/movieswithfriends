@@ -1,8 +1,10 @@
 package http_test
 
 import (
+	"bytes"
 	"context"
 	"errors"
+	"fmt"
 	"log/slog"
 	"net/http"
 	"net/http/httptest"
@@ -11,6 +13,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/exaring/otelpgx"
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgxpool"
 	"github.com/jm96441n/movieswithfriends/identityaccess"
@@ -21,6 +24,8 @@ import (
 	partymgmtstore "github.com/jm96441n/movieswithfriends/partymgmt/store"
 	"github.com/jm96441n/movieswithfriends/testhelpers"
 	"github.com/jm96441n/movieswithfriends/web"
+	"go.opentelemetry.io/otel/sdk/trace"
+	"go.opentelemetry.io/otel/sdk/trace/tracetest"
 )
 
 // signupTelemetry only supports counting signups.
@@ -109,6 +114,154 @@ func TestSignUpHandler_PendingInvitations(t *testing.T) {
 	testhelpers.Ok(t, err, "failed to accept")
 	testhelpers.Assert(t, joined, "expected to join the party")
 	testhelpers.Equals(t, 2, countAll(ctx, t, connPool, "invitations"))
+}
+
+func TestSignUpHandler_LogsProfileIDInsteadOfNameAndEmail(t *testing.T) {
+	t.Parallel()
+
+	env := newProfileEditEnv(t, "identityaccess_http_signup_logs_schema")
+	var buf bytes.Buffer
+	handlers := env.newHandlers(t, slog.New(slog.NewJSONHandler(&buf, &slog.HandlerOptions{Level: slog.LevelDebug})))
+
+	form := url.Values{"firstName": {"Ingrid"}, "lastName": {"Bergman"}, "email": {"new@example.com"}, "password": {"1Password"}}
+	req := httptest.NewRequest(http.MethodPost, "/signup", strings.NewReader(form.Encode()))
+	req.Header.Set("Content-Type", "application/x-www-form-urlencoded")
+	rec := httptest.NewRecorder()
+	handlers.SignUpHandler(rec, req)
+
+	testhelpers.Equals(t, http.StatusSeeOther, rec.Code)
+	profile, err := store.NewProfileRepository(env.connPool).GetProfileByEmail(context.Background(), "new@example.com")
+	testhelpers.Ok(t, err, "failed to get the new profile")
+
+	want := fmt.Sprintf(`"msg":"successfully signed up user","handler":"SignUpHandler","profileID":%d}`, profile.ID)
+	testhelpers.Assert(t, strings.Contains(buf.String(), want), "expected a record with %s, got %s", want, buf.String())
+	for field := range form {
+		testhelpers.Assert(t, !strings.Contains(buf.String(), form.Get(field)), "expected the %s not to be logged, got %s", field, buf.String())
+	}
+}
+
+func TestSignUpHandler_LogsFailuresOnce(t *testing.T) {
+	t.Parallel()
+
+	env := newProfileEditEnv(t, "identityaccess_http_signup_failure_logs_schema")
+	env.createProfile(t, "taken@example.com")
+	withService := func(connPool *pgxpool.Pool, linker identityaccess.InvitationLinker) *profileEditEnv {
+		broken := *env
+		broken.profileSvc = identityaccess.NewProfileService(store.NewProfileRepository(connPool), linker)
+		return &broken
+	}
+	form := func(email string) url.Values {
+		return url.Values{"firstName": {"Ingrid"}, "lastName": {"Bergman"}, "email": {email}, "password": {"1Password"}}
+	}
+
+	// Signups have a time limit and hashing is slow, so they run one at a time to not slow each other down.
+	for name, tc := range map[string]struct {
+		env      *profileEditEnv
+		body     string
+		wantCode int
+		// wantRejected is the debug record of a user error, and wantError the start of the only record of an unexpected one.
+		wantRejected, wantError string
+	}{
+		"email in use": {
+			env: env, body: form("taken@example.com").Encode(), wantCode: http.StatusBadRequest,
+			wantRejected: "signup rejected: email exists for account",
+		},
+		"malformed email": {
+			env: env, body: form("malformed.example.com").Encode(), wantCode: http.StatusBadRequest,
+			wantRejected: "signup rejected: invalid request",
+		},
+		"malformed form": {
+			env: env, body: "email=ingrid@example.com&firstName=%zz", wantCode: http.StatusInternalServerError,
+			wantError: "failed to parse signup form: ",
+		},
+		"database failure": {
+			env: withService(newClosedPool(t), nil), body: form("ingrid@example.com").Encode(), wantCode: http.StatusInternalServerError,
+			wantError: "failed to sign up: failed to create account: ",
+		},
+		"linking failure": {
+			env: withService(env.connPool, failingLinker{}), body: form("ingrid@example.com").Encode(), wantCode: http.StatusInternalServerError,
+			wantError: "failed to sign up: failed to create account: failed to link invitations: ",
+		},
+	} {
+		t.Run(name, func(t *testing.T) {
+			var buf bytes.Buffer
+			handlers := tc.env.newHandlers(t, slog.New(slog.NewJSONHandler(&buf, &slog.HandlerOptions{Level: slog.LevelDebug})))
+			req := httptest.NewRequest(http.MethodPost, "/signup", strings.NewReader(tc.body))
+			req.Header.Set("Content-Type", "application/x-www-form-urlencoded")
+			rec := httptest.NewRecorder()
+			handlers.SignUpHandler(rec, req)
+
+			testhelpers.Equals(t, tc.wantCode, rec.Code)
+			logs := buf.String()
+			for _, secret := range []string{"example.com", "Ingrid", "Bergman", "1Password"} {
+				testhelpers.Assert(t, !strings.Contains(logs, secret), "expected %q not to be logged, got %s", secret, logs)
+			}
+			records := recordsAboveDebug(logs)
+			if tc.wantRejected != "" {
+				testhelpers.Assert(t, len(records) == 0, "expected no records above debug level, got %s", logs)
+				testhelpers.Equals(t, 1, strings.Count(logs, "signup rejected: "))
+				testhelpers.Equals(t, 1, strings.Count(logs, `"level":"DEBUG","msg":"`+tc.wantRejected+`"`))
+				return
+			}
+			testhelpers.Assert(t, len(records) == 1, "expected one record above debug level, got %s", logs)
+			testhelpers.Assert(t, strings.Contains(records[0], `"level":"ERROR","msg":"`+tc.wantError), "expected an error record with %q, got %s", tc.wantError, records[0])
+		})
+	}
+}
+
+// TestLoginAndSignUp_SpansOmitEmailAndName traces queries like the app does. Postgres puts the email in the detail of a
+// unique violation, which must not reach the span either.
+func TestLoginAndSignUp_SpansOmitEmailAndName(t *testing.T) {
+	t.Parallel()
+
+	ctx := context.Background()
+	env := newProfileEditEnv(t, "identityaccess_http_spans_schema")
+	env.createProfile(t, "taken@example.com")
+
+	exporter := tracetest.NewInMemoryExporter()
+	provider := trace.NewTracerProvider(trace.WithSyncer(exporter))
+	cfg := env.connPool.Config()
+	cfg.ConnConfig.Tracer = otelpgx.NewTracer(otelpgx.WithTracerProvider(provider))
+	tracedPool, err := pgxpool.NewWithConfig(ctx, cfg)
+	testhelpers.Ok(t, err, "failed to create traced pool")
+	t.Cleanup(tracedPool.Close)
+	env.connPool = tracedPool
+	env.profileSvc = identityaccess.NewProfileService(store.NewProfileRepository(tracedPool), partymgmtstore.NewInvitationsRepository(tracedPool))
+	handlers := env.newHandlers(t, slog.New(slog.DiscardHandler))
+
+	for _, tc := range []struct {
+		handler         http.HandlerFunc
+		email, password string
+		wantCode        int
+	}{
+		{handlers.SignUpHandler, "taken@example.com", "1Password", http.StatusBadRequest},
+		{handlers.SignUpHandler, "new@example.com", "1Password", http.StatusSeeOther},
+		{handlers.LoginHandler, "unknown@example.com", "1Password", http.StatusSeeOther},
+		{handlers.LoginHandler, "new@example.com", "1WrongPassword", http.StatusSeeOther},
+		{handlers.LoginHandler, "new@example.com", "1Password", http.StatusSeeOther},
+	} {
+		form := url.Values{"firstName": {"Ingrid"}, "lastName": {"Bergman"}, "email": {tc.email}, "password": {tc.password}}
+		spanCtx, span := provider.Tracer("test").Start(ctx, "request")
+		req := httptest.NewRequestWithContext(spanCtx, http.MethodPost, "/", strings.NewReader(form.Encode()))
+		req.Header.Set("Content-Type", "application/x-www-form-urlencoded")
+		rec := httptest.NewRecorder()
+		tc.handler(rec, req)
+		span.End()
+		testhelpers.Equals(t, tc.wantCode, rec.Code)
+	}
+
+	var spans strings.Builder
+	for _, span := range exporter.GetSpans() {
+		fmt.Fprintf(&spans, "%s %v %v", span.Name, span.Attributes, span.Status)
+		for _, event := range span.Events {
+			fmt.Fprintf(&spans, " %s %v", event.Name, event.Attributes)
+		}
+		spans.WriteString("\n")
+	}
+	testhelpers.Assert(t, strings.Contains(spans.String(), "unique_email_addresses"), "expected the unique violation to be recorded, got %s", spans.String())
+	for _, secret := range []string{"example.com", "Ingrid", "Bergman", "1Password", "1WrongPassword"} {
+		testhelpers.Assert(t, !strings.Contains(spans.String(), secret), "expected no span to contain %q, got %s", secret, spans.String())
+	}
 }
 
 func TestSignUpHandler_FieldLengths(t *testing.T) {

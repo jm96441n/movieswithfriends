@@ -3,6 +3,7 @@ package http
 import (
 	"context"
 	"errors"
+	"fmt"
 	"log/slog"
 	"net/http"
 	"time"
@@ -32,12 +33,12 @@ func (h *Handlers) SignUpHandler(w http.ResponseWriter, r *http.Request) {
 
 	req, err := parseSignUpForm(r)
 	if err != nil {
-		logger.ErrorContext(ctx, "error parsing signup form", slog.Any("error", err))
-		h.renderer.ServerError(w, r, err)
+		// ServerError logs the error.
+		h.renderer.ServerError(w, r, fmt.Errorf("failed to parse signup form: %w", err))
 		return
 	}
 
-	_, err = h.profileService.CreateProfile(ctx, logger, req)
+	profile, err := h.profileService.CreateProfile(ctx, logger, req)
 	if err != nil {
 		var signupErr *identityaccess.SignupValidationError
 
@@ -45,7 +46,7 @@ func (h *Handlers) SignUpHandler(w http.ResponseWriter, r *http.Request) {
 			h.flashMessager.SetErrorFlashMessage(w, r, "An account exists with this email. Try logging in or resetting your password.")
 			signupErr = &identityaccess.SignupValidationError{EmailError: err}
 		} else if !errors.As(err, &signupErr) {
-			h.renderer.ServerError(w, r, err)
+			h.renderer.ServerError(w, r, fmt.Errorf("failed to sign up: %w", err))
 			return
 		}
 
@@ -77,7 +78,7 @@ func (h *Handlers) SignUpHandler(w http.ResponseWriter, r *http.Request) {
 
 	h.telemetry.IncreaseUserRegisteredCounter(ctx, logger)
 
-	logger.DebugContext(ctx, "successfully signed up user", "userName", req.FirstName, "userEmail", req.Email)
+	logger.DebugContext(ctx, "successfully signed up user", slog.Int("profileID", profile.ID))
 	http.Redirect(w, r, "/login", http.StatusSeeOther)
 }
 

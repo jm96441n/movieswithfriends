@@ -17,12 +17,11 @@ func (h *Handlers) LoginShowHandler(w http.ResponseWriter, r *http.Request) {
 
 // LoginHandler processes login form submission and authenticates the user.
 func (h *Handlers) LoginHandler(w http.ResponseWriter, r *http.Request) {
-	ctx := r.Context()
 	logger := h.logger.With("handler", "LoginHandler")
 	err := r.ParseForm()
 	if err != nil {
-		logger.ErrorContext(ctx, "error parsing form", slog.Any("error", err))
-		h.renderer.ServerError(w, r, err)
+		// ServerError logs the error.
+		h.renderer.ServerError(w, r, fmt.Errorf("failed to parse login form: %w", err))
 		return
 	}
 
@@ -30,14 +29,11 @@ func (h *Handlers) LoginHandler(w http.ResponseWriter, r *http.Request) {
 	if err != nil {
 		if errors.Is(err, identityaccess.ErrInvalidCredentials) {
 			h.flashMessager.SetErrorFlashMessage(w, r, "Email/Password combination is incorrect")
-			logger.ErrorContext(ctx, "Email/Password combo wrong")
-
 			http.Redirect(w, r, "/login", http.StatusSeeOther)
 			return
 		}
 
-		logger.ErrorContext(ctx, "error authenticating", slog.Any("error", err))
-		h.renderer.ServerError(w, r, err)
+		h.renderer.ServerError(w, r, fmt.Errorf("failed to authenticate: %w", err))
 		return
 	}
 

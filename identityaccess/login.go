@@ -147,6 +147,8 @@ type Authenticator struct {
 	ProfileRepository *store.ProfileRepository
 }
 
+// Authenticate returns the profile with the given email and password, or ErrInvalidCredentials if there is none. It logs
+// why credentials were rejected, because the error does not always say so. Any other error is left for the caller to log.
 func (a *Authenticator) Authenticate(ctx context.Context, logger *slog.Logger, email, password string) (*Profile, error) {
 	ctx, span, _ := metrics.SpanFromContext(ctx, "authenticator.Authenticate")
 	defer span.End()
@@ -154,11 +156,10 @@ func (a *Authenticator) Authenticate(ctx context.Context, logger *slog.Logger, e
 	res, err := a.ProfileRepository.GetProfileByEmail(ctx, email)
 	if err != nil {
 		if errors.Is(err, store.ErrNoRecord) {
-			logger.ErrorContext(ctx, "account not found", slog.String("email", email))
+			logger.InfoContext(ctx, "login rejected: account not found")
 			return nil, ErrInvalidCredentials
 		}
-		logger.ErrorContext(ctx, "error finding profile by email", slog.Any("error", err), slog.String("email", email))
-		return nil, err
+		return nil, fmt.Errorf("failed to find profile by email: %w", err)
 	}
 
 	profile := convertGetProfileResultToProfile(ctx, res)
@@ -167,11 +168,10 @@ func (a *Authenticator) Authenticate(ctx context.Context, logger *slog.Logger, e
 	err = comparePassword(profile.Account.Password, password)
 	if err != nil {
 		if errors.Is(err, bcrypt.ErrMismatchedHashAndPassword) {
-			logger.ErrorContext(ctx, "incorrect password", slog.Any("error", err))
+			logger.InfoContext(ctx, "login rejected: incorrect password", slog.Int("profileID", profile.ID))
 			return nil, fmt.Errorf("%w: %s", ErrInvalidCredentials, err)
 		}
-		logger.ErrorContext(ctx, "error comparing password", slog.Any("error", err))
-		return nil, fmt.Errorf("failed to compare password: %w", err)
+		return nil, fmt.Errorf("failed to compare password of profile %d: %w", profile.ID, err)
 	}
 
 	return profile, nil

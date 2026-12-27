@@ -176,7 +176,8 @@ func (s *SessionAccessor) GetSessionIDFromSession(ctx context.Context, r *http.R
 	return sessionID, nil
 }
 
-// SetProfileSessionValues logs the session in as the given profile, under a new session ID.
+// SetProfileSessionValues logs the session in as the given profile, under a new session ID. The caller must log the
+// error it returns.
 func (s *SessionAccessor) SetProfileSessionValues(ctx context.Context, w http.ResponseWriter, r *http.Request, accountID int, sessionVersion int, profileID int, fullName string, email string) error {
 	session, err := s.sessionStore.Get(r, sessionName)
 	if err != nil {
@@ -193,8 +194,7 @@ func (s *SessionAccessor) SetProfileSessionValues(ctx context.Context, w http.Re
 
 	err = session.Save(r, w)
 	if err != nil {
-		s.logger.ErrorContext(ctx, "error saving session", slog.Any("error", err))
-		return err
+		return fmt.Errorf("failed to save session: %w", err)
 	}
 	return nil
 }
