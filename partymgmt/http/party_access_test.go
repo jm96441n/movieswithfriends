@@ -1,0 +1,369 @@
+package http_test
+
+import (
+	"context"
+	"fmt"
+	"log/slog"
+	"net/http"
+	"net/http/httptest"
+	"net/url"
+	"strings"
+	"sync/atomic"
+	"testing"
+	"testing/fstest"
+
+	"github.com/jackc/pgx/v5/pgxpool"
+
+	"github.com/jm96441n/movieswithfriends/partymgmt"
+	partymgmthttp "github.com/jm96441n/movieswithfriends/partymgmt/http"
+	"github.com/jm96441n/movieswithfriends/partymgmt/store"
+	"github.com/jm96441n/movieswithfriends/testhelpers"
+	"github.com/jm96441n/movieswithfriends/web"
+)
+
+const (
+	missingPartyID = 999999
+	pendingEmail   = "ingrid@example.com"
+)
+
+// noPartyRoutes do not take the ID of a party that the user has to belong to.
+var noPartyRoutes = map[string]string{
+	"GET /movies":              "no party",
+	"GET /movies/{id}":         "no party",
+	"POST /movies/create":      "no party",
+	"GET /movies/{id}/modal":   "lists the user's own parties",
+	"GET /parties/":            "lists the user's own parties",
+	"GET /parties/new":         "no party yet",
+	"POST /parties":            "no party yet",
+	"DELETE /invitations":      "for invited people, tested in TestDeclineInviteHandler",
+	"POST /party_members":      "for invited people, tested in TestAcceptInviteHandler",
+	"GET /notifications":       "the user's own notifications",
+	"GET /notifications/count": "the user's own notifications",
+	"GET /watched_movies":      "the user's own history",
+}
+
+// partyFixture is a party with one selected and one unwatched movie, and a movie that is in no party.
+type partyFixture struct {
+	idOwner, idMember, idInvited, idOutsider int
+	idParty                                  int
+	idSelected, idUnwatched, idOtherMovie    int
+}
+
+type partyRouteTest struct {
+	// request returns the path and the form for a request about idParty.
+	request func(f partyFixture, idParty int) (path string, form url.Values)
+	// wantOwner and wantMember are the statuses of allowed requests.
+	wantOwner, wantMember int
+}
+
+func noForm(format string) func(partyFixture, int) (string, url.Values) {
+	return func(_ partyFixture, idParty int) (string, url.Values) { return fmt.Sprintf(format, idParty), nil }
+}
+
+var partyRoutes = map[string]partyRouteTest{
+	"GET /parties/{id}": {
+		request:   noForm("/parties/%d"),
+		wantOwner: http.StatusOK, wantMember: http.StatusOK,
+	},
+	"GET /parties/{id}/edit": {
+		request: noForm("/parties/%d/edit"),
+		// The owner gets past the check, but the page has no template yet (movieswithfriends-k1m).
+		wantOwner: http.StatusInternalServerError, wantMember: http.StatusForbidden,
+	},
+	"POST /parties/{party_id}/movies": {
+		request:   noForm("/parties/%d/movies"),
+		wantOwner: http.StatusSeeOther, wantMember: http.StatusSeeOther,
+	},
+	"POST /parties/{party_id}/movies/{id}": {
+		request: func(f partyFixture, idParty int) (string, url.Values) {
+			return fmt.Sprintf("/parties/%d/movies/%d", idParty, f.idSelected), nil
+		},
+		wantOwner: http.StatusSeeOther, wantMember: http.StatusSeeOther,
+	},
+	"POST /party_movies": {
+		request: func(f partyFixture, idParty int) (string, url.Values) {
+			return "/party_movies", url.Values{"movie_id": {fmt.Sprint(f.idOtherMovie)}, "party_ids[]": {fmt.Sprint(idParty)}}
+		},
+		wantOwner: http.StatusOK, wantMember: http.StatusOK,
+	},
+	"POST /invitations": {
+		request: func(_ partyFixture, idParty int) (string, url.Values) {
+			return "/invitations", url.Values{"email": {"olive@example.com"}, "partyID": {fmt.Sprint(idParty)}}
+		},
+		wantOwner: http.StatusOK, wantMember: http.StatusForbidden,
+	},
+}
+
+func TestRegisterRoutes_PartyRoutesAreClassified(t *testing.T) {
+	t.Parallel()
+
+	registered := map[string]bool{}
+	for _, route := range partymgmthttp.NewHandlers(partymgmthttp.Config{}).RegisterRoutes() {
+		registered[route.Path] = true
+		_, isParty := partyRoutes[route.Path]
+		_, isOther := noPartyRoutes[route.Path]
+		if isParty == isOther {
+			t.Errorf("%s: add it to partyRoutes if it takes a party ID, otherwise to noPartyRoutes", route.Path)
+		}
+		if isParty && !route.AuthenticatedRoute {
+			t.Errorf("%s: expected a party route to require a login", route.Path)
+		}
+	}
+	for path := range partyRoutes {
+		if !registered[path] {
+			t.Errorf("%s is tested but not registered", path)
+		}
+	}
+}
+
+func TestPartyRoutes_Access(t *testing.T) {
+	t.Parallel()
+
+	ctx := context.Background()
+	connPool := testhelpers.SetupConnPool(ctx, t, "partymgmt_http_party_access_schema")
+	t.Cleanup(connPool.Close)
+	app := newPartyApp(t, connPool)
+
+	for path, tc := range partyRoutes {
+		t.Run(path, func(t *testing.T) {
+			f := seedPartyFixture(ctx, t, connPool)
+			method, _, _ := strings.Cut(path, " ")
+			send := func(idWatcher, idParty int, htmx bool) *httptest.ResponseRecorder {
+				target, form := tc.request(f, idParty)
+				return app.send(idWatcher, method, target, form, htmx)
+			}
+
+			before := databaseState(ctx, t, connPool)
+			for name, idWatcher := range map[string]int{"invited": f.idInvited, "outsider": f.idOutsider} {
+				for _, htmx := range []bool{false, true} {
+					denied := send(idWatcher, f.idParty, htmx)
+					missing := send(idWatcher, missingPartyID, htmx)
+
+					testhelpers.Assert(t, denied.Code == http.StatusNotFound, "%s: expected 404, got %d", name, denied.Code)
+					testhelpers.Equals(t, missing.Code, denied.Code)
+					testhelpers.Equals(t, missing.Header(), denied.Header())
+					testhelpers.Equals(t, missing.Body.String(), denied.Body.String())
+					testhelpers.Equals(t, !htmx, strings.Contains(denied.Body.String(), "<html"))
+				}
+			}
+			for _, idWatcher := range []int{f.idOwner, f.idMember} {
+				testhelpers.Equals(t, http.StatusNotFound, send(idWatcher, missingPartyID, false).Code)
+			}
+			testhelpers.Equals(t, before, databaseState(ctx, t, connPool))
+
+			member := send(f.idMember, f.idParty, false)
+			testhelpers.Equals(t, tc.wantMember, member.Code)
+			testhelpers.Assert(t, !strings.Contains(member.Body.String(), pendingEmail), "expected pending invitations to be hidden from members")
+			if tc.wantMember == http.StatusForbidden {
+				testhelpers.Equals(t, before, databaseState(ctx, t, connPool))
+			}
+
+			// A fresh party, because the member may have changed the first one.
+			f = seedPartyFixture(ctx, t, connPool)
+			testhelpers.Equals(t, tc.wantOwner, send(f.idOwner, f.idParty, false).Code)
+		})
+	}
+
+	t.Run("only the owner sees pending invitations on the party page", func(t *testing.T) {
+		f := seedPartyFixture(ctx, t, connPool)
+		for idWatcher, want := range map[int]bool{f.idOwner: true, f.idMember: false} {
+			body := app.send(idWatcher, http.MethodGet, fmt.Sprintf("/parties/%d", f.idParty), nil, false).Body.String()
+			testhelpers.Assert(t, strings.Contains(body, "Movie Club"), "expected the party page")
+			testhelpers.Equals(t, want, strings.Contains(body, pendingEmail))
+			testhelpers.Equals(t, want, strings.Contains(body, `id="inviteModal"`))
+		}
+	})
+
+	t.Run("the owner's invitation is saved", func(t *testing.T) {
+		f := seedPartyFixture(ctx, t, connPool)
+		rec := app.send(f.idOwner, http.MethodPost, "/invitations", url.Values{"email": {"new@example.com"}, "partyID": {fmt.Sprint(f.idParty)}}, true)
+		testhelpers.Equals(t, http.StatusOK, rec.Code)
+		testhelpers.Assert(t, strings.Contains(rec.Body.String(), "new@example.com"), "expected the new invitation in the modal")
+		testhelpers.Equals(t, 2, countRows(ctx, t, connPool, "invitations", f.idParty))
+	})
+
+	t.Run("invalid party IDs are not found", func(t *testing.T) {
+		f := seedPartyFixture(ctx, t, connPool)
+		for _, id := range []string{"abc", "0", "-1", "99999999999", "99999999999999999999999"} {
+			testhelpers.Equals(t, http.StatusNotFound, app.send(f.idMember, http.MethodGet, "/parties/"+id, nil, false).Code)
+		}
+		testhelpers.Equals(t, http.StatusNotFound, app.send(f.idOwner, http.MethodPost, "/invitations", url.Values{"email": {"a@example.com"}}, true).Code)
+	})
+
+	t.Run("a movie outside the party cannot be marked as watched", func(t *testing.T) {
+		f, other := seedPartyFixture(ctx, t, connPool), seedPartyFixture(ctx, t, connPool)
+		before := databaseState(ctx, t, connPool)
+		for _, idMovie := range []int{other.idSelected, f.idOtherMovie, missingPartyID, 99999999999} {
+			rec := app.send(f.idMember, http.MethodPost, fmt.Sprintf("/parties/%d/movies/%d", f.idParty, idMovie), nil, false)
+			testhelpers.Equals(t, http.StatusNotFound, rec.Code)
+		}
+		testhelpers.Equals(t, before, databaseState(ctx, t, connPool))
+	})
+
+	t.Run("picking a movie only changes the party", func(t *testing.T) {
+		f, other := seedPartyFixture(ctx, t, connPool), seedPartyFixture(ctx, t, connPool)
+		rec := app.send(f.idMember, http.MethodPost, fmt.Sprintf("/parties/%d/movies", f.idParty), nil, false)
+		testhelpers.Equals(t, http.StatusSeeOther, rec.Code)
+		var selected int
+		err := connPool.QueryRow(ctx, "select id_movie from party_movies where id_party = $1 and watch_status = 'selected'", other.idParty).Scan(&selected)
+		testhelpers.Ok(t, err, "failed to get selected movie")
+		testhelpers.Equals(t, other.idSelected, selected)
+	})
+
+	t.Run("a movie is added to every party of the member", func(t *testing.T) {
+		f, second := seedPartyFixture(ctx, t, connPool), seedPartyFixture(ctx, t, connPool)
+		testhelpers.Ok(t, store.NewPartyRepository(connPool).CreatePartyMember(ctx, f.idMember, second.idParty), "failed to add member")
+		form := url.Values{"movie_id": {fmt.Sprint(f.idOtherMovie)}, "party_ids[]": {fmt.Sprint(f.idParty), fmt.Sprint(second.idParty)}}
+		rec := app.send(f.idMember, http.MethodPost, "/party_movies", form, true)
+		testhelpers.Equals(t, "MovieAddedToParties", rec.Header().Get("HX-Trigger"))
+		for _, idParty := range []int{f.idParty, second.idParty} {
+			testhelpers.Equals(t, 3, countRows(ctx, t, connPool, "party_movies", idParty))
+		}
+	})
+
+	t.Run("one foreign party rejects adding a movie to all of them", func(t *testing.T) {
+		f, foreign := seedPartyFixture(ctx, t, connPool), seedPartyFixture(ctx, t, connPool)
+		before := databaseState(ctx, t, connPool)
+		lookups := app.tmdbMovieLookups.Load()
+		for _, id := range []string{fmt.Sprint(foreign.idParty), fmt.Sprint(missingPartyID), "abc"} {
+			// The movie is unknown, so it would be created first.
+			form := url.Values{"tmdb_id": {"424242"}, "party_ids[]": {fmt.Sprint(f.idParty), id}}
+			rec := app.send(f.idMember, http.MethodPost, "/party_movies", form, true)
+			testhelpers.Equals(t, http.StatusNotFound, rec.Code)
+			testhelpers.Equals(t, "", rec.Header().Get("HX-Trigger"))
+		}
+		testhelpers.Equals(t, before, databaseState(ctx, t, connPool))
+		testhelpers.Equals(t, lookups, app.tmdbMovieLookups.Load())
+	})
+}
+
+func TestPartyRoutes_DatabaseFailureIsNotReportedAsNotFound(t *testing.T) {
+	t.Parallel()
+
+	// Every query on a closed pool fails.
+	connPool, err := pgxpool.New(context.Background(), "postgres://localhost/unused")
+	testhelpers.Ok(t, err, "failed to create pool")
+	connPool.Close()
+	app := newPartyApp(t, connPool)
+
+	for path, tc := range partyRoutes {
+		method, _, _ := strings.Cut(path, " ")
+		target, form := tc.request(partyFixture{}, 1)
+		rec := app.send(1, method, target, form, false)
+		testhelpers.Assert(t, rec.Code == http.StatusInternalServerError, "%s: expected 500, got %d", path, rec.Code)
+	}
+}
+
+// partyApp serves the registered routes with the real templates.
+type partyApp struct {
+	handlerFor       func(idWatcher int) http.Handler
+	tmdbMovieLookups *atomic.Int64
+}
+
+func newPartyApp(t *testing.T, conn *pgxpool.Pool) partyApp {
+	t.Helper()
+
+	logger := slog.New(slog.DiscardHandler)
+	loader, err := web.NewLoader(fstest.MapFS{"manifest.json": {Data: []byte("{}")}}, "manifest.json")
+	testhelpers.Ok(t, err, "failed to create asset loader")
+	renderer, err := web.NewRenderer(logger, nil, loader)
+	testhelpers.Ok(t, err, "failed to create renderer")
+
+	lookups := &atomic.Int64{}
+	tmdb := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if strings.Contains(r.URL.Path, "424242") {
+			lookups.Add(1)
+		}
+		fmt.Fprint(w, "{}")
+	}))
+	t.Cleanup(tmdb.Close)
+	tmdbClient, err := partymgmt.NewTMDBClient(tmdb.URL, "key", logger)
+	testhelpers.Ok(t, err, "failed to create TMDB client")
+
+	partyRepo := store.NewPartyRepository(conn)
+	return partyApp{
+		tmdbMovieLookups: lookups,
+		handlerFor: func(idWatcher int) http.Handler {
+			handlers := partymgmthttp.NewHandlers(partymgmthttp.Config{
+				Renderer:      renderer,
+				Logger:        logger,
+				FlashMessager: &recordingFlash{},
+				SessionStore:  fixedSession{idProfile: idWatcher},
+				NewBaseTemplateData: func(*http.Request, http.ResponseWriter, string) web.BaseTemplateData {
+					return web.BaseTemplateData{IsAuthenticated: true}
+				},
+				MoviesService:      partymgmt.NewMovieService(tmdbClient, store.NewMoviesRepository(conn)),
+				PartyService:       partymgmt.NewPartyService(logger, partyRepo),
+				WatcherService:     partymgmt.NewWatcherService(store.NewWatcherRepository(conn)),
+				InvitationsService: partymgmt.NewInvitationsService(store.NewInvitationsRepository(conn)),
+				PartiesRepository:  partyRepo,
+			})
+			mux := http.NewServeMux()
+			for _, route := range handlers.RegisterRoutes() {
+				mux.Handle(route.Path, route.Handler)
+			}
+			return mux
+		},
+	}
+}
+
+func (a partyApp) send(idWatcher int, method, target string, form url.Values, htmx bool) *httptest.ResponseRecorder {
+	req := httptest.NewRequest(method, target, strings.NewReader(form.Encode()))
+	req.Header.Set("Content-Type", "application/x-www-form-urlencoded")
+	if htmx {
+		req.Header.Set("HX-Request", "true")
+	}
+	rec := httptest.NewRecorder()
+	a.handlerFor(idWatcher).ServeHTTP(rec, req)
+	return rec
+}
+
+var partyFixtures atomic.Int64
+
+func seedPartyFixture(ctx context.Context, t *testing.T, conn *pgxpool.Pool) partyFixture {
+	t.Helper()
+
+	n := partyFixtures.Add(1)
+	f := partyFixture{
+		idOwner:    insertProfile(ctx, t, conn, "Olive"),
+		idMember:   insertProfile(ctx, t, conn, "Mia"),
+		idInvited:  insertProfile(ctx, t, conn, "Ingrid"),
+		idOutsider: insertProfile(ctx, t, conn, "Sam"),
+	}
+	insertMovie := func(name string) int {
+		var id int
+		err := conn.QueryRow(ctx, `insert into movies (title, poster_url, tmdb_id, overview, tagline, runtime)
+			values ($1, 'poster.com', 1, '', '', 90) returning id_movie`, fmt.Sprintf("%s %d", name, n)).Scan(&id)
+		testhelpers.Ok(t, err, "failed to insert movie")
+		return id
+	}
+	f.idSelected, f.idUnwatched, f.idOtherMovie = insertMovie("Selected"), insertMovie("Unwatched"), insertMovie("Other")
+
+	repo := store.NewPartyRepository(conn)
+	var err error
+	f.idParty, err = repo.CreateParty(ctx, f.idOwner, "Movie Club", fmt.Sprintf("p%05d", n))
+	testhelpers.Ok(t, err, "failed to create party")
+	testhelpers.Ok(t, repo.CreatePartyMember(ctx, f.idMember, f.idParty), "failed to add member")
+	for _, idMovie := range []int{f.idSelected, f.idUnwatched} {
+		testhelpers.Ok(t, repo.CreatePartyMovie(ctx, f.idParty, idMovie, f.idMember), "failed to add movie")
+	}
+	_, err = conn.Exec(ctx, "update party_movies set watch_status = 'selected' where id_party = $1 and id_movie = $2", f.idParty, f.idSelected)
+	testhelpers.Ok(t, err, "failed to select movie")
+	err = store.NewInvitationsRepository(conn).CreateInviteForWatcher(ctx, f.idParty, f.idInvited, pendingEmail)
+	testhelpers.Ok(t, err, "failed to create invitation")
+	return f
+}
+
+// databaseState returns the contents of every table a party route could write to.
+func databaseState(ctx context.Context, t *testing.T, conn *pgxpool.Pool) map[string]string {
+	t.Helper()
+
+	state := map[string]string{}
+	for _, table := range []string{"parties", "party_members", "party_movies", "invitations", "movies", "notifications"} {
+		var rows string
+		err := conn.QueryRow(ctx, fmt.Sprintf("select coalesce(jsonb_agg(to_jsonb(t) order by to_jsonb(t)), '[]')::text from %s t", table)).Scan(&rows)
+		testhelpers.Ok(t, err, "failed to read %s", table)
+		state[table] = rows
+	}
+	return state
+}

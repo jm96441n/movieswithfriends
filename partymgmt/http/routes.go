@@ -4,6 +4,7 @@ import "github.com/jm96441n/movieswithfriends/web"
 
 // RegisterRoutes registers all party management routes.
 // This includes movies, parties, party movies, invitations, party members, and watchers.
+// Routes that take a party ID must check access to it with membersOnly or ownerOnly, unless they are for invited people.
 func (h *Handlers) RegisterRoutes() []web.Route {
 	return []web.Route{
 		// Movie routes
@@ -40,17 +41,17 @@ func (h *Handlers) RegisterRoutes() []web.Route {
 		},
 		{
 			Path:               "GET /parties/{id}",
-			Handler:            h.PartyShowHandler,
+			Handler:            h.membersOnly(partyIDFromPath("id"), h.showParty),
 			AuthenticatedRoute: true,
 		},
 		{
 			Path:               "POST /parties/{party_id}/movies/{id}",
-			Handler:            h.MarkMovieAsWatchedHandler,
+			Handler:            h.membersOnly(partyIDFromPath("party_id"), h.markMovieAsWatched),
 			AuthenticatedRoute: true,
 		},
 		{
 			Path:               "POST /parties/{party_id}/movies",
-			Handler:            h.SelectMovieForParty,
+			Handler:            h.membersOnly(partyIDFromPath("party_id"), h.selectMovieForParty),
 			AuthenticatedRoute: true,
 		},
 		{
@@ -60,19 +61,19 @@ func (h *Handlers) RegisterRoutes() []web.Route {
 		},
 		{
 			Path:               "GET /parties/{id}/edit",
-			Handler:            h.EditPartyHandler,
+			Handler:            h.ownerOnly(partyIDFromPath("id"), h.editParty),
 			AuthenticatedRoute: true,
 		},
 		// Party movie routes
 		{
 			Path:               "POST /party_movies",
-			Handler:            h.AddMovieToPartiesHandler,
+			Handler:            h.membersOnly(partyIDsFromForm("party_ids[]"), h.addMovieToParties),
 			AuthenticatedRoute: true,
 		},
 		// Invitation routes
 		{
 			Path:               "POST /invitations",
-			Handler:            h.CreateInviteHandler,
+			Handler:            h.ownerOnly(partyIDFromForm("partyID"), h.createInvite),
 			AuthenticatedRoute: true,
 		},
 		{

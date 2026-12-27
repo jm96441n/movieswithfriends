@@ -386,26 +386,28 @@
       </div>
     </div>
 
-    <div class="modal fade" id="inviteModal" tabindex="-1">
-      <div class="modal-dialog modal-dialog-centered">
-        <div class="modal-content">
-          <div class="modal-header">
-            <h5 class="modal-title">Invite to {{ $party.Name }}</h5>
-            <button
-              type="button"
-              class="btn-close"
-              data-bs-dismiss="modal"
-            ></button>
-          </div>
-          {{ template "invite_modal" $.ModalData }}
+    {{ if $.CurrentWatcherIsOwner }}
+      <div class="modal fade" id="inviteModal" tabindex="-1">
+        <div class="modal-dialog modal-dialog-centered">
+          <div class="modal-content">
+            <div class="modal-header">
+              <h5 class="modal-title">Invite to {{ $party.Name }}</h5>
+              <button
+                type="button"
+                class="btn-close"
+                data-bs-dismiss="modal"
+              ></button>
+            </div>
+            {{ template "invite_modal" $.ModalData }}
 
-          <div class="modal-footer">
-            <a href="#" class="text-muted text-decoration-none">
-              <i aria-hidden="true" class="fas fa-link me-2"></i>Copy Invite Link
-            </a>
+            <div class="modal-footer">
+              <a href="#" class="text-muted text-decoration-none">
+                <i aria-hidden="true" class="fas fa-link me-2"></i>Copy Invite Link
+              </a>
+            </div>
           </div>
         </div>
       </div>
-    </div>
+    {{ end }}
   {{ end }}
 {{ end }}

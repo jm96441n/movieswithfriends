@@ -1,10 +1,13 @@
 package http
 
 import (
+	"errors"
 	"fmt"
 	"log/slog"
 	"net/http"
 	"strconv"
+
+	"github.com/jm96441n/movieswithfriends/partymgmt/store"
 )
 
 // NewPartyHandler handles the new party form page.
@@ -16,11 +19,11 @@ func (h *Handlers) NewPartyHandler(w http.ResponseWriter, r *http.Request) {
 	h.renderer.Render(w, r, http.StatusOK, "parties/new.gohtml", templateData)
 }
 
-// EditPartyHandler handles the edit party form page.
-func (h *Handlers) EditPartyHandler(w http.ResponseWriter, r *http.Request) {
+// editParty handles the edit party form page.
+func (h *Handlers) editParty(w http.ResponseWriter, r *http.Request, _ partyRequest) {
 	ctx := r.Context()
-	logger := h.logger.With("handler", "EditPartyHandler")
-	logger.InfoContext(ctx, "calling EditPartyHandler")
+	logger := h.logger.With("handler", "editParty")
+	logger.InfoContext(ctx, "calling editParty")
 	templateData := h.NewPartiesTemplateData(r, w, "/parties")
 	h.renderer.Render(w, r, http.StatusOK, "parties/edit.gohtml", templateData)
 }
@@ -69,48 +72,38 @@ func (h *Handlers) CreatePartyHandler(w http.ResponseWriter, r *http.Request) {
 	http.Redirect(w, r, fmt.Sprintf("/parties/%d", id), http.StatusSeeOther)
 }
 
-// PartyShowHandler handles displaying a single party with its movies and members.
-func (h *Handlers) PartyShowHandler(w http.ResponseWriter, r *http.Request) {
+// showParty handles displaying a single party with its movies and members.
+func (h *Handlers) showParty(w http.ResponseWriter, r *http.Request, req partyRequest) {
 	ctx := r.Context()
-	logger := h.logger.With("handler", "PartyShowHandler")
-
-	watcher, err := h.getWatcherFromSession(ctx, r)
-	if err != nil {
-		h.handleFailedToGetWatcherFromSession(ctx, logger, w, r, err)
-		return
-	}
-
-	idParam := r.PathValue("id")
-	id, err := strconv.Atoi(idParam)
-	if err != nil {
-		logger.ErrorContext(ctx, "failed to get party ID from path", slog.Any("error", err))
-		h.flashMessager.SetErrorFlashMessage(w, r, "There was an issue getting this party, try again.")
-		http.Redirect(w, r, "/parties", http.StatusBadRequest)
-		return
-	}
+	logger := h.logger.With("handler", "showParty")
+	id := req.idParty()
 
 	party, err := h.partyService.GetPartyWithMovies(ctx, logger, id)
 	if err != nil {
 		logger.ErrorContext(ctx, "failed to get party by ID", slog.Any("error", err))
-		data := h.newBaseTemplateData(r, w, "/parties")
-		h.renderer.Render(w, r, http.StatusNotFound, "404.gohtml", data)
+		h.renderer.ServerError(w, r, err)
 		return
 	}
 
-	currentWatcherIsOwner := watcher.ID == party.IDOwner
+	currentWatcherIsOwner := req.idWatcher == party.IDOwner
 
-	invites, err := h.invitationsService.GetInvitationsForParty(ctx, id)
-	if err != nil {
-		logger.ErrorContext(ctx, "failed to get invitations", slog.Any("error", err))
-		h.flashMessager.SetErrorFlashMessage(w, r, "There was an issue getting this party, try again.")
-		http.Redirect(w, r, "/parties", http.StatusBadRequest)
-		return
+	// Only the owner can invite people, so other members do not get to see the pending invitations.
+	var modalData InviteModalTemplateData
+	if currentWatcherIsOwner {
+		invites, err := h.invitationsService.GetInvitationsForParty(ctx, id)
+		if err != nil {
+			logger.ErrorContext(ctx, "failed to get invitations", slog.Any("error", err))
+			h.flashMessager.SetErrorFlashMessage(w, r, "There was an issue getting this party, try again.")
+			http.Redirect(w, r, "/parties", http.StatusBadRequest)
+			return
+		}
+		modalData.PendingInvites = invites
+		modalData.PartyID = id
 	}
 
 	templateData := h.NewPartiesTemplateData(r, w, "/parties")
 	templateData.Party = party
-	templateData.ModalData.PendingInvites = invites
-	templateData.ModalData.PartyID = id
+	templateData.ModalData = modalData
 	templateData.CurrentWatcherIsOwner = currentWatcherIsOwner
 
 	h.renderer.Render(w, r, http.StatusOK, "parties/show.gohtml", templateData)
@@ -140,50 +133,41 @@ func (h *Handlers) PartiesIndexHandler(w http.ResponseWriter, r *http.Request) {
 	h.renderer.Render(w, r, http.StatusOK, "parties/index.gohtml", templateData)
 }
 
-// MarkMovieAsWatchedHandler handles marking a movie as watched in a party.
-func (h *Handlers) MarkMovieAsWatchedHandler(w http.ResponseWriter, r *http.Request) {
+// markMovieAsWatched handles marking a movie as watched in a party.
+func (h *Handlers) markMovieAsWatched(w http.ResponseWriter, r *http.Request, party partyRequest) {
 	ctx := r.Context()
-	idPartyParam := r.PathValue("party_id")
-	idMovieParam := r.PathValue("id")
-	idMovie, err := strconv.Atoi(idMovieParam)
+	logger := h.logger.With("handler", "markMovieAsWatched")
+	idMovie, err := strconv.ParseInt(r.PathValue("id"), 10, 32)
 	if err != nil {
-		h.renderer.ClientError(w, r, http.StatusBadRequest, "uh oh")
+		h.renderNotFound(w, r)
 		return
 	}
 
-	idParty, err := strconv.Atoi(idPartyParam)
-	if err != nil {
-		h.renderer.ClientError(w, r, http.StatusBadRequest, "uh oh")
+	err = h.partiesRepository.MarkPartyMovieAsWatched(ctx, party.idParty(), int(idMovie))
+	if errors.Is(err, store.ErrNoRecord) {
+		logger.WarnContext(ctx, "movie is not in the party", slog.Int("party_id", party.idParty()), slog.Int64("movie_id", idMovie))
+		h.renderNotFound(w, r)
 		return
 	}
-
-	err = h.partiesRepository.MarkPartyMovieAsWatched(ctx, idParty, idMovie)
 	if err != nil {
 		h.renderer.ServerError(w, r, err)
 		return
 	}
 
-	http.Redirect(w, r, "/parties/"+idPartyParam, http.StatusSeeOther)
+	http.Redirect(w, r, fmt.Sprintf("/parties/%d", party.idParty()), http.StatusSeeOther)
 }
 
-// SelectMovieForParty handles selecting a random movie for a party.
-func (h *Handlers) SelectMovieForParty(w http.ResponseWriter, r *http.Request) {
+// selectMovieForParty handles selecting a random movie for a party.
+func (h *Handlers) selectMovieForParty(w http.ResponseWriter, r *http.Request, party partyRequest) {
 	ctx := r.Context()
-	logger := h.logger.With("handler", "SelectMovieForParty")
-	idPartyParam := r.PathValue("party_id")
-	idParty, err := strconv.Atoi(idPartyParam)
-	if err != nil {
-		logger.ErrorContext(ctx, "failed to get party ID from path", slog.Any("error", err))
-		h.renderer.ClientError(w, r, http.StatusBadRequest, "uh oh")
-		return
-	}
+	logger := h.logger.With("handler", "selectMovieForParty")
 
-	err = h.partiesRepository.SelectMovieForParty(ctx, idParty)
+	err := h.partiesRepository.SelectMovieForParty(ctx, party.idParty())
 	if err != nil {
 		logger.ErrorContext(ctx, "failed to select movie for party", slog.Any("error", err))
 		h.renderer.ServerError(w, r, err)
 		return
 	}
 
-	http.Redirect(w, r, "/parties/"+idPartyParam, http.StatusSeeOther)
+	http.Redirect(w, r, fmt.Sprintf("/parties/%d", party.idParty()), http.StatusSeeOther)
 }

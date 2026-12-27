@@ -3,6 +3,7 @@ package e2e_test
 import (
 	"context"
 	"fmt"
+	"strings"
 	"testing"
 
 	"github.com/jm96441n/movieswithfriends/e2e/internal/helpers"
@@ -35,6 +36,12 @@ func TestEmptyStates(t *testing.T) {
 	// The tests share one page, so they run in order.
 	for _, tc := range tests {
 		t.Run(tc.name, func(t *testing.T) {
+			if strings.HasPrefix(tc.path, "/parties/") {
+				// Only now, because the party list has to be empty at first.
+				_, err := connPool.Exec(ctx, `INSERT INTO party_members (id_party, id_member) VALUES ($1, $2) ON CONFLICT DO NOTHING`, partyID, account.ProfileID)
+				helpers.Ok(t, err, "failed to join party")
+			}
+
 			_, err := page.Goto(fmt.Sprintf("http://localhost:%s%s", port, tc.path))
 			helpers.Ok(t, err, "could not goto %s", tc.path)
 

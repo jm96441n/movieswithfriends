@@ -247,6 +247,7 @@ func (p PartyRepository) AddMovieToParty(ctx context.Context, idParty, idMovie, 
 	return nil
 }
 
+// MarkPartyMovieAsWatched returns ErrNoRecord when the movie is not in the party.
 func (p PartyRepository) MarkPartyMovieAsWatched(ctx context.Context, idParty, idMovie int) error {
 	ctx, span, _ := metrics.SpanFromContext(ctx, "PartyRepository.MarkPartyMovieAsWatched")
 	defer span.End()
@@ -319,9 +320,12 @@ const updateWatchStatusQuery = `
 func (p PartyRepository) updatePartyMovieStatus(ctx context.Context, idParty, idMovie int, status WatchStatusEnum, watchDate *time.Time) error {
 	ctx, span, _ := metrics.SpanFromContext(ctx, "PartyRepository.updatePartyMovieStatus")
 	defer span.End()
-	_, err := p.db.Exec(ctx, updateWatchStatusQuery, status, idParty, idMovie, watchDate)
+	tag, err := p.db.Exec(ctx, updateWatchStatusQuery, status, idParty, idMovie, watchDate)
 	if err != nil {
 		return err
+	}
+	if tag.RowsAffected() == 0 {
+		return ErrNoRecord
 	}
 	return nil
 }

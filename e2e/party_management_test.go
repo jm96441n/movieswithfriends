@@ -23,6 +23,7 @@ func TestCreateParty(t *testing.T) {
 	tests := map[string]func(t *testing.T){
 		"testCreatePartyIsSuccessful": testCreatePartyIsSuccessful(ctx, connPool, page, port),
 		"testPartyPageShowsActivity":  testPartyPageShowsActivity(ctx, connPool, page, port),
+		"testPartyPageAccess":         testPartyPageAccess(ctx, connPool, page, port),
 		"testAcceptInvitation":        testAcceptInvitation(ctx, connPool, page, port),
 		"testDeclineInvitation":       testDeclineInvitation(ctx, connPool, page, port),
 	}
@@ -203,5 +204,43 @@ func testPartyPageShowsActivity(ctx context.Context, testConn *pgxpool.Pool, pag
 		} {
 			helpers.Ok(t, asserter.Locator(activity.Filter(playwright.LocatorFilterOptions{HasText: text})).ToHaveCount(1), "expected event %q", text)
 		}
+	}
+}
+
+func testPartyPageAccess(ctx context.Context, testConn *pgxpool.Pool, page playwright.Page, appPort string) func(*testing.T) {
+	return func(t *testing.T) {
+		helpers.Setup(ctx, t, testConn, page)
+		account := helpers.SeedAccountWithProfile(ctx, t, testConn, helpers.TestAccountInfo{Email: "buddy@santa.com", Password: "anotherpassword", FirstName: "Buddy", LastName: "TheElf"})
+		cfg := helpers.PartyConfig{NumMembers: 1, NumMovies: 1}
+		foreignName, foreignID := helpers.SeedPartyWithUsersAndMovies(ctx, t, testConn, cfg)
+		cfg.CurrentAccount = account
+		joinedName, joinedID := helpers.SeedPartyWithUsersAndMovies(ctx, t, testConn, cfg)
+		cfg.CurrentUserOwns = true
+		ownedName, ownedID := helpers.SeedPartyWithUsersAndMovies(ctx, t, testConn, cfg)
+		helpers.LoginAs(t, page, account)
+
+		asserter := playwright.NewPlaywrightAssertions()
+		invite := page.GetByRole("button", playwright.PageGetByRoleOptions{Name: "Invite", Exact: playwright.Bool(true)})
+		open := func(partyID, wantStatus int) {
+			t.Helper()
+			res, err := page.Goto(fmt.Sprintf("http://localhost:%s/parties/%d", appPort, partyID))
+			helpers.Ok(t, err, "could not goto party page")
+			helpers.Equals(t, wantStatus, res.Status())
+		}
+
+		open(foreignID, 404)
+		helpers.Ok(t, asserter.Locator(page.GetByText("This scene didn't make the final cut")).ToBeVisible(), "expected the 404 page")
+		helpers.Ok(t, asserter.Locator(page.GetByText(foreignName)).ToHaveCount(0), "expected the party to stay hidden")
+
+		open(joinedID, 200)
+		helpers.Ok(t, asserter.Locator(page.GetByRole("heading", playwright.PageGetByRoleOptions{Name: joinedName})).ToBeVisible(), "expected the party page")
+		helpers.Ok(t, asserter.Locator(invite).ToHaveCount(0), "expected members not to be able to invite")
+
+		open(ownedID, 200)
+		helpers.Ok(t, asserter.Locator(page.GetByRole("heading", playwright.PageGetByRoleOptions{Name: ownedName}).First()).ToBeVisible(), "expected the party page")
+		helpers.Ok(t, invite.Click(), "could not open the invite modal")
+		helpers.FillInField(t, helpers.FormField{Label: "Email Address", Value: account.Email}, page)
+		helpers.Ok(t, page.GetByRole("button", playwright.PageGetByRoleOptions{Name: "Send Invite"}).Click(), "could not send the invite")
+		helpers.Ok(t, asserter.Locator(page.Locator("#invite-modal-body").GetByText(account.Email)).ToBeVisible(), "expected the pending invite")
 	}
 }

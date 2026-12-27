@@ -13,25 +13,20 @@ import (
 	"github.com/jm96441n/movieswithfriends/web"
 )
 
-// CreateInviteHandler handles creating a new invitation for a party.
-func (h *Handlers) CreateInviteHandler(w http.ResponseWriter, r *http.Request) {
-	ctx, span, _ := metrics.SpanFromContext(r.Context(), "CreateInviteHandler")
+// createInvite handles creating a new invitation for a party.
+func (h *Handlers) createInvite(w http.ResponseWriter, r *http.Request, party partyRequest) {
+	ctx, span, _ := metrics.SpanFromContext(r.Context(), "createInvite")
 	defer span.End()
 	logger := h.logger.With("handler", "InvitationsHandler")
 
-	partyID, email, err := parseInviteForm(r)
-	if err != nil {
-		logger.ErrorContext(ctx, "Failed to parse form", slog.Any("error", err))
-		h.flashMessager.SetErrorFlashMessage(w, r, "There was an error inviting this user, try again.")
-		w.Header().Set("HX-Redirect", "/parties")
-		return
-	}
+	partyID := party.idParty()
+	email := r.FormValue("email")
 
 	templateData := InviteModalTemplateData{
 		PartyID:   partyID,
 		ShowModal: true,
 	}
-	err = h.invitationsService.CreateInvite(ctx, h.watcherService, partyID, email)
+	err := h.invitationsService.CreateInvite(ctx, h.watcherService, partyID, email)
 	if err != nil {
 		logger.ErrorContext(ctx, "Failed to create invite", slog.Any("error", err))
 		templateData.CreateErrorMsg = "There was an error inviting this member, try again."
@@ -195,21 +190,4 @@ func (h *Handlers) notifyPartyOwner(ctx context.Context, r *http.Request, logger
 	if err != nil {
 		logger.ErrorContext(ctx, "failed to create owner notification", slog.Any("error", err))
 	}
-}
-
-// parseInviteForm is a helper function to parse the invite form data.
-func parseInviteForm(r *http.Request) (int, string, error) {
-	err := r.ParseForm()
-	if err != nil {
-		return 0, "", err
-	}
-
-	partyID, err := strconv.Atoi(r.FormValue("partyID"))
-	if err != nil {
-		return 0, "", err
-	}
-
-	email := r.FormValue("email")
-
-	return partyID, email, nil
 }

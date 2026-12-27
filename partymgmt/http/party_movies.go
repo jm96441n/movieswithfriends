@@ -8,22 +8,10 @@ import (
 	"github.com/jm96441n/movieswithfriends/partymgmt"
 )
 
-// AddMovieToPartiesHandler handles adding a movie to multiple parties.
-func (h *Handlers) AddMovieToPartiesHandler(w http.ResponseWriter, r *http.Request) {
+// addMovieToParties handles adding a movie to multiple parties.
+func (h *Handlers) addMovieToParties(w http.ResponseWriter, r *http.Request, parties partyRequest) {
 	ctx := r.Context()
-	logger := h.logger.With("handler", "AddMovieToPartiesHandler")
-	err := r.ParseForm()
-	if err != nil {
-		h.renderer.ServerError(w, r, err)
-		return
-	}
-
-	watcher, err := h.getWatcherFromSession(ctx, r)
-	if err != nil {
-		logger.ErrorContext(ctx, "failed to get watcher from session", slog.Any("error", err))
-		h.renderer.ClientError(w, r, http.StatusInternalServerError, "failed to get watcher from session")
-		return
-	}
+	logger := h.logger.With("handler", "addMovieToParties")
 
 	formMovieID := r.FormValue("movie_id")
 	formTMDBID := r.FormValue("tmdb_id")
@@ -33,9 +21,7 @@ func (h *Handlers) AddMovieToPartiesHandler(w http.ResponseWriter, r *http.Reque
 		return
 	}
 
-	partyIDs := r.Form["party_ids[]"]
-
-	logger.InfoContext(ctx, "party ids", slog.Any("party_ids", partyIDs))
+	logger.InfoContext(ctx, "party ids", slog.Any("party_ids", parties.idParties))
 
 	var mgmtMovieID partymgmt.MovieID
 
@@ -66,17 +52,10 @@ func (h *Handlers) AddMovieToPartiesHandler(w http.ResponseWriter, r *http.Reque
 		return
 	}
 
-	for _, partyID := range partyIDs {
-		id, err := strconv.Atoi(partyID)
-		if err != nil {
-			logger.ErrorContext(ctx, "failed to convert party id to int", slog.Any("error", err))
-			h.renderer.ClientError(w, r, http.StatusBadRequest, "error creating movie")
-			return
-		}
-
+	for _, id := range parties.idParties {
 		party := h.partyService.NewParty(ctx, id, "", 0, 0, 0)
 		party.ID = id
-		party.AddMovie(ctx, watcher.ID, movieID)
+		party.AddMovie(ctx, parties.idWatcher, movieID)
 	}
 
 	w.Header().Set("HX-Trigger", "MovieAddedToParties")

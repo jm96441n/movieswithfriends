@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"log/slog"
 	"math/rand"
 	"time"
@@ -15,6 +16,9 @@ import (
 var (
 	ErrMemberExistsInParty = errors.New("member already exists in party")
 	ErrInvitationNotFound  = errors.New("invitation not found")
+	// ErrPartyNotFound also covers parties the watcher is not a member of, so that callers cannot tell them apart.
+	ErrPartyNotFound = errors.New("party not found")
+	ErrNotPartyOwner = errors.New("not the owner of the party")
 )
 
 const charset = "abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789"
@@ -131,6 +135,41 @@ func (s PartyService) CreateParty(ctx context.Context, idMember int, name string
 	}
 
 	return id, nil
+}
+
+// RequireMember returns ErrPartyNotFound unless the watcher is a member of the party. Being invited is not enough.
+func (s PartyService) RequireMember(ctx context.Context, idWatcher, idParty int) error {
+	ctx, span, _ := metrics.SpanFromContext(ctx, "PartyService.RequireMember")
+	defer span.End()
+
+	isMember, err := s.db.IsPartyMember(ctx, idWatcher, idParty)
+	if err != nil {
+		return fmt.Errorf("failed to check party membership: %w", err)
+	}
+	if !isMember {
+		return ErrPartyNotFound
+	}
+	return nil
+}
+
+// RequireOwner returns ErrNotPartyOwner for members who do not own the party, and ErrPartyNotFound for anyone else.
+func (s PartyService) RequireOwner(ctx context.Context, idWatcher, idParty int) error {
+	ctx, span, _ := metrics.SpanFromContext(ctx, "PartyService.RequireOwner")
+	defer span.End()
+
+	err := s.RequireMember(ctx, idWatcher, idParty)
+	if err != nil {
+		return err
+	}
+
+	idOwner, _, err := s.db.GetPartyOwnerAndName(ctx, idParty)
+	if err != nil {
+		return fmt.Errorf("failed to get party owner: %w", err)
+	}
+	if idOwner != idWatcher {
+		return ErrNotPartyOwner
+	}
+	return nil
 }
 
 func (s PartyService) GetPartyWithMovies(ctx context.Context, logger *slog.Logger, id int) (Party, error) {
