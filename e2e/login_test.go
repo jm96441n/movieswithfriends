@@ -19,6 +19,7 @@ func TestLogin(t *testing.T) {
 	connPool, page, port := helpers.SetupSuite(ctx, t)
 
 	tests := map[string]func(t *testing.T){
+		"testLoginShowPasswordButton":                     testLoginShowPasswordButton(ctx, connPool, page, port),
 		"testLoginIsSuccessful":                           testLoginIsSuccessful(ctx, connPool, page, port),
 		"testLoginFailsWhenUsernameOrPasswordIsIncorrect": testLoginFailsWhenUsernameOrPasswordIsIncorrect(ctx, connPool, page, port),
 		"testLogoutShowsMessageAndEndsSession":            testLogoutShowsMessageAndEndsSession(ctx, connPool, page, port),
@@ -73,6 +74,16 @@ func testLoginIsSuccessful(ctx context.Context, testConn *pgxpool.Pool, page pla
 
 		err = dropdownAsserter.ToContainText("Profile")
 		helpers.Ok(t, err, "expected dropdown menu to contain 'Settings', got %v", err)
+	}
+}
+
+func testLoginShowPasswordButton(ctx context.Context, testConn *pgxpool.Pool, page playwright.Page, appPort string) func(t *testing.T) {
+	return func(t *testing.T) {
+		helpers.Setup(ctx, t, testConn, page)
+		_, err := page.Goto(fmt.Sprintf("http://localhost:%s/login", appPort))
+		helpers.Ok(t, err, "could not goto login page")
+
+		helpers.CheckShowPasswordButton(t, page)
 	}
 }
 

@@ -217,5 +217,7 @@ function addEventListenerForPasswordVisibilityToggle() {
       icon.classList.remove('fa-eye-slash')
       icon.classList.add('fa-eye')
     }
+    // The label stays the same, because screen readers announce the pressed state with it
+    this.setAttribute('aria-pressed', password.type === 'text')
   })
 }

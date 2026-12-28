@@ -6,6 +6,7 @@ import (
 	"net"
 	"net/http"
 	"os"
+	"strconv"
 	"testing"
 
 	"github.com/gorilla/securecookie"
@@ -68,12 +69,61 @@ type FormField struct {
 
 func FillInField(t *testing.T, ff FormField, page playwright.Page, options ...playwright.PageGetByLabelOptions) {
 	t.Helper()
-	field := page.GetByLabel(ff.Label, options...)
+	// Labels match by substring, so "Password" also finds the "Show password" button
+	field := page.GetByLabel(ff.Label, options...).And(page.Locator("input, select, textarea"))
 
 	Assert(t, field != nil, "could not find field labeled by %q", ff.Label)
 
 	err := field.Fill(ff.Value)
 	Ok(t, err, "could not fill %s", ff.Label)
+}
+
+// ShowPasswordButton finds the button by the name that screen readers announce.
+func ShowPasswordButton(page playwright.Page) playwright.Locator {
+	return page.GetByRole("button", playwright.PageGetByRoleOptions{Name: "Show password", Exact: playwright.Bool(true)})
+}
+
+// ExpectPasswordShown checks that the button's announced state, its icon and the password field agree.
+func ExpectPasswordShown(t *testing.T, page playwright.Page, shown bool) {
+	t.Helper()
+	inputType, icon := "password", "far fa-eye"
+	if shown {
+		inputType, icon = "text", "far fa-eye-slash"
+	}
+
+	checker := playwright.NewPlaywrightAssertions()
+	button := ShowPasswordButton(page)
+	Ok(t, checker.Locator(button).ToHaveAttribute("aria-pressed", strconv.FormatBool(shown)), "unexpected state of the show password button")
+	Ok(t, checker.Locator(button.Locator("i")).ToHaveClass(icon), "unexpected icon")
+	Ok(t, checker.Locator(page.Locator("#password")).ToHaveAttribute("type", inputType), "unexpected type of the password field")
+}
+
+// CheckShowPasswordButton uses the button of the open page with the mouse and the keyboard.
+func CheckShowPasswordButton(t *testing.T, page playwright.Page) {
+	t.Helper()
+	button := ShowPasswordButton(page)
+	checker := playwright.NewPlaywrightAssertions()
+	url := page.URL()
+
+	Ok(t, checker.Locator(button).ToHaveAttribute("type", "button"), "expected a named button that does not submit the form")
+	ExpectPasswordShown(t, page, false)
+
+	Ok(t, button.Click(), "could not click the show password button")
+	ExpectPasswordShown(t, page, true)
+
+	// From the field, Tab leads to the button, which keeps the focus while it is used
+	Ok(t, page.Locator("#password").Focus(), "could not focus the password field")
+	Ok(t, page.Keyboard().Press("Tab"), "could not press Tab")
+	for _, press := range []struct {
+		key   string
+		shown bool
+	}{{"Enter", false}, {"Space", true}} {
+		Ok(t, checker.Locator(button).ToBeFocused(), "expected the show password button to be focused")
+		Ok(t, page.Keyboard().Press(press.key), "could not press %s", press.key)
+		ExpectPasswordShown(t, page, press.shown)
+	}
+	Ok(t, checker.Locator(button).ToBeFocused(), "expected the show password button to stay focused")
+	Equals(t, url, page.URL())
 }
 
 func LocatorHasText(t *testing.T, page playwright.Page, pageAssertions playwright.PlaywrightAssertions, locator string, text string) {

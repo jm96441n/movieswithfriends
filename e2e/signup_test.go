@@ -20,6 +20,7 @@ func TestSignup(t *testing.T) {
 	connPool, page, port := helpers.SetupSuite(ctx, t)
 
 	tests := map[string]func(*testing.T){
+		"testSignupShowPasswordButton":       testSignupShowPasswordButton(ctx, connPool, page, port),
 		"testSignupIsSuccessful":             testSignupIsSuccessful(ctx, connPool, page, port),
 		"testSignupFailsIfEmailIsInUse":      testSignupFailsIfEmailIsInUse(ctx, connPool, page, port),
 		"testSignupFailsWithFormValidations": testSignupFailsWithFormValidations(ctx, connPool, page, port),
@@ -59,6 +60,16 @@ func testSignupIsSuccessful(ctx context.Context, testConn *pgxpool.Pool, page pl
 
 		curURL = page.URL()
 		helpers.Assert(t, strings.Contains(curURL, "/profile"), "expected to be on profile page, got %s", curURL)
+	}
+}
+
+func testSignupShowPasswordButton(ctx context.Context, testConn *pgxpool.Pool, page playwright.Page, appPort string) func(t *testing.T) {
+	return func(t *testing.T) {
+		helpers.Setup(ctx, t, testConn, page)
+		_, err := page.Goto(fmt.Sprintf("http://localhost:%s/signup", appPort))
+		helpers.Ok(t, err, "could not goto signup page")
+
+		helpers.CheckShowPasswordButton(t, page)
 	}
 }
 

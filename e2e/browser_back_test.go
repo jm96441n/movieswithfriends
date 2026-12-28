@@ -99,4 +99,28 @@ func TestBrowserBack(t *testing.T) {
 		helpers.Ok(t, asserter.Locator(page.Locator("#nav-search")).ToHaveCount(1), "expected the navigation once")
 		helpers.Ok(t, asserter.Locator(page.Locator("#title")).ToHaveText("Heat"), "expected the movie once")
 	})
+
+	// htmx does not save these pages, so the browser restores them.
+	for _, path := range []string{"/login", "/signup"} {
+		t.Run("to "+path+" after showing the password", func(t *testing.T) {
+			page := newPage(t)
+			_, err := page.Goto(baseURL + path)
+			helpers.Ok(t, err, "could not go to %s", path)
+			helpers.Ok(t, helpers.ShowPasswordButton(page).Click(), "could not show the password")
+			helpers.ExpectPasswordShown(t, page, true)
+
+			_, err = page.Goto(baseURL + "/movies")
+			helpers.Ok(t, err, "could not leave %s", path)
+			_, err = page.GoBack(backOptions)
+			helpers.Ok(t, err, "could not go back")
+
+			// Browsers may keep the page as it was or load it again, but its parts have to agree either way.
+			inputType, err := page.Locator("#password").GetAttribute("type")
+			helpers.Ok(t, err, "could not read the type of the password field")
+			shown := inputType == "text"
+			helpers.ExpectPasswordShown(t, page, shown)
+			helpers.Ok(t, helpers.ShowPasswordButton(page).Click(), "could not use the button after going back")
+			helpers.ExpectPasswordShown(t, page, !shown)
+		})
+	}
 }
