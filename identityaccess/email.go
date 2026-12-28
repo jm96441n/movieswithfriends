@@ -16,7 +16,8 @@ var emailFormat = regexp.MustCompile(`^[^@<>\pZ\p{Cc}]+@[^@<>\pZ\p{Cc}]+$`)
 // lowercase.
 //
 // Only ASCII letters are lowercased, because Unicode has several rules for the others and Postgres picks one by
-// collation. The accounts_email_normalized constraint follows the same rule as this function, so change them together.
+// collation. The constraints accounts_email_normalized and invitations_email_normalized follow the same rule as this
+// function, so change them together.
 func NormalizeEmail(email string) string {
 	normalized := []byte(strings.Trim(email, emailSpace))
 	for i, c := range normalized {

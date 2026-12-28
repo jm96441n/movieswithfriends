@@ -226,6 +226,51 @@ func TestMigrations_NormalizeEmailsStopsOnConflicts(t *testing.T) {
 		queryStrings(ctx, t, connPool, `SELECT email FROM accounts ORDER BY email COLLATE "C"`))
 }
 
+func TestMigrations_EnforceNormalizedInvitationEmails(t *testing.T) {
+	t.Parallel()
+
+	// beforeEnforceInvitationEmails is the version before the one that adds the constraint.
+	const beforeEnforceInvitationEmails = 20261228060000
+
+	ctx := t.Context()
+	connPool := testhelpers.SetupConnPool(ctx, t, "migrations_normalize_invitation_emails")
+	provider := newProvider(t, connPool)
+	_, err := provider.DownTo(ctx, beforeEnforceInvitationEmails)
+	testhelpers.Ok(t, err, "failed to migrate down")
+
+	var idParty int
+	err = connPool.QueryRow(ctx, "INSERT INTO parties (name) VALUES ('Party') RETURNING id_party").Scan(&idParty)
+	testhelpers.Ok(t, err, "failed to insert party")
+
+	// The first two become duplicates, which are allowed.
+	emails := []string{
+		"sam@example.com", " Sam@Example.com ", "\t\n\v\f\rTABS@example.com\r\f\v\n\t", "JOSÉ.İK@Example.com", "\u00a0Nbsp@example.com",
+	}
+	var normalized []string
+	for _, email := range emails {
+		normalized = append(normalized, identityaccess.NormalizeEmail(email))
+		testhelpers.InsertInvitation(ctx, t, connPool, idParty, nil, email)
+	}
+
+	_, err = provider.Up(ctx)
+	testhelpers.Ok(t, err, "failed to migrate up")
+	const invitationEmails = "SELECT email FROM invitations ORDER BY id_invitation"
+	testhelpers.Equals(t, normalized, queryStrings(ctx, t, connPool, invitationEmails))
+
+	for _, email := range []string{"Sam@example.com", "sam@example.com ", "\vnew@example.com"} {
+		_, err = connPool.Exec(ctx, "INSERT INTO invitations (id_party, email) VALUES ($1, $2)", idParty, email)
+		var pgErr *pgconn.PgError
+		testhelpers.Assert(t, errors.As(err, &pgErr), "expected a database error for %q, got %v", email, err)
+		testhelpers.Equals(t, "invitations_email_normalized", pgErr.ConstraintName)
+	}
+
+	// Going down allows other spellings again, but does not bring back the original ones.
+	_, err = provider.DownTo(ctx, beforeEnforceInvitationEmails)
+	testhelpers.Ok(t, err, "failed to migrate down again")
+	testhelpers.InsertInvitation(ctx, t, connPool, idParty, nil, "Sam@example.com")
+	testhelpers.Equals(t, append(normalized, "Sam@example.com"), queryStrings(ctx, t, connPool, invitationEmails))
+}
+
 func TestMigrations_GoingDownFitsMoviesIntoLengthLimits(t *testing.T) {
 	t.Parallel()
 

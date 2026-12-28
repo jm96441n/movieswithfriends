@@ -157,9 +157,10 @@ func TestLinkInvitationsMigration(t *testing.T) {
 
 	idParty := seedParty(ctx, t, connPool, "party", "party1")
 	idJoinedParty := seedParty(ctx, t, connPool, "joined party", "party2")
-	// A later migration stops accounts from differing only in the case of their email.
-	_, err := connPool.Exec(ctx, "alter table accounts drop constraint accounts_email_normalized")
-	testhelpers.Ok(t, err, "failed to drop constraint")
+	// Later migrations only allow normalized emails.
+	_, err := connPool.Exec(ctx, `alter table accounts drop constraint accounts_email_normalized;
+		alter table invitations drop constraint invitations_email_normalized`)
+	testhelpers.Ok(t, err, "failed to drop constraints")
 	idUpper := seedProfileWithEmail(ctx, t, connPool, "Ingrid@example.com")
 	idLower := seedProfileWithEmail(ctx, t, connPool, "ingrid@example.com")
 	testhelpers.Ok(t, store.NewPartyRepository(connPool).CreatePartyMember(ctx, idLower, idJoinedParty), "failed to add member")
