@@ -97,6 +97,7 @@ func TestCreateProfile_Email(t *testing.T) {
 		saved, err := repo.GetProfileByEmail(ctx, want)
 		testhelpers.Ok(t, err, "failed to get the new profile")
 		testhelpers.Equals(t, created.ID, saved.ID)
+		testhelpers.Equals(t, saved.SessionVersion, created.Account.SessionVersion)
 	}
 
 	for _, email := range []string{"jane@example.com", "JANE@example.com", " jane@EXAMPLE.com\t"} {

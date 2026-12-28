@@ -133,8 +133,9 @@ func (p *ProfileRepository) GetProfileStats(ctx context.Context, logger *slog.Lo
 }
 
 type CreateProfileResult struct {
-	AccountID int
-	ProfileID int
+	AccountID      int
+	ProfileID      int
+	SessionVersion int
 }
 
 // ProfileTxnFunc runs in the transaction that creates or updates a profile.
@@ -154,7 +155,7 @@ func (p *ProfileRepository) CreateProfile(ctx context.Context, email, firstName,
 
 	res := CreateProfileResult{}
 
-	res.AccountID, err = p.createAccountWithTxn(ctx, txn, email, password)
+	res.AccountID, res.SessionVersion, err = p.createAccountWithTxn(ctx, txn, email, password)
 	if err != nil {
 		return CreateProfileResult{}, err
 	}
@@ -193,19 +194,20 @@ func (p *ProfileRepository) createProfileWithTxn(ctx context.Context, txn pgx.Tx
 	return profileID, nil
 }
 
-const insertAccountQuery = `insert into accounts (email, password) values ($1, $2) returning id_account`
+const insertAccountQuery = `insert into accounts (email, password) values ($1, $2) returning id_account, session_version`
 
-func (p *ProfileRepository) createAccountWithTxn(ctx context.Context, txn pgx.Tx, email string, password []byte) (int, error) {
+// createAccountWithTxn returns the ID and the session version of the new account.
+func (p *ProfileRepository) createAccountWithTxn(ctx context.Context, txn pgx.Tx, email string, password []byte) (int, int, error) {
 	ctx, span, _ := metrics.SpanFromContext(ctx, "profileRepository.createAccountWithTxn")
 	defer span.End()
-	var accountID int
+	var accountID, sessionVersion int
 
-	err := txn.QueryRow(ctx, insertAccountQuery, email, password).Scan(&accountID)
+	err := txn.QueryRow(ctx, insertAccountQuery, email, password).Scan(&accountID, &sessionVersion)
 	if err != nil {
-		return 0, handleUniqueConstraintForEmail(err)
+		return 0, 0, handleUniqueConstraintForEmail(err)
 	}
 
-	return accountID, nil
+	return accountID, sessionVersion, nil
 }
 
 const isSessionCurrentQuery = `

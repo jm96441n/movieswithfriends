@@ -156,6 +156,11 @@ func TestCreateProfile(t *testing.T) {
 			if err == nil {
 				testhelpers.Assert(tt, actual.AccountID > 0, "expected AccountID > 0, got %v", actual.AccountID)
 				testhelpers.Assert(tt, actual.ProfileID > 0, "expected ProfileID > 0, got %v", actual.ProfileID)
+
+				saved, err := repo.GetProfileByID(ctx, actual.ProfileID)
+				testhelpers.Ok(tt, err, "failed to get the new profile")
+				testhelpers.Equals(tt, 1, actual.SessionVersion)
+				testhelpers.Equals(tt, saved.SessionVersion, actual.SessionVersion)
 			}
 		})
 	}

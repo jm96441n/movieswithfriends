@@ -120,8 +120,9 @@ func (p *ProfileService) CreateProfile(ctx context.Context, logger *slog.Logger,
 		FirstName: req.FirstName,
 		LastName:  req.LastName,
 		Account: Account{
-			ID:    res.AccountID,
-			Email: req.Email,
+			ID:             res.AccountID,
+			Email:          req.Email,
+			SessionVersion: res.SessionVersion,
 		},
 	}, nil
 }

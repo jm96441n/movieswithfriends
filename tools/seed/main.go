@@ -103,8 +103,9 @@ func seedAccountAndProfile(db *pgxpool.Pool, email, pw string) (iamstore.CreateP
 	}
 
 	return iamstore.CreateProfileResult{
-		ProfileID: profile.ID,
-		AccountID: profile.AccountID,
+		ProfileID:      profile.ID,
+		AccountID:      profile.AccountID,
+		SessionVersion: profile.SessionVersion,
 	}, nil
 }
 
