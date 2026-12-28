@@ -231,7 +231,8 @@ const getPartiesWithMovieQuery = `
   from parties
   join party_members on party_members.id_party = parties.id_party
   join party_movies on party_movies.id_party = parties.id_party 
-  where party_movies.id_movie = $1 AND party_members.id_member = $2;
+  where party_movies.id_movie = $1 AND party_members.id_member = $2
+  order by lower(parties.name), parties.id_party;
 `
 
 func (p *WatcherRepository) GetWatcherPartiesWithMovie(ctx context.Context, logger *slog.Logger, idMember int, idMovie int, assignFn func(int, string)) error {
@@ -268,7 +269,8 @@ const getPartiesWithoutMovieQuery = `
   LEFT JOIN party_movies pm2 ON parties.id_party = pm2.id_party
   JOIN party_members ON party_members.id_party = parties.id_party
   WHERE party_movies.id_movie IS NULL AND party_members.id_member = $2
-  GROUP BY parties.id_party, parties.name;
+  GROUP BY parties.id_party, parties.name
+  ORDER BY lower(parties.name), parties.id_party;
 `
 
 func (p *WatcherRepository) GetWatcherPartiesWithoutMovie(ctx context.Context, logger *slog.Logger, idMember int, idMovie int, assignFn func(int, string, int)) error {
@@ -304,7 +306,8 @@ const getPartiesWithMovieQueryByTMDBID = `
   join party_members on party_members.id_party = parties.id_party
   join party_movies on party_movies.id_party = parties.id_party 
   join movies on party_movies.id_movie = movies.id_movie
-  where movies.tmdb_id = $1 AND party_members.id_member = $2;
+  where movies.tmdb_id = $1 AND party_members.id_member = $2
+  order by lower(parties.name), parties.id_party;
 `
 
 func (p *WatcherRepository) GetWatcherPartiesWithMovieByTMDBID(ctx context.Context, logger *slog.Logger, idMember int, tmdbID int, assignFn func(int, string)) error {
@@ -348,7 +351,8 @@ const getPartiesWithoutMovieQueryByTMDBID = `
     JOIN movies ON movies.id_movie = added.id_movie
     WHERE added.id_party = parties.id_party AND movies.tmdb_id = $1
   )
-  GROUP BY parties.id_party, parties.name;
+  GROUP BY parties.id_party, parties.name
+  ORDER BY lower(parties.name), parties.id_party;
 `
 
 func (p *WatcherRepository) GetWatcherPartiesWithoutMovieByTMDBID(ctx context.Context, logger *slog.Logger, idMember int, tmdbID int, assignFn func(int, string, int)) error {

@@ -3,6 +3,7 @@ package store_test
 import (
 	"context"
 	"errors"
+	"fmt"
 	"log/slog"
 	"slices"
 	"testing"
@@ -174,6 +175,69 @@ func TestGetWatcherPartiesWithoutMovie(t *testing.T) {
 		want := map[string]int{"only the movie": 1, "the movie and others": 3, "two others": 2, "no movies": 0, "several members": 3}
 		testhelpers.Equals(t, want, byTMDBID(t, unsavedTMDBID))
 	})
+}
+
+// TestPartiesToAddMovieAreOrderedByName checks that the order is the same for a movie ID as for a TMDB ID.
+func TestPartiesToAddMovieAreOrderedByName(t *testing.T) {
+	t.Parallel()
+
+	ctx := context.Background()
+	connPool := testhelpers.SetupConnPool(ctx, t, baseSchemaName+"_parties_order_schema")
+	partyRepo := store.NewPartyRepository(connPool)
+	watcherRepo := store.NewWatcherRepository(connPool)
+
+	const tmdbID = 100
+	idMovie, err := store.NewMoviesRepository(connPool).CreateMovie(ctx, store.CreateMovieParams{Title: "Ronin", TMDBID: tmdbID})
+	testhelpers.Ok(t, err, "failed to create movie")
+	idWatcher := seedProfile(ctx, t, connPool)
+
+	type party struct {
+		id   int
+		name string
+	}
+	// createParties returns the parties in the order in which the queries should list them.
+	createParties := func(shortIDPrefix string) []party {
+		var created []party
+		for i, name := range []string{"delta", "Bravo", "Charlie", "bravo", "alpha", "Bravo"} {
+			id, err := partyRepo.CreateParty(ctx, idWatcher, name, fmt.Sprintf("%s%d", shortIDPrefix, i))
+			testhelpers.Ok(t, err, "failed to create party")
+			created = append(created, party{id, name})
+		}
+		return []party{created[4], created[1], created[3], created[5], created[2], created[0]}
+	}
+	with, without := createParties("with"), createParties("none")
+	// Not in the wanted order, so that the rows of party_movies are not in it either.
+	for _, p := range slices.Backward(with) {
+		testhelpers.Ok(t, partyRepo.AddMovieToParties(ctx, []int{p.id}, idMovie, idWatcher), "failed to add movie")
+	}
+
+	var got []party
+	add := func(id int, name string) { got = append(got, party{id, name}) }
+	addWithCount := func(id int, name string, _ int) { add(id, name) }
+	tests := map[string]struct {
+		query func() error
+		want  []party
+	}{
+		"with the movie, by movie ID": {func() error {
+			return watcherRepo.GetWatcherPartiesWithMovie(ctx, slog.Default(), idWatcher, idMovie, add)
+		}, with},
+		"with the movie, by TMDB ID": {func() error {
+			return watcherRepo.GetWatcherPartiesWithMovieByTMDBID(ctx, slog.Default(), idWatcher, tmdbID, add)
+		}, with},
+		"without the movie, by movie ID": {func() error {
+			return watcherRepo.GetWatcherPartiesWithoutMovie(ctx, slog.Default(), idWatcher, idMovie, addWithCount)
+		}, without},
+		"without the movie, by TMDB ID": {func() error {
+			return watcherRepo.GetWatcherPartiesWithoutMovieByTMDBID(ctx, slog.Default(), idWatcher, tmdbID, addWithCount)
+		}, without},
+	}
+	for name, tc := range tests {
+		t.Run(name, func(t *testing.T) {
+			got = nil
+			testhelpers.Ok(t, tc.query(), "failed to get parties")
+			testhelpers.Equals(t, tc.want, got)
+		})
+	}
 }
 
 // Postgres reports an error that occurs while a query runs only after pgx has returned the rows.

@@ -4,7 +4,6 @@ import (
 	"fmt"
 	"net/http"
 	"regexp"
-	"slices"
 	"testing"
 
 	"github.com/jm96441n/movieswithfriends/partymgmt/store"
@@ -13,7 +12,8 @@ import (
 
 var modalPartyRegex = regexp.MustCompile(`text-break">([^<]*)</div>\s*<small class="text-muted"\s*>([^<]*)</small`)
 
-// TestAddMovieToPartyModal checks that the dialog lists the same parties from the search results as from the movie page.
+// TestAddMovieToPartyModal checks that the dialog lists the same parties in the same order from the search results as from the
+// movie page: first those that have the movie, then the others.
 func TestAddMovieToPartyModal(t *testing.T) {
 	t.Parallel()
 
@@ -45,7 +45,7 @@ func TestAddMovieToPartyModal(t *testing.T) {
 		}
 	}
 
-	saved := []string{"Empty: 0 movies", "Has It And Others: Already added", "Has Only It: Already added", "Movie Club: 2 movies"}
+	saved := []string{"Has It And Others: Already added", "Has Only It: Already added", "Empty: 0 movies", "Movie Club: 2 movies"}
 	tests := map[string]struct {
 		idWatcher int
 		path      string
@@ -66,7 +66,6 @@ func TestAddMovieToPartyModal(t *testing.T) {
 			for _, match := range modalPartyRegex.FindAllStringSubmatch(rec.Body.String(), -1) {
 				got = append(got, match[1]+": "+match[2])
 			}
-			slices.Sort(got)
 			testhelpers.Equals(t, tc.want, got)
 		})
 	}
