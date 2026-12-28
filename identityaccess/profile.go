@@ -157,7 +157,8 @@ func hashPassword(password string) ([]byte, error) {
 }
 
 // Update saves the edited profile and account. The profile must come from ProfileService.GetProfileByID, because changing
-// the email also links the invitations sent to the new one.
+// the email also links the invitations sent to the new one. If the request has the email that p was loaded with, the stored
+// email stays, even if it has changed since. Afterwards p has the stored email.
 func (p *Profile) Update(ctx context.Context, logger *slog.Logger, req ProfileUpdateReq) error {
 	ctx, span, _ := metrics.SpanFromContext(ctx, "profile.Update")
 	defer span.End()
@@ -179,9 +180,12 @@ func (p *Profile) Update(ctx context.Context, logger *slog.Logger, req ProfileUp
 		LastName:  req.LastName,
 	}
 
-	updateAccountAttrs := store.AccountUpdateAttrs{
-		ID:    p.Account.ID,
-		Email: req.Email,
+	updateAccountAttrs := store.AccountUpdateAttrs{ID: p.Account.ID}
+
+	var onUpdated store.ProfileTxnFunc
+	if req.Email != p.Account.Email {
+		updateAccountAttrs.Email = req.Email
+		onUpdated = linkInvitations(p.invitations, req.Email)
 	}
 
 	if req.NewPassword != "" {
@@ -194,12 +198,7 @@ func (p *Profile) Update(ctx context.Context, logger *slog.Logger, req ProfileUp
 		updateAccountAttrs.Password = pw
 	}
 
-	var onUpdated store.ProfileTxnFunc
-	if req.Email != p.Account.Email {
-		onUpdated = linkInvitations(p.invitations, req.Email)
-	}
-
-	sessionVersion, err := p.db.UpdateProfile(ctx, updateAccountAttrs, updateProfileAttrs, onUpdated)
+	updated, err := p.db.UpdateProfile(ctx, updateAccountAttrs, updateProfileAttrs, onUpdated)
 	if err != nil {
 		if errors.Is(err, store.ErrDuplicateEmailAddress) {
 			logger.DebugContext(ctx, "email exists for another account")
@@ -211,8 +210,8 @@ func (p *Profile) Update(ctx context.Context, logger *slog.Logger, req ProfileUp
 
 	p.FirstName = req.FirstName
 	p.LastName = req.LastName
-	p.Account.Email = req.Email
-	p.Account.SessionVersion = sessionVersion
+	p.Account.Email = updated.Email
+	p.Account.SessionVersion = updated.SessionVersion
 
 	logger.InfoContext(ctx, "updated profile")
 

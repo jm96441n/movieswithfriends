@@ -263,6 +263,8 @@ func (p *ProfileRepository) DeleteExpiredRevocations(ctx context.Context, now ti
 	return err
 }
 
+// AccountUpdateAttrs has the new values of an account. An empty Email or Password keeps the stored one, so that a save that
+// does not change it cannot undo a change that was saved in the meantime.
 type AccountUpdateAttrs struct {
 	ID       int
 	Email    string
@@ -285,41 +287,64 @@ func (a ProfileUpdateAttrs) LogValue() slog.Value {
 	return slog.GroupValue(slog.Int("profileID", a.ID))
 }
 
-// UpdateProfile updates the account and profile and returns the account's session version, which increases when the
-// password is updated. The database only accepts a normalized email. If onUpdated is set and fails, neither is updated.
-func (p *ProfileRepository) UpdateProfile(ctx context.Context, accountAttrs AccountUpdateAttrs, profileAttrs ProfileUpdateAttrs, onUpdated ProfileTxnFunc) (int, error) {
+// UpdateProfileResult has the stored values of the account after an update.
+type UpdateProfileResult struct {
+	Email          string
+	SessionVersion int
+}
+
+// LogValue implements slog.LogValuer so that logging the result never exposes the email.
+func (r UpdateProfileResult) LogValue() slog.Value {
+	return slog.GroupValue(slog.Int("sessionVersion", r.SessionVersion))
+}
+
+const getUpdatedAccountQuery = `select email, session_version from accounts where id_account = $1`
+
+// UpdateProfile updates the account and profile. The account's session version increases when the password is updated. The
+// database only accepts a normalized email. If onUpdated is set and fails, neither is updated.
+func (p *ProfileRepository) UpdateProfile(ctx context.Context, accountAttrs AccountUpdateAttrs, profileAttrs ProfileUpdateAttrs, onUpdated ProfileTxnFunc) (UpdateProfileResult, error) {
 	ctx, span, _ := metrics.SpanFromContext(ctx, "profileRepository.UpdateProfile")
 	defer span.End()
 	txn, err := p.db.BeginTx(ctx, pgx.TxOptions{IsoLevel: pgx.ReadCommitted})
 	if err != nil {
-		return 0, err
+		return UpdateProfileResult{}, err
 	}
 
 	defer txn.Rollback(ctx)
 
-	sessionVersion, err := updateAccount(ctx, txn, accountAttrs)
+	err = updateAccount(ctx, txn, accountAttrs)
 	if err != nil {
-		return 0, err
+		return UpdateProfileResult{}, err
 	}
 
 	err = updateProfile(ctx, txn, profileAttrs)
 	if err != nil {
-		return 0, err
+		return UpdateProfileResult{}, err
+	}
+
+	// Every update locks the profile until it commits, so this reads what the updates that commit before this one stored.
+	res := UpdateProfileResult{}
+	err = txn.QueryRow(ctx, getUpdatedAccountQuery, accountAttrs.ID).Scan(&res.Email, &res.SessionVersion)
+	if err != nil {
+		if errors.Is(err, pgx.ErrNoRows) {
+			return UpdateProfileResult{}, ErrNoRecord
+		}
+		return UpdateProfileResult{}, err
 	}
 
 	if onUpdated != nil {
 		err = onUpdated(ctx, txn, profileAttrs.ID)
 		if err != nil {
-			return 0, err
+			return UpdateProfileResult{}, err
 		}
 	}
 
 	err = txn.Commit(ctx)
 	if err != nil {
-		return 0, err
+		return UpdateProfileResult{}, err
 	}
 
-	return sessionVersion, nil
+	return res, nil
 }
 
 // isEmailTakenQuery returns no row if the account does not exist.
@@ -328,48 +353,47 @@ const isEmailTakenQuery = `
   from accounts
   where id_account = $2`
 
-const updateAccountQuery = `update accounts set email = $1 where id_account = $2 returning session_version`
+const updatePasswordQuery = `update accounts set password = $1, session_version = session_version + 1 where id_account = $2`
 
-const updateAccountAndPasswordQuery = `
-  update accounts
-  set email = $1, password = $2, session_version = session_version + 1
-  where id_account = $3
-  returning session_version`
-
-// updateAccount returns the account's session version after the update.
-func updateAccount(ctx context.Context, txn pgx.Tx, attrs AccountUpdateAttrs) (int, error) {
+// updateAccount only writes the attributes that are set.
+func updateAccount(ctx context.Context, txn pgx.Tx, attrs AccountUpdateAttrs) error {
 	ctx, span, _ := metrics.SpanFromContext(ctx, "profileRepository.updateAccount")
 	defer span.End()
 
+	if attrs.Email != "" {
+		err := updateEmail(ctx, txn, attrs.ID, attrs.Email)
+		if err != nil {
+			return err
+		}
+	}
+
+	if len(attrs.Password) > 0 {
+		_, err := txn.Exec(ctx, updatePasswordQuery, attrs.Password, attrs.ID)
+		if err != nil {
+			return err
+		}
+	}
+
+	return nil
+}
+
+func updateEmail(ctx context.Context, txn pgx.Tx, idAccount int, email string) error {
 	// The unique constraint would also reject a taken email, but the violation writes the email to the Postgres log. That
 	// can still happen, but only when another transaction takes the email at the same time.
 	var taken bool
-	err := txn.QueryRow(ctx, isEmailTakenQuery, attrs.Email, attrs.ID).Scan(&taken)
+	err := txn.QueryRow(ctx, isEmailTakenQuery, email, idAccount).Scan(&taken)
 	if err != nil {
 		if errors.Is(err, pgx.ErrNoRows) {
-			return 0, ErrNoRecord
+			return ErrNoRecord
 		}
-		return 0, err
+		return err
 	}
 	if taken {
-		return 0, ErrDuplicateEmailAddress
+		return ErrDuplicateEmailAddress
 	}
 
-	query, args := updateAccountQuery, []any{attrs.Email, attrs.ID}
-	if len(attrs.Password) > 0 {
-		query, args = updateAccountAndPasswordQuery, []any{attrs.Email, attrs.Password, attrs.ID}
-	}
-
-	var sessionVersion int
-	err = txn.QueryRow(ctx, query, args...).Scan(&sessionVersion)
-	if err != nil {
-		if errors.Is(err, pgx.ErrNoRows) {
-			return 0, ErrNoRecord
-		}
-		return 0, handleUniqueConstraintForEmail(err)
-	}
-
-	return sessionVersion, nil
+	_, err = txn.Exec(ctx, `update accounts set email = $1 where id_account = $2`, email, idAccount)
+	return handleUniqueConstraintForEmail(err)
 }
 
 func handleUniqueConstraintForEmail(err error) error {

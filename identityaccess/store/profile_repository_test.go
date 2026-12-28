@@ -281,6 +281,35 @@ func TestUpdateProfile(t *testing.T) {
 				SessionVersion:  2,
 			},
 		},
+		"updateKeepsEmailAndPassword": {
+			profileUpdateAttrs: store.ProfileUpdateAttrs{
+				FirstName: newFirstName,
+				LastName:  newLastName,
+			},
+			want: store.GetProfileResult{
+				FirstName:       newFirstName,
+				LastName:        newLastName,
+				AccountEmail:    originalEmail,
+				AccountPassword: originalPassword,
+				SessionVersion:  1,
+			},
+		},
+		"updateKeepsEmailWithPasswordChange": {
+			accountUpdateAttrs: store.AccountUpdateAttrs{
+				Password: newPassword,
+			},
+			profileUpdateAttrs: store.ProfileUpdateAttrs{
+				FirstName: newFirstName,
+				LastName:  newLastName,
+			},
+			want: store.GetProfileResult{
+				FirstName:       newFirstName,
+				LastName:        newLastName,
+				AccountEmail:    originalEmail,
+				AccountPassword: newPassword,
+				SessionVersion:  2,
+			},
+		},
 		"updateFailsWithoutPasswordDupeEmail": {
 			expectedErr: store.ErrDuplicateEmailAddress,
 			accountUpdateAttrs: store.AccountUpdateAttrs{
@@ -339,7 +368,7 @@ func TestUpdateProfile(t *testing.T) {
 
 			repo := store.NewProfileRepository(connPool)
 
-			sessionVersion, err := repo.UpdateProfile(ctx, testCase.accountUpdateAttrs, testCase.profileUpdateAttrs, nil)
+			updated, err := repo.UpdateProfile(ctx, testCase.accountUpdateAttrs, testCase.profileUpdateAttrs, nil)
 			testhelpers.Assert(tt, errors.Is(err, testCase.expectedErr), "expected %v error, got %v", testCase.expectedErr, err)
 
 			got, err := repo.GetProfileByID(ctx, existingProfileID)
@@ -347,7 +376,7 @@ func TestUpdateProfile(t *testing.T) {
 
 			testhelpers.Assert(tt, got.SessionVersion == testCase.want.SessionVersion, "expected session version %v, got %v", testCase.want.SessionVersion, got.SessionVersion)
 			if testCase.expectedErr == nil {
-				testhelpers.Assert(tt, sessionVersion == got.SessionVersion, "expected the update to return session version %v, got %v", got.SessionVersion, sessionVersion)
+				testhelpers.Equals(tt, store.UpdateProfileResult{Email: got.AccountEmail, SessionVersion: got.SessionVersion}, updated)
 			}
 
 			testhelpers.Assert(tt, got.FirstName == testCase.want.FirstName, "expected %v, got %v", testCase.want.FirstName, got.FirstName)
@@ -410,7 +439,7 @@ func TestUpdateProfile_MissingAccount(t *testing.T) {
 	repo := store.NewProfileRepository(connPool)
 	idProfile, idAccount, _ := seedProfile(ctx, t, connPool, "Jane", "Doe", "jane@example.com", []byte("password"))
 
-	for name, email := range map[string]string{"free email": "new@example.com", "taken email": "jane@example.com"} {
+	for name, email := range map[string]string{"free email": "new@example.com", "taken email": "jane@example.com", "no email": ""} {
 		t.Run(name, func(t *testing.T) {
 			t.Parallel()
 

@@ -30,6 +30,7 @@ func TestLogValueOmitsPersonalData(t *testing.T) {
 	result := store.GetProfileResult{ID: 5, FirstName: "Jane", LastName: "Doe", AccountID: 7, AccountEmail: "jane@example.com", AccountPassword: []byte(hash)}
 	accountAttrs := store.AccountUpdateAttrs{ID: 7, Email: "jane@example.com", Password: []byte(hash)}
 	profileAttrs := store.ProfileUpdateAttrs{ID: 5, FirstName: "Jane", LastName: "Doe"}
+	updated := store.UpdateProfileResult{Email: "jane@example.com", SessionVersion: 3}
 
 	secrets := []string{
 		"Jane", "Doe", "jane@example.com", "signup-secret", "current-secret", "new-secret", "confirm-secret",
@@ -48,6 +49,7 @@ func TestLogValueOmitsPersonalData(t *testing.T) {
 		"stored profile":       {result, &result, (*store.GetProfileResult)(nil), []string{"profileID=5", "accountID=7"}},
 		"account update attrs": {accountAttrs, &accountAttrs, (*store.AccountUpdateAttrs)(nil), []string{"accountID=7"}},
 		"profile update attrs": {profileAttrs, &profileAttrs, (*store.ProfileUpdateAttrs)(nil), []string{"profileID=5"}},
+		"updated profile":      {updated, &updated, (*store.UpdateProfileResult)(nil), []string{"sessionVersion=3"}},
 	}
 
 	handlers := map[string]func(buf *bytes.Buffer) slog.Handler{
