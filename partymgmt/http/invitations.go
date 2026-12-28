@@ -26,7 +26,7 @@ func (h *Handlers) createInvite(w http.ResponseWriter, r *http.Request, party pa
 		PartyID:   partyID,
 		ShowModal: true,
 	}
-	err := h.invitationsService.CreateInvite(ctx, h.watcherService, partyID, email)
+	err := h.invitationsService.CreateInvite(ctx, partyID, email)
 	switch {
 	case errors.Is(err, identityaccess.ErrEmailTooLong):
 		templateData.Email = email

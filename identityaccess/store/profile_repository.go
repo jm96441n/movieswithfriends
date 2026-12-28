@@ -146,7 +146,7 @@ type CreateProfileResult struct {
 	SessionVersion int
 }
 
-// ProfileTxnFunc runs in the transaction that creates or updates a profile.
+// ProfileTxnFunc runs in the read committed transaction that creates or updates a profile.
 type ProfileTxnFunc func(ctx context.Context, txn pgx.Tx, idProfile int) error
 
 // CreateProfile creates an account with its profile. The database only accepts a normalized email. If onCreated is
@@ -154,7 +154,7 @@ type ProfileTxnFunc func(ctx context.Context, txn pgx.Tx, idProfile int) error
 func (p *ProfileRepository) CreateProfile(ctx context.Context, email, firstName, lastName string, password []byte, onCreated ProfileTxnFunc) (CreateProfileResult, error) {
 	ctx, span, _ := metrics.SpanFromContext(ctx, "profileRepository.CreateProfile")
 	defer span.End()
-	txn, err := p.db.BeginTx(ctx, pgx.TxOptions{})
+	txn, err := p.db.BeginTx(ctx, pgx.TxOptions{IsoLevel: pgx.ReadCommitted})
 	if err != nil {
 		return CreateProfileResult{}, err
 	}
@@ -282,7 +282,7 @@ func (a ProfileUpdateAttrs) LogValue() slog.Value {
 func (p *ProfileRepository) UpdateProfile(ctx context.Context, accountAttrs AccountUpdateAttrs, profileAttrs ProfileUpdateAttrs, onUpdated ProfileTxnFunc) (int, error) {
 	ctx, span, _ := metrics.SpanFromContext(ctx, "profileRepository.UpdateProfile")
 	defer span.End()
-	txn, err := p.db.BeginTx(ctx, pgx.TxOptions{})
+	txn, err := p.db.BeginTx(ctx, pgx.TxOptions{IsoLevel: pgx.ReadCommitted})
 	if err != nil {
 		return 0, err
 	}

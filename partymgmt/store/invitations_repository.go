@@ -2,6 +2,7 @@ package store
 
 import (
 	"context"
+	"fmt"
 	"time"
 
 	"github.com/jackc/pgx/v5"
@@ -52,22 +53,58 @@ func (i InvitationsRepository) GetInvitationsForParty(ctx context.Context, idPar
 	return nil
 }
 
-const createInviteQuery = `
-INSERT INTO invitations (id_party, email) VALUES ($1, $2)
-`
+// invitedEmailLockClass is the first key of the advisory locks on invited emails. It keeps them apart from other advisory
+// locks with two keys. Those with a single key, like goose's, never conflict with them.
+const invitedEmailLockClass = 1
 
-func (i InvitationsRepository) CreateInviteWatcherDoesNotExist(ctx context.Context, idParty int, email string) error {
-	_, err := i.db.Exec(ctx, createInviteQuery, idParty, email)
-	return err
+const lockInvitedEmailQuery = `SELECT pg_advisory_xact_lock($1::int, hashtext($2::text))`
+
+// lockInvitedEmail makes inviting the email and linking its invitations wait for each other until the transaction ends.
+// Without it, an invitation could miss the account that is getting the email, while that account misses the invitation.
+// It has to be a statement of its own in a read committed transaction, so that the next one sees what the previous holder
+// of the lock committed. Emails with the same hash only wait for each other needlessly.
+func lockInvitedEmail(ctx context.Context, txn pgx.Tx, email string) error {
+	ctx, span, _ := metrics.SpanFromContext(ctx, "InvitationsRepository.lockInvitedEmail")
+	defer span.End()
+	_, err := txn.Exec(ctx, lockInvitedEmailQuery, invitedEmailLockClass, email)
+	if err != nil {
+		return fmt.Errorf("failed to lock the invited email: %w", err)
+	}
+	return nil
 }
 
-const createInviteForWatcherQuery = `  
-INSERT INTO invitations (id_party, id_profile, email) VALUES ($1, $2, $3)
-`
+const createInviteQuery = `
+  INSERT INTO invitations (id_party, email, id_profile)
+  VALUES ($1, $2::text, (
+    SELECT profiles.id_profile
+    FROM profiles
+    JOIN accounts ON accounts.id_account = profiles.id_account
+    WHERE accounts.email = $2::text
+  ))`
 
-func (i InvitationsRepository) CreateInviteForWatcher(ctx context.Context, idParty, idWatcher int, email string) error {
-	_, err := i.db.Exec(ctx, createInviteForWatcherQuery, idParty, idWatcher, email)
-	return err
+// CreateInvite invites the email to the party. The invitation belongs to the profile that has the email or, if there is
+// none, to no profile until LinkInvitations assigns it. The email has to be normalized, which is how accounts store it.
+func (i InvitationsRepository) CreateInvite(ctx context.Context, idParty int, email string) error {
+	ctx, span, _ := metrics.SpanFromContext(ctx, "InvitationsRepository.CreateInvite")
+	defer span.End()
+	txn, err := i.db.BeginTx(ctx, pgx.TxOptions{IsoLevel: pgx.ReadCommitted})
+	if err != nil {
+		return err
+	}
+
+	defer txn.Rollback(ctx)
+
+	err = lockInvitedEmail(ctx, txn, email)
+	if err != nil {
+		return err
+	}
+
+	_, err = txn.Exec(ctx, createInviteQuery, idParty, email)
+	if err != nil {
+		return err
+	}
+
+	return txn.Commit(ctx)
 }
 
 const linkInvitationsQuery = `
@@ -81,10 +118,15 @@ const linkInvitationsQuery = `
 
 // LinkInvitations assigns the invitations sent to the email before it had an account to the profile, except those for
 // parties the profile is already in. Invitations store normalized emails, so the email has to be normalized too. It runs in
-// the transaction that gives the profile the email.
+// the transaction that gives the profile the email, which has to be read committed.
 func (i InvitationsRepository) LinkInvitations(ctx context.Context, txn pgx.Tx, idProfile int, email string) error {
 	ctx, span, _ := metrics.SpanFromContext(ctx, "InvitationsRepository.LinkInvitations")
 	defer span.End()
-	_, err := txn.Exec(ctx, linkInvitationsQuery, idProfile, email)
+	err := lockInvitedEmail(ctx, txn, email)
+	if err != nil {
+		return err
+	}
+
+	_, err = txn.Exec(ctx, linkInvitationsQuery, idProfile, email)
 	return err
 }

@@ -64,7 +64,7 @@ func TestSignUpHandler_PendingInvitations(t *testing.T) {
 		idParty, err := partyRepo.CreateParty(ctx, idOwner, shortID, shortID)
 		testhelpers.Ok(t, err, "failed to create party")
 		for _, email := range emails {
-			testhelpers.Ok(t, invitationsSvc.CreateInvite(ctx, watcherSvc, idParty, email), "failed to invite")
+			testhelpers.Ok(t, invitationsSvc.CreateInvite(ctx, idParty, email), "failed to invite")
 		}
 	}
 

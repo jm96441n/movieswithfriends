@@ -507,7 +507,7 @@ func TestProfileEditHandler_PendingInvitations(t *testing.T) {
 	testhelpers.Ok(t, err, "failed to create party")
 	testhelpers.Ok(t, partyRepo.CreatePartyMember(ctx, idProfile, idJoined), "failed to join party")
 	for _, id := range []int{idParty, idParty, idJoined} {
-		testhelpers.Ok(t, invitationsSvc.CreateInvite(ctx, watcherSvc, id, "Janet@Example.com"), "failed to invite")
+		testhelpers.Ok(t, invitationsSvc.CreateInvite(ctx, id, "Janet@Example.com"), "failed to invite")
 	}
 
 	getInvited := func() []partymgmt.Party {
@@ -833,7 +833,6 @@ func TestProfileShowHandler_Parties(t *testing.T) {
 	env := newProfileEditEnv(t, "identityaccess_http_profile_parties_schema")
 	handlers := env.newHandlers(t, slog.New(slog.DiscardHandler))
 	partyRepo := partymgmtstore.NewPartyRepository(env.connPool)
-	invitationsRepo := partymgmtstore.NewInvitationsRepository(env.connPool)
 	host := env.createProfile(t, "host@example.com")
 
 	const (
@@ -862,7 +861,7 @@ func TestProfileShowHandler_Parties(t *testing.T) {
 		if tc.invited {
 			idParty, err := partyRepo.CreateParty(ctx, host.ID, "Host Party", fmt.Sprintf("host%d", i))
 			testhelpers.Ok(t, err, "failed to create party")
-			testhelpers.Ok(t, invitationsRepo.CreateInviteForWatcher(ctx, idParty, profile.ID, email), "failed to invite")
+			testhelpers.InsertInvitation(ctx, t, env.connPool, idParty, &profile.ID, email)
 		}
 
 		t.Run(name, func(t *testing.T) {

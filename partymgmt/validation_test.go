@@ -40,9 +40,8 @@ func TestInvitationsService_CreateInvite_EmailTooLong(t *testing.T) {
 	t.Parallel()
 
 	svc := partymgmt.NewInvitationsService(store.NewInvitationsRepository(nil))
-	watchers := partymgmt.NewWatcherService(store.NewWatcherRepository(nil))
 	email := strings.Repeat("a", identityaccess.MaxEmailLength+1)
-	if err := svc.CreateInvite(t.Context(), watchers, 1, email); !errors.Is(err, identityaccess.ErrEmailTooLong) {
+	if err := svc.CreateInvite(t.Context(), 1, email); !errors.Is(err, identityaccess.ErrEmailTooLong) {
 		t.Errorf("expected %v, got %v", identityaccess.ErrEmailTooLong, err)
 	}
 }

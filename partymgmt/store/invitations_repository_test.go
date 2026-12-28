@@ -2,9 +2,11 @@ package store_test
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"os"
 	"testing"
+	"time"
 
 	"github.com/jackc/pgx/v5/pgxpool"
 	"github.com/jm96441n/movieswithfriends/partymgmt/store"
@@ -29,13 +31,13 @@ func TestLinkInvitations(t *testing.T) {
 	testhelpers.Ok(t, partyRepo.CreatePartyMember(ctx, idOther, idParty), "failed to add other member")
 
 	linked := []int{
-		seedInvitation(ctx, t, connPool, idParty, nil, "ingrid@example.com"),
-		seedInvitation(ctx, t, connPool, idParty, nil, "ingrid@example.com"),
-		seedInvitation(ctx, t, connPool, idOtherParty, nil, "ingrid@example.com"),
+		testhelpers.InsertInvitation(ctx, t, connPool, idParty, nil, "ingrid@example.com"),
+		testhelpers.InsertInvitation(ctx, t, connPool, idParty, nil, "ingrid@example.com"),
+		testhelpers.InsertInvitation(ctx, t, connPool, idOtherParty, nil, "ingrid@example.com"),
 	}
-	unlinked := seedInvitation(ctx, t, connPool, idParty, nil, "not-ingrid@example.com")
-	alreadyJoined := seedInvitation(ctx, t, connPool, idJoinedParty, nil, "ingrid@example.com")
-	taken := seedInvitation(ctx, t, connPool, idParty, &idOther, "ingrid@example.com")
+	unlinked := testhelpers.InsertInvitation(ctx, t, connPool, idParty, nil, "not-ingrid@example.com")
+	alreadyJoined := testhelpers.InsertInvitation(ctx, t, connPool, idJoinedParty, nil, "ingrid@example.com")
+	taken := testhelpers.InsertInvitation(ctx, t, connPool, idParty, &idOther, "ingrid@example.com")
 
 	txn, err := connPool.Begin(ctx)
 	testhelpers.Ok(t, err, "failed to begin transaction")
@@ -56,32 +58,93 @@ func TestLinkInvitations(t *testing.T) {
 	assertInvitationProfile(ctx, t, connPool, taken, &idOther)
 }
 
-func TestGetWatcherByEmail(t *testing.T) {
+func TestCreateInvite(t *testing.T) {
 	t.Parallel()
 
 	ctx := context.Background()
-	connPool := testhelpers.SetupConnPool(ctx, t, fmt.Sprintf("%s_get_watcher_by_email_schema", baseSchemaName))
-	t.Cleanup(connPool.Close)
+	connPool := testhelpers.SetupConnPool(ctx, t, fmt.Sprintf("%s_create_invite_schema", baseSchemaName))
 
+	idParty := seedParty(ctx, t, connPool, "party", "party1")
 	idIngrid := seedProfileWithEmail(ctx, t, connPool, "ingrid@example.com")
 	seedProfileWithEmail(ctx, t, connPool, "not-ingrid@example.com")
 
 	tests := map[string]struct {
-		email   string
-		want    int
-		wantErr error
+		email string
+		want  *int
 	}{
-		"registered": {email: "ingrid@example.com", want: idIngrid},
-		"unknown":    {email: "sam@example.com", wantErr: store.ErrNoRecord},
+		"registered": {email: "ingrid@example.com", want: &idIngrid},
+		"unknown":    {email: "sam@example.com"},
 	}
 	for name, tc := range tests {
 		t.Run(name, func(t *testing.T) {
-			var got int
-			err := store.NewWatcherRepository(connPool).GetWatcherByEmail(ctx, tc.email, func(id int) { got = id })
-			testhelpers.Equals(t, tc.wantErr, err)
-			testhelpers.Equals(t, tc.want, got)
+			err := store.NewInvitationsRepository(connPool).CreateInvite(ctx, idParty, tc.email)
+			testhelpers.Ok(t, err, "failed to invite")
+
+			var id int
+			err = connPool.QueryRow(ctx, "select id_invitation from invitations where id_party = $1 and email = $2", idParty, tc.email).Scan(&id)
+			testhelpers.Ok(t, err, "failed to get invitation")
+			assertInvitationProfile(ctx, t, connPool, id, tc.want)
 		})
 	}
+}
+
+func TestInvitedEmailLock(t *testing.T) {
+	t.Parallel()
+
+	ctx, cancel := context.WithTimeout(context.Background(), time.Minute)
+	t.Cleanup(cancel)
+	connPool := testhelpers.SetupConnPool(ctx, t, fmt.Sprintf("%s_invited_email_lock_schema", baseSchemaName))
+	repo := store.NewInvitationsRepository(connPool)
+
+	idParty := seedParty(ctx, t, connPool, "party", "party1")
+	idIngrid := seedProfile(ctx, t, connPool)
+	idSam := seedProfile(ctx, t, connPool)
+
+	link := func(ctx context.Context, idProfile int, email string) error {
+		txn, err := connPool.Begin(ctx)
+		if err != nil {
+			return err
+		}
+		defer txn.Rollback(context.WithoutCancel(ctx))
+		err = repo.LinkInvitations(ctx, txn, idProfile, email)
+		if err != nil {
+			return err
+		}
+		return txn.Commit(ctx)
+	}
+
+	// This holds the lock on ingrid's email during all subtests.
+	holder, err := connPool.Begin(ctx)
+	testhelpers.Ok(t, err, "failed to begin transaction")
+	defer holder.Rollback(ctx)
+	testhelpers.Ok(t, repo.LinkInvitations(ctx, holder, idIngrid, "ingrid@example.com"), "failed to link invitations")
+
+	waiting := map[string]func(ctx context.Context) error{
+		"inviting": func(ctx context.Context) error { return repo.CreateInvite(ctx, idParty, "ingrid@example.com") },
+		"linking":  func(ctx context.Context) error { return link(ctx, idSam, "ingrid@example.com") },
+	}
+	for name, wait := range waiting {
+		t.Run(name+" stops waiting when canceled", func(t *testing.T) {
+			waitCtx, cancelWait := context.WithCancel(ctx)
+			defer cancelWait()
+			done := make(chan error, 1)
+			go func() { done <- wait(waitCtx) }()
+			testhelpers.WaitForBlockedBy(ctx, t, connPool, holder.Conn().PgConn().PID())
+			cancelWait()
+
+			err := <-done
+			testhelpers.Assert(t, errors.Is(err, context.Canceled), "expected %v, got %v", context.Canceled, err)
+			var invitations int
+			testhelpers.Ok(t, connPool.QueryRow(ctx, "select count(*) from invitations where email = 'ingrid@example.com'").Scan(&invitations), "failed to count invitations")
+			testhelpers.Equals(t, 0, invitations)
+		})
+	}
+
+	// These would wait until the context times out if they needed the same lock.
+	t.Run("other emails do not wait", func(t *testing.T) {
+		testhelpers.Ok(t, repo.CreateInvite(ctx, idParty, "sam@example.com"), "failed to invite")
+		testhelpers.Ok(t, link(ctx, idSam, "sam@example.com"), "failed to link invitations")
+	})
 }
 
 func TestLinkInvitationsMigration(t *testing.T) {
@@ -100,12 +163,12 @@ func TestLinkInvitationsMigration(t *testing.T) {
 	idLower := seedProfileWithEmail(ctx, t, connPool, "ingrid@example.com")
 	testhelpers.Ok(t, store.NewPartyRepository(connPool).CreatePartyMember(ctx, idLower, idJoinedParty), "failed to add member")
 
-	exact := seedInvitation(ctx, t, connPool, idParty, nil, "ingrid@example.com")
-	repeated := seedInvitation(ctx, t, connPool, idParty, nil, "ingrid@example.com")
-	otherCase := seedInvitation(ctx, t, connPool, idParty, nil, "INGRID@example.com")
-	alreadyJoined := seedInvitation(ctx, t, connPool, idJoinedParty, nil, "ingrid@example.com")
-	unregistered := seedInvitation(ctx, t, connPool, idParty, nil, "sam@example.com")
-	alreadyLinked := seedInvitation(ctx, t, connPool, idParty, &idUpper, "ingrid@example.com")
+	exact := testhelpers.InsertInvitation(ctx, t, connPool, idParty, nil, "ingrid@example.com")
+	repeated := testhelpers.InsertInvitation(ctx, t, connPool, idParty, nil, "ingrid@example.com")
+	otherCase := testhelpers.InsertInvitation(ctx, t, connPool, idParty, nil, "INGRID@example.com")
+	alreadyJoined := testhelpers.InsertInvitation(ctx, t, connPool, idJoinedParty, nil, "ingrid@example.com")
+	unregistered := testhelpers.InsertInvitation(ctx, t, connPool, idParty, nil, "sam@example.com")
+	alreadyLinked := testhelpers.InsertInvitation(ctx, t, connPool, idParty, &idUpper, "ingrid@example.com")
 
 	// It already ran on the empty schema. The file has a single statement in each direction, and down only selects.
 	migration, err := os.ReadFile("../../migrations/migrations/20261227090000_link_invitations_to_existing_profiles.sql")
@@ -131,15 +194,6 @@ func seedProfileWithEmail(ctx context.Context, t *testing.T, conn *pgxpool.Pool,
 	_, err := conn.Exec(ctx, `with account as (insert into accounts (email, password) values ($1, 'hash') returning id_account)
 		update profiles set id_account = account.id_account from account where id_profile = $2`, email, id)
 	testhelpers.Ok(t, err, "failed to insert account")
-	return id
-}
-
-func seedInvitation(ctx context.Context, t *testing.T, conn *pgxpool.Pool, idParty int, idProfile *int, email string) int {
-	t.Helper()
-
-	var id int
-	err := conn.QueryRow(ctx, "insert into invitations (id_party, id_profile, email) values ($1, $2, $3) returning id_invitation", idParty, idProfile, email).Scan(&id)
-	testhelpers.Ok(t, err, "failed to insert invitation")
 	return id
 }
 

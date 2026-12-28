@@ -29,8 +29,7 @@ func TestMemberAndMovieCounts(t *testing.T) {
 	idSmall, err := repo.CreateParty(ctx, f.idOwner, "Small Club", "small1")
 	testhelpers.Ok(t, err, "failed to create party")
 	testhelpers.Ok(t, repo.AddMovieToParties(ctx, []int{idSmall}, f.idSelected, f.idOwner), "failed to add movie")
-	err = store.NewInvitationsRepository(connPool).CreateInviteForWatcher(ctx, idSmall, f.idInvited, "small@example.com")
-	testhelpers.Ok(t, err, "failed to create invitation")
+	testhelpers.InsertInvitation(ctx, t, connPool, idSmall, &f.idInvited, "small@example.com")
 
 	all := []string{"1 member", "1 movie", "2 members", "2 movies"}
 	tests := map[string]struct {

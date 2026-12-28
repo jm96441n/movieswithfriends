@@ -85,8 +85,7 @@ func TestDeclineInviteHandler(t *testing.T) {
 	partyRepo := store.NewPartyRepository(connPool)
 	idParty, err := partyRepo.CreateParty(ctx, idOwner, "Movie Club", "abcdef")
 	testhelpers.Ok(t, err, "failed to create party")
-	err = store.NewInvitationsRepository(connPool).CreateInviteForWatcher(ctx, idParty, idInvited, "ingrid@example.com")
-	testhelpers.Ok(t, err, "failed to create invitation")
+	testhelpers.InsertInvitation(ctx, t, connPool, idParty, &idInvited, "ingrid@example.com")
 
 	telemetry := &countingTelemetry{}
 
@@ -137,7 +136,6 @@ func TestAcceptInviteHandler(t *testing.T) {
 	t.Cleanup(connPool.Close)
 
 	partyRepo := store.NewPartyRepository(connPool)
-	invitationsRepo := store.NewInvitationsRepository(connPool)
 
 	type fixture struct {
 		idOwner, idWatcher, idParty int
@@ -158,8 +156,7 @@ func TestAcceptInviteHandler(t *testing.T) {
 	}
 	invite := func(t *testing.T, f fixture) {
 		t.Helper()
-		err := invitationsRepo.CreateInviteForWatcher(ctx, f.idParty, f.idWatcher, "ingrid@example.com")
-		testhelpers.Ok(t, err, "failed to create invitation")
+		testhelpers.InsertInvitation(ctx, t, connPool, f.idParty, &f.idWatcher, "ingrid@example.com")
 	}
 
 	type response struct {

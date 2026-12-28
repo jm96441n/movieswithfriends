@@ -472,8 +472,7 @@ func seedPartyFixture(ctx context.Context, t *testing.T, conn *pgxpool.Pool) par
 	}
 	_, err = conn.Exec(ctx, "update party_movies set watch_status = 'selected' where id_party = $1 and id_movie = $2", f.idParty, f.idSelected)
 	testhelpers.Ok(t, err, "failed to select movie")
-	err = store.NewInvitationsRepository(conn).CreateInviteForWatcher(ctx, f.idParty, f.idInvited, pendingEmail)
-	testhelpers.Ok(t, err, "failed to create invitation")
+	testhelpers.InsertInvitation(ctx, t, conn, f.idParty, &f.idInvited, pendingEmail)
 	return f
 }
 

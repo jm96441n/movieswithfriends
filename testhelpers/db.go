@@ -166,3 +166,33 @@ BEGIN
 END $$;`, schemaName))
 	Ok(t, err, "failed to truncate test db")
 }
+
+// InsertInvitation inserts an invitation without looking up who has the email, and returns its ID. idProfile is nil for an
+// invitation that belongs to no profile.
+func InsertInvitation(ctx context.Context, t *testing.T, conn *pgxpool.Pool, idParty int, idProfile *int, email string) int {
+	t.Helper()
+
+	var id int
+	err := conn.QueryRow(ctx, "insert into invitations (id_party, id_profile, email) values ($1, $2, $3) returning id_invitation", idParty, idProfile, email).Scan(&id)
+	Ok(t, err, "failed to insert invitation")
+	return id
+}
+
+// WaitForBlockedBy waits until a connection waits for a lock that the connection with the given process ID holds, and
+// returns the process ID of the waiting one. If none does in time, the test fails but goes on.
+func WaitForBlockedBy(ctx context.Context, t *testing.T, conn *pgxpool.Pool, holder uint32) uint32 {
+	t.Helper()
+
+	for deadline := time.Now().Add(10 * time.Second); time.Now().Before(deadline); time.Sleep(10 * time.Millisecond) {
+		var pids []int32
+		err := conn.QueryRow(ctx,
+			"select coalesce(array_agg(pid), '{}') from pg_stat_activity where $1::int = any(pg_blocking_pids(pid))", int32(holder),
+		).Scan(&pids)
+		Ok(t, err, "failed to get blocked connections")
+		if len(pids) > 0 {
+			return uint32(pids[0])
+		}
+	}
+	t.Errorf("expected a connection to wait for connection %d", holder)
+	return 0
+}

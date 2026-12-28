@@ -2,7 +2,6 @@ package partymgmt
 
 import (
 	"context"
-	"errors"
 	"time"
 	"unicode/utf8"
 
@@ -40,32 +39,12 @@ func (i InvitationsService) GetInvitationsForParty(ctx context.Context, idParty 
 
 // CreateInvite invites the email to the party, whether or not it has an account. It returns identityaccess.ErrEmailTooLong
 // for an email that no account can have, because such an invitation could never be accepted.
-func (i InvitationsService) CreateInvite(ctx context.Context, watcherService WatcherService, idParty int, email string) error {
+func (i InvitationsService) CreateInvite(ctx context.Context, idParty int, email string) error {
 	email = identityaccess.NormalizeEmail(email)
 	// Like Postgres, this counts characters rather than bytes.
 	if utf8.RuneCountInString(email) > identityaccess.MaxEmailLength {
 		return identityaccess.ErrEmailTooLong
 	}
 
-	watcher, err := watcherService.GetWatcherByEmail(ctx, email)
-
-	if err != nil && !errors.Is(err, ErrWatcherNotFound) {
-		return err
-	}
-
-	// watcher does not exist yet so create invite without the reference
-	if errors.Is(err, ErrWatcherNotFound) {
-		err = i.db.CreateInviteWatcherDoesNotExist(ctx, idParty, email)
-		if err != nil {
-			return err
-		}
-		return nil
-	}
-
-	// watcher exists so create invite with the reference
-	err = i.db.CreateInviteForWatcher(ctx, idParty, watcher.ID, email)
-	if err != nil {
-		return err
-	}
-	return nil
+	return i.db.CreateInvite(ctx, idParty, email)
 }

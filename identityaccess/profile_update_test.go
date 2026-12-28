@@ -278,10 +278,10 @@ func TestProfileUpdate_PendingInvitations(t *testing.T) {
 			idParty, err := partymgmtstore.NewPartyRepository(connPool).CreateParty(ctx, idOther, "party", "party1")
 			testhelpers.Ok(t, err, "failed to create party")
 			for _, invited := range []string{email, newEmail, takenEmail, "sam@example.com"} {
-				testhelpers.Ok(t, linker.CreateInviteWatcherDoesNotExist(ctx, idParty, invited), "failed to invite")
+				testhelpers.InsertInvitation(ctx, t, connPool, idParty, nil, invited)
 			}
-			testhelpers.Ok(t, linker.CreateInviteForWatcher(ctx, idParty, idProfile, "earlier@example.com"), "failed to invite")
-			testhelpers.Ok(t, linker.CreateInviteForWatcher(ctx, idParty, idOther, newEmail), "failed to invite the other profile")
+			testhelpers.InsertInvitation(ctx, t, connPool, idParty, &idProfile, "earlier@example.com")
+			testhelpers.InsertInvitation(ctx, t, connPool, idParty, &idOther, newEmail)
 
 			profile, err := svc.GetProfileByID(ctx, idProfile)
 			testhelpers.Ok(t, err, "failed to get profile")

@@ -3,7 +3,6 @@ package partymgmt
 import (
 	"context"
 	"errors"
-	"fmt"
 	"log/slog"
 
 	"github.com/jm96441n/movieswithfriends/metrics"
@@ -20,8 +19,6 @@ type Watcher struct {
 	db    *store.WatcherRepository
 }
 
-var ErrWatcherNotFound = errors.New("watcher not found")
-
 func NewWatcherService(db *store.WatcherRepository) WatcherService {
 	return WatcherService{db: db}
 }
@@ -31,24 +28,6 @@ func (s WatcherService) NewWatcher(ctx context.Context, memberID int) (Watcher, 
 		ID: memberID,
 		db: s.db,
 	}, nil
-}
-
-func (s WatcherService) GetWatcherByEmail(ctx context.Context, email string) (Watcher, error) {
-	ctx, span, _ := metrics.SpanFromContext(ctx, "WatcherService.GetWatcherByEmail")
-	defer span.End()
-	w := Watcher{db: s.db, Email: email}
-	err := s.db.GetWatcherByEmail(ctx, email, func(id int) {
-		w.ID = id
-	})
-	if err != nil {
-		if errors.Is(err, store.ErrNoRecord) {
-			return Watcher{}, fmt.Errorf("%w: %s", ErrWatcherNotFound, err)
-		}
-
-		return Watcher{}, err
-	}
-
-	return w, nil
 }
 
 func (s WatcherService) GetWatchHistory(ctx context.Context, logger *slog.Logger, memberID, offset int) ([]store.WatchedMoviesForWatcherResult, int, error) {
