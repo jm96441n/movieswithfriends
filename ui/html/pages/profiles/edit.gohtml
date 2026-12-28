@@ -106,7 +106,7 @@
                 <label for="newPassword" class="form-label">New Password</label>
                 <input
                   type="password"
-                  class="form-control password-field {{ isInvalidClass .HasNewPasswordError }}"
+                  class="form-control {{ isInvalidClass .HasNewPasswordError }}"
                   id="newPassword"
                   {{ fieldAria .HasNewPasswordError "newPasswordFeedback" "passwordRules" }}
                   name="newPassword"
@@ -124,7 +124,7 @@
                 >
                 <input
                   type="password"
-                  class="form-control password-field {{ isInvalidClass .HasPasswordMatchError }}"
+                  class="form-control {{ isInvalidClass .HasPasswordMatchError }}"
                   id="confirmPassword"
                   {{ fieldAria .HasPasswordMatchError "confirmPasswordFeedback" }}
                   name="confirmPassword"
@@ -142,7 +142,7 @@
                 >
                 <input
                   type="password"
-                  class="form-control password-field {{ isInvalidClass .HasPasswordError }}"
+                  class="form-control {{ isInvalidClass .HasPasswordError }}"
                   id="currentPassword"
                   {{ fieldAria .HasPasswordError "currentPasswordFeedback" "currentPasswordHelp" }}
                   name="currentPassword"

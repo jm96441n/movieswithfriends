@@ -1,7 +1,6 @@
 document.addEventListener('DOMContentLoaded', () => {
   addFormValidationEventListener()
   addEventListenerForPasswordVisibilityToggle()
-  addEventListenerForPasswordEditFields()
   addAddPartyModalAfterSwapListener()
   addListenerForMovieAddedToPartiesEvent()
   addHtmxErrorAlertListener()
@@ -169,43 +168,6 @@ function addEventListenerForPasswordVisibilityToggle() {
       password.type = 'password'
       icon.classList.remove('fa-eye-slash')
       icon.classList.add('fa-eye')
-    }
-  })
-}
-
-function addEventListenerForPasswordEditFields() {
-  const profileForm = document.getElementById('profileForm')
-
-  if (profileForm == null) {
-    return
-  }
-  profileForm.addEventListener('submit', function (e) {
-    e.preventDefault()
-
-    // Get all password fields
-    const passwordFields = document.querySelectorAll('.password-field')
-    const passwordValues = Array.from(passwordFields).map((field) =>
-      field.value.trim()
-    )
-
-    // Check if any password field has a value
-    const anyPasswordFilled = passwordValues.some((value) => value !== '')
-    // Check if all password fields have values
-    const allPasswordsFilled = passwordValues.every((value) => value !== '')
-
-    // Reset validation state
-    passwordFields.forEach((field) => {
-      field.classList.remove('is-invalid')
-    })
-
-    // If any password field is filled, all must be filled
-    if (anyPasswordFilled && !allPasswordsFilled) {
-      passwordFields.forEach((field) => {
-        if (!field.value.trim()) {
-          field.classList.add('is-invalid')
-        }
-      })
-      return
     }
   })
 }
