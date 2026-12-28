@@ -471,9 +471,10 @@ func newServer(ctx context.Context, telemetry metrics.TelemetryProvider) (*http.
 			otelhttp.WithTracerProvider(telemetry.TracerProvider()),
 			web.WithoutQueryInSpan(),
 		),
-		ErrorLog:     slog.NewLogLogger(logger.Handler(), slog.LevelError),
-		IdleTimeout:  time.Minute,
-		ReadTimeout:  readTimeout,
+		ErrorLog:    slog.NewLogLogger(logger.Handler(), slog.LevelError),
+		IdleTimeout: time.Minute,
+		ReadTimeout: readTimeout,
+		// The time limits in partymgmt/tmdb_client.go must stay well below this.
 		WriteTimeout: 10 * time.Second,
 	}
 

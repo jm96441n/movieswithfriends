@@ -16,9 +16,16 @@ import (
 	"github.com/jm96441n/movieswithfriends/partymgmt/store"
 )
 
-// trailerTimeout leaves time for one retry. It must stay well below the server's write timeout, because the retries of a
+// The limits on calls made during a user's request must stay well below the server's write timeout, because all retries of a
 // failing request take longer than that, and the user would get no response.
-const trailerTimeout = 3 * time.Second
+const (
+	// searchTimeout is short, because the user is waiting while typing. It leaves time for one retry.
+	searchTimeout = 3 * time.Second
+	// movieTimeout limits a whole GetMovie call, including the trailer. It leaves time for two retries.
+	movieTimeout = 5 * time.Second
+	// trailerTimeout leaves time for one retry, unless the movie request used up most of movieTimeout.
+	trailerTimeout = 3 * time.Second
+)
 
 type TMDBClient struct {
 	client     *retryablehttp.Client
@@ -84,12 +91,13 @@ func NewTMDBClient(ctx context.Context, baseURL, apiKey string, logger *slog.Log
 	return client, nil
 }
 
-// retryLogger keeps requests that the caller canceled, such as when the user leaves the page, from being logged as errors.
+// retryLogger keeps requests that were canceled, such as when the user leaves the page, or that ran out of time from being
+// logged as errors. The caller gets the error and decides how to log it.
 type retryLogger struct{ *slog.Logger }
 
 func (l retryLogger) Error(msg string, keysAndValues ...any) {
 	for _, value := range keysAndValues {
-		if err, ok := value.(error); ok && errors.Is(err, context.Canceled) {
+		if err, ok := value.(error); ok && (errors.Is(err, context.Canceled) || errors.Is(err, context.DeadlineExceeded)) {
 			l.Logger.Info(msg, keysAndValues...)
 			return
 		}
@@ -134,6 +142,9 @@ func (t *TMDBClient) fillCache(ctx context.Context) error {
 }
 
 func (t *TMDBClient) Search(ctx context.Context, term string, page int) (SearchResults, error) {
+	ctx, cancel := context.WithTimeout(ctx, searchTimeout)
+	defer cancel()
+
 	term = url.QueryEscape(term)
 	req, err := t.newRequest(ctx, http.MethodGet, fmt.Sprintf("%s/search/movie?query=%s&page=%d", t.baseURL, term, page))
 	if err != nil {
@@ -171,8 +182,11 @@ func (t *TMDBClient) GetMovie(ctx context.Context, id int) (*TMDBMovie, error) {
 	ctx, span, _ := metrics.SpanFromContext(ctx, "TMDBClient.GetMovie")
 	defer span.End()
 
+	requestCtx, cancel := context.WithTimeout(ctx, movieTimeout)
+	defer cancel()
+
 	result := &TMDBMovie{}
-	status, err := t.getJSON(ctx, fmt.Sprintf("%s/movie/%d?append_to_response=credits", t.baseURL, id), result)
+	status, err := t.getJSON(requestCtx, fmt.Sprintf("%s/movie/%d?append_to_response=credits", t.baseURL, id), result)
 	if status == http.StatusNotFound {
 		return nil, fmt.Errorf("%w: %w", ErrMovieDoesNotExist, err)
 	}
@@ -187,10 +201,11 @@ func (t *TMDBClient) GetMovie(ctx context.Context, id int) (*TMDBMovie, error) {
 	}
 
 	trailers := trailerResults{}
-	trailerCtx, cancel := context.WithTimeout(ctx, trailerTimeout)
-	defer cancel()
+	trailerCtx, cancelTrailer := context.WithTimeout(requestCtx, trailerTimeout)
+	defer cancelTrailer()
 	_, err = t.getJSON(trailerCtx, fmt.Sprintf("%s/movie/%d/videos", t.baseURL, id), &trailers)
 	if err != nil {
+		// Not requestCtx: running out of time costs the trailer, not the movie.
 		if ctx.Err() != nil {
 			return nil, err
 		}
