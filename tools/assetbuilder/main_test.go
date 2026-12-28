@@ -127,7 +127,8 @@ func TestBuild_MissingReference(t *testing.T) {
 	}
 }
 
-// The hashes are the integrity values published for the official CDN copies.
+// The htmx, Bootstrap and Popper hashes are the integrity values published for the official CDN copies. Google publishes
+// none for its fonts, so those were computed from the files that Google Fonts served: Inter v21 and Bebas Neue v16.
 func TestVendoredFilesMatchUpstream(t *testing.T) {
 	t.Parallel()
 
@@ -138,10 +139,19 @@ func TestVendoredFilesMatchUpstream(t *testing.T) {
 
 	_, built := readBuilt(t, outputDir)
 	for name, want := range map[string]string{
-		"vendor/bootstrap-5.3.2/css/bootstrap.min.css": "T3c6CoIi6uLrA9TneNEoa7RxnatzjcDSCmG1MXxSR1GAsXEV/Dwwykc2MPK8M2HN",
-		"vendor/bootstrap-5.3.2/js/bootstrap.min.js":   "BBtl+eGJRgqQAUMxJ7pMwbEyER4l1g+O15P+16Ep7Q9Q+zqX6gSbd85u4mG4QzX+",
-		"vendor/popper-2.11.8/js/popper.min.js":        "I7E8VVD/ismYTF4hNIPjVp/Zjvgyol6VFvRkX/vR+Vc4jQkC+hVqc2pM8ODewa9r",
-		"vendor/htmx-1.9.9/js/htmx.min.js":             "QFjmbokDn2DjBjq+fM+8LUIVrAgqcNW2s0PjAxHETgRn9l4fvX31ZxDxvwQnyMOX",
+		"vendor/bootstrap-5.3.2/css/bootstrap.min.css":              "T3c6CoIi6uLrA9TneNEoa7RxnatzjcDSCmG1MXxSR1GAsXEV/Dwwykc2MPK8M2HN",
+		"vendor/bootstrap-5.3.2/js/bootstrap.min.js":                "BBtl+eGJRgqQAUMxJ7pMwbEyER4l1g+O15P+16Ep7Q9Q+zqX6gSbd85u4mG4QzX+",
+		"vendor/popper-2.11.8/js/popper.min.js":                     "I7E8VVD/ismYTF4hNIPjVp/Zjvgyol6VFvRkX/vR+Vc4jQkC+hVqc2pM8ODewa9r",
+		"vendor/htmx-1.9.9/js/htmx.min.js":                          "QFjmbokDn2DjBjq+fM+8LUIVrAgqcNW2s0PjAxHETgRn9l4fvX31ZxDxvwQnyMOX",
+		"vendor/bebas-neue-v16/webfonts/bebas-neue-latin-ext.woff2": "pqwBU0I8wUN+D4PZCRXEwAGFn/huiiDPuy+SS6Zt8q4Po5u22lLdiBPsn8mh3gRO",
+		"vendor/bebas-neue-v16/webfonts/bebas-neue-latin.woff2":     "b+StwaTPUPkp+97VUH3MDtawSzG39Ss/6BXRtVgKu7rKIbxUlqzJHI0vzTX+Cu+U",
+		"vendor/inter-v21/webfonts/inter-cyrillic-ext.woff2":        "OXM/Xjb22K61h0wWkfNccrtEleo6VIqlK0hAf5SuNME1Tn2K9KUkeiLOGyvmyYxn",
+		"vendor/inter-v21/webfonts/inter-cyrillic.woff2":            "ey/S7WIG+x82fOFYHcAuqAfBcBjhqjTrfbxks087n3yDPozDhBlBc2h8Ebwsr+UN",
+		"vendor/inter-v21/webfonts/inter-greek-ext.woff2":           "f4SnQiALwZK5EeKi4zpm8cK5GumyO+DxT5uvg5bnNX4lcJxrRANwKQmMQ2NbyLkP",
+		"vendor/inter-v21/webfonts/inter-greek.woff2":               "5b61drjpUKWsdd2BbpJLfZDPl80GtgFYi/+Ht+qXooXEg3JPOqBeefUHjaLPyTzF",
+		"vendor/inter-v21/webfonts/inter-latin-ext.woff2":           "6r8u/M/F7GUyqe5a3AR9smDKjYYvJLTE7uGp3eyIEYH+qqGlzTdOaq1cXnP0xyx9",
+		"vendor/inter-v21/webfonts/inter-latin.woff2":               "Kk3FgfRrXbnPtj3Z8EbigYN9Oe1+Iy9XvQp9csaENKG8bFpMXfXjH49VB7rkRjCk",
+		"vendor/inter-v21/webfonts/inter-vietnamese.woff2":          "CFLG0T7qV1LKO+ZUUYWetdvKhKMHfB1EAA2I5RvuSRzKicBD+9DlwFhF8RpMo/AR",
 	} {
 		sum := sha512.Sum384([]byte(built(name)))
 		if got := base64.StdEncoding.EncodeToString(sum[:]); got != want {

@@ -167,8 +167,8 @@ func rewriteURLs(source []byte, relPath string, built map[string]string) ([]byte
 	return rewritten, nil
 }
 
-// minifySource minifies our own scripts and stylesheets. Vendored .min files and other types, such as fonts, are kept
-// as they are.
+// minifySource minifies scripts and stylesheets, vendored ones included. Files with .min in their name and other types,
+// such as fonts, are kept as they are.
 func minifySource(name string, source []byte) ([]byte, error) {
 	ext := filepath.Ext(name)
 	if strings.HasSuffix(strings.TrimSuffix(name, ext), ".min") {

@@ -154,7 +154,7 @@ import (
 - htmx for AJAX interactions (v1.9.9)
 - Bootstrap 5.3.2 for UI components
 - Event-driven architecture with custom events
-- Asset pipeline: custom Go tool for minification + fingerprinting; third-party files live in `ui/static/vendor/` as released upstream, and only their `url()` references are rewritten
+- Asset pipeline: custom Go tool for minification + fingerprinting; third-party files live in `ui/static/vendor/` as released upstream, except that the Google Fonts stylesheets point to local font files. The tool rewrites the relative `url()` references of every stylesheet, and minifies each `.js` and `.css` file without `.min` in its name, vendored ones such as `inter.css` included
 
 ### Configuration
 
