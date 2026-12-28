@@ -2,12 +2,7 @@
 {{ define "main" }}
   <!-- Movie Header -->
   <div id="movie-header">
-    <div
-      class="bg-dark text-white py-5"
-      hx-get="/movies/{{ .Movie.ID }}"
-      hx-trigger="changeCurrentParty from:body"
-      hx-target="#movie-header"
-    >
+    <div class="bg-dark text-white py-5">
       <div class="container">
         <div class="row align-items-center g-4">
           <!-- Movie Poster -->
