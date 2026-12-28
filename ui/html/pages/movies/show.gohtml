@@ -144,58 +144,64 @@
         <!--   </div> -->
       </div>
 
-      <!-- Sidebar -->
-      <div class="col-lg-4">
-        <!-- Movie Details -->
-        <div class="card border-0 shadow-sm mb-4">
-          <div class="card-body">
-            <h2 class="h4 mb-3">Details</h2>
-            <!-- <div class="d-flex justify-content-between mb-2"> -->
-            <!-- <span class="text-muted">Director</span> -->
-            <!-- <span>Director Name</span> -->
-            <!-- </div> -->
-            <!-- <div class="d-flex justify-content-between mb-2"> -->
-            <!-- <span class="text-muted">Writers</span> -->
-            <!-- <span>Writer Name</span> -->
-            <!-- </div> -->
-            {{ with .Movie.ReleaseDate }}
-              <div class="d-flex justify-content-between mb-2">
-                <span class="text-muted">Release Date</span>
-                <span>{{ formatStringDate . }}</span>
+      {{ if or .Movie.ReleaseDate .Movie.Runtime (gt .Movie.Budget 0) }}
+        <!-- Sidebar -->
+        <div class="col-lg-4">
+          <!-- Movie Details -->
+          <div class="card border-0 shadow-sm mb-4">
+            <div class="card-body">
+              <h2 class="h4 mb-3">Details</h2>
+              <div class="vstack gap-2">
+                <!-- <div class="d-flex justify-content-between"> -->
+                <!-- <span class="text-muted">Director</span> -->
+                <!-- <span>Director Name</span> -->
+                <!-- </div> -->
+                <!-- <div class="d-flex justify-content-between"> -->
+                <!-- <span class="text-muted">Writers</span> -->
+                <!-- <span>Writer Name</span> -->
+                <!-- </div> -->
+                {{ with .Movie.ReleaseDate }}
+                  <div class="d-flex justify-content-between">
+                    <span class="text-muted">Release Date</span>
+                    <span>{{ formatStringDate . }}</span>
+                  </div>
+                {{ end }}
+                {{ with .Movie.Runtime }}
+                  <div class="d-flex justify-content-between">
+                    <span class="text-muted">Runtime</span>
+                    <span>{{ timeToDuration . }}</span>
+                  </div>
+                {{ end }}
+                {{ if gt .Movie.Budget 0 }}
+                  <div class="d-flex justify-content-between">
+                    <span class="text-muted">Budget</span>
+                    <span>{{ formatBudget .Movie.Budget }}</span>
+                  </div>
+                {{ end }}
               </div>
-            {{ end }}
-            {{ with .Movie.Runtime }}
-              <div class="d-flex justify-content-between mb-2">
-                <span class="text-muted">Runtime</span>
-                <span>{{ timeToDuration . }}</span>
-              </div>
-            {{ end }}
-            <div class="d-flex justify-content-between">
-              <span class="text-muted">Budget</span>
-              <span>{{ formatBudget .Movie.Budget }}</span>
             </div>
           </div>
-        </div>
 
-        <!-- Ratings -->
-        <!-- <div class="card border-0 shadow-sm"> -->
-        <!--   <div class="card-body"> -->
-        <!--     <h2 class="h4 mb-3">Ratings</h2> -->
-        <!--     <div class="d-flex justify-content-between align-items-center mb-2"> -->
-        <!--       <span>IMDb</span> -->
-        <!--       <span class="badge bg-warning text-dark">8.5/10</span> -->
-        <!--     </div> -->
-        <!--     <div class="d-flex justify-content-between align-items-center mb-2"> -->
-        <!--       <span>Rotten Tomatoes</span> -->
-        <!--       <span class="badge bg-success">92%</span> -->
-        <!--     </div> -->
-        <!--     <div class="d-flex justify-content-between align-items-center"> -->
-        <!--       <span>Metacritic</span> -->
-        <!--       <span class="badge bg-primary">85/100</span> -->
-        <!--     </div> -->
-        <!--   </div> -->
-        <!-- </div> -->
-      </div>
+          <!-- Ratings -->
+          <!-- <div class="card border-0 shadow-sm"> -->
+          <!--   <div class="card-body"> -->
+          <!--     <h2 class="h4 mb-3">Ratings</h2> -->
+          <!--     <div class="d-flex justify-content-between align-items-center mb-2"> -->
+          <!--       <span>IMDb</span> -->
+          <!--       <span class="badge bg-warning text-dark">8.5/10</span> -->
+          <!--     </div> -->
+          <!--     <div class="d-flex justify-content-between align-items-center mb-2"> -->
+          <!--       <span>Rotten Tomatoes</span> -->
+          <!--       <span class="badge bg-success">92%</span> -->
+          <!--     </div> -->
+          <!--     <div class="d-flex justify-content-between align-items-center"> -->
+          <!--       <span>Metacritic</span> -->
+          <!--       <span class="badge bg-primary">85/100</span> -->
+          <!--     </div> -->
+          <!--   </div> -->
+          <!-- </div> -->
+        </div>
+      {{ end }}
     </div>
   </div>
   {{ template "add_to_party_dialog" . }}

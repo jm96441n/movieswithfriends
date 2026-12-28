@@ -175,7 +175,9 @@ func TestMoviesShowHandler_UnknownDetails(t *testing.T) {
 	runtime := []string{"fa-clock", ">Runtime<", "2h 50m"}
 	genres := []string{"fa-film", "Crime, Drama"}
 	trailer := []string{"Watch Trailer"}
-	all := slices.Concat(date, runtime, genres, trailer)
+	budget := []string{">Budget<", "$60 million"}
+	card := []string{">Details<", `class="col-lg-4"`}
+	all := slices.Concat(date, runtime, genres, trailer, budget, card)
 
 	tests := map[string]struct {
 		// set is applied to a movie that has all details.
@@ -190,12 +192,19 @@ func TestMoviesShowHandler_UnknownDetails(t *testing.T) {
 		"null genres":     {"genres = null", genres},
 		"no genres":       {"genres = '{}'", genres},
 		"null trailer":    {"trailer_url = null", trailer},
+		"null budget":     {"budget = null", budget},
+		"budget of zero":  {"budget = 0", budget},
+		"negative budget": {"budget = -1", budget},
+		"only date":       {"runtime = null, budget = 0", slices.Concat(runtime, budget)},
+		"only runtime":    {"release_date = null, budget = 0", slices.Concat(date, budget)},
+		"only budget":     {"release_date = null, runtime = null", slices.Concat(date, runtime)},
+		"no card rows":    {"release_date = null, runtime = 0, budget = 0", slices.Concat(date, runtime, budget, card)},
 	}
 	for name, tc := range tests {
 		t.Run(name, func(t *testing.T) {
 			var id int
-			err := connPool.QueryRow(ctx, `insert into movies (title, poster_url, tmdb_id, overview, tagline, runtime, release_date, genres, trailer_url)
-				values ('Heat', '', $1, '', '', 170, '1995-06-15', '{Crime,Drama}', 'https://www.youtube.com/watch?v=heat') returning id_movie`, nextTMDBID()).Scan(&id)
+			err := connPool.QueryRow(ctx, `insert into movies (title, poster_url, tmdb_id, overview, tagline, runtime, release_date, genres, trailer_url, budget)
+				values ('Heat', '', $1, '', '', 170, '1995-06-15', '{Crime,Drama}', 'https://www.youtube.com/watch?v=heat', 60000000) returning id_movie`, nextTMDBID()).Scan(&id)
 			testhelpers.Ok(t, err, "failed to insert movie")
 			_, err = connPool.Exec(ctx, "update movies set "+tc.set+" where id_movie = $1", id)
 			testhelpers.Ok(t, err, "failed to set details")
