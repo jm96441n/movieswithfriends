@@ -7,6 +7,8 @@ import (
 	"fmt"
 	"log/slog"
 	"net/http"
+	"slices"
+	"strings"
 	"time"
 
 	"github.com/gorilla/sessions"
@@ -63,20 +65,47 @@ func NewSessionAccessor(sessionStore *sessions.CookieStore, logger *slog.Logger)
 	}
 }
 
-func (s *SessionAccessor) getFlashes(ctx context.Context, r *http.Request, w http.ResponseWriter) flashes {
-	session, err := s.sessionStore.Get(r, sessionName)
-	var flashes flashes
-	if err == nil {
-		flashes.errorFlashes = session.Flashes(FlashErrorKey)
-		flashes.warningFlashes = session.Flashes(FlashWarningKey)
-		flashes.infoFlashes = session.Flashes(FlashInfoKey)
-		session.Save(r, w)
+// saveSession writes the session cookie. It replaces a session cookie that the response already has, because several steps
+// of a request can save the session and only the last state counts. The caller must log the error it returns.
+func saveSession(w http.ResponseWriter, r *http.Request, session *sessions.Session) error {
+	const header = "Set-Cookie"
+
+	earlier := w.Header().Values(header)
+	kept := slices.DeleteFunc(slices.Clone(earlier), func(cookie string) bool {
+		return strings.HasPrefix(cookie, session.Name()+"=")
+	})
+
+	w.Header()[header] = kept
+	if err := session.Save(r, w); err != nil {
+		w.Header()[header] = earlier
+		return fmt.Errorf("failed to save session: %w", err)
 	}
-	return flashes
+	return nil
+}
+
+// getFlashes returns the pending flash messages and removes them from the session.
+func (s *SessionAccessor) getFlashes(ctx context.Context, r *http.Request, w http.ResponseWriter) flashes {
+	// The session is usable despite an error: it has the messages that were set during this request. An undecodable
+	// cookie is not logged, because clearing the session or setting a message already does that.
+	session, err := s.readSession(r)
+	if err != nil && !errors.Is(err, ErrUndecodableSession) {
+		s.logger.ErrorContext(ctx, "failed to read flash messages of earlier requests", slog.Any("error", err))
+	}
+
+	pending := flashes{
+		errorFlashes:   session.Flashes(FlashErrorKey),
+		warningFlashes: session.Flashes(FlashWarningKey),
+		infoFlashes:    session.Flashes(FlashInfoKey),
+	}
+	if err := saveSession(w, r, session); err != nil {
+		s.logger.ErrorContext(ctx, "failed to remove shown flash messages", slog.Any("error", err))
+	}
+	return pending
 }
 
 // readSession returns the request's session, which is empty if there is no cookie. The error is ErrUndecodableSession unless
-// the server itself is at fault, and does not contain the cookie's value.
+// the server itself is at fault, and does not contain the cookie's value. With an error, the session is a new one, but it can
+// hold values that were decoded before the error, so do not trust it as a login.
 func (s *SessionAccessor) readSession(r *http.Request) (*sessions.Session, error) {
 	session, err := s.sessionStore.Get(r, sessionName)
 	if err == nil {
@@ -90,10 +119,10 @@ func (s *SessionAccessor) readSession(r *http.Request) (*sessions.Session, error
 		IsInternal() bool
 	}
 	if errors.As(err, &cookieErr) && (cookieErr.IsUsage() || cookieErr.IsInternal()) {
-		return nil, fmt.Errorf("failed to read session: %w", err)
+		return session, fmt.Errorf("failed to read session: %w", err)
 	}
 
-	return nil, fmt.Errorf("%w: %w", ErrUndecodableSession, err)
+	return session, fmt.Errorf("%w: %w", ErrUndecodableSession, err)
 }
 
 // GetProfileIDFromSession retrieves the profile ID from the session. It returns ErrFailedToGetProfileIDFromSession if the
@@ -130,11 +159,7 @@ func (s *SessionAccessor) ClearSession(w http.ResponseWriter, r *http.Request) e
 	}
 
 	clear(session.Values)
-	err = session.Save(r, w)
-	if err != nil {
-		return fmt.Errorf("failed to save session: %w", err)
-	}
-	return nil
+	return saveSession(w, r, session)
 }
 
 // GetAccountIDFromSession retrieves the account ID from the session. It returns ErrFailedToGetAccountIDFromSession if the
@@ -211,9 +236,5 @@ func (s *SessionAccessor) SetProfileSessionValues(ctx context.Context, w http.Re
 	session.Values["fullName"] = fullName
 	session.Values["email"] = email
 
-	err = session.Save(r, w)
-	if err != nil {
-		return fmt.Errorf("failed to save session: %w", err)
-	}
-	return nil
+	return saveSession(w, r, session)
 }

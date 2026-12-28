@@ -459,3 +459,45 @@ func countAll(ctx context.Context, t *testing.T, conn *pgxpool.Pool, table strin
 	testhelpers.Ok(t, conn.QueryRow(ctx, "select count(*) from "+table).Scan(&count), "failed to count %s", table)
 	return count
 }
+
+func TestSignUpHandler_ShowsMessageOnceWithUndecodableCookie(t *testing.T) {
+	t.Parallel()
+
+	const message = "An account exists with this email. Try logging in."
+
+	env := newProfileEditEnv(t, "identityaccess_http_signup_undecodable_schema")
+	env.createProfile(t, "taken@example.com")
+	logger := slog.New(slog.DiscardHandler)
+	handlers := env.newHandlers(t, logger)
+	authenticate := identityaccesshttp.NewAuthMiddlewares(
+		logger, env.sessionStore, nil, nil, nil, web.NewFlashMessager(logger, env.cookieStore),
+	).AuthenticateMiddleware()
+
+	form := url.Values{"firstName": {"Ingrid"}, "lastName": {"Bergman"}, "email": {"taken@example.com"}, "password": {"1Password"}}
+	req := httptest.NewRequest(http.MethodPost, "/signup", strings.NewReader(form.Encode()))
+	req.Header.Set("Content-Type", "application/x-www-form-urlencoded")
+	req.AddCookie(&http.Cookie{Name: sessionCookieName, Value: "stale*cookie"})
+	rec := httptest.NewRecorder()
+	authenticate(handlers.SignUpHandler)(rec, req)
+
+	testhelpers.Equals(t, http.StatusBadRequest, rec.Code)
+	if got := strings.Count(rec.Body.String(), message); got != 1 {
+		t.Errorf("expected the message once in the response to the signup, got it %d times", got)
+	}
+
+	// Browsers keep the last cookie of a response.
+	cookies := rec.Result().Cookies()
+	testhelpers.Assert(t, len(cookies) > 0, "expected the undecodable cookie to be replaced")
+	next := httptest.NewRequest(http.MethodGet, "/login", nil)
+	next.AddCookie(cookies[len(cookies)-1])
+	nextRec := httptest.NewRecorder()
+	authenticate(handlers.LoginShowHandler)(nextRec, next)
+
+	testhelpers.Equals(t, http.StatusOK, nextRec.Code)
+	if strings.Contains(nextRec.Body.String(), message) {
+		t.Error("expected the message not to be shown again on the login page")
+	}
+	if len(cookies) != 1 {
+		t.Errorf("expected one session cookie in the response to the signup, got %d", len(cookies))
+	}
+}

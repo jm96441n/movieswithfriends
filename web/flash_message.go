@@ -52,7 +52,7 @@ func (a *FlashMessager) setFlashMessage(w http.ResponseWriter, r *http.Request, 
 	if !slices.Contains(pending, any(msg)) {
 		session.AddFlash(msg, key)
 	}
-	if err := session.Save(r, w); err != nil {
+	if err := saveSession(w, r, session); err != nil {
 		a.logger.ErrorContext(ctx, "failed to save flash message", slog.Any("error", err))
 	}
 }
