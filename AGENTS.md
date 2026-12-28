@@ -120,7 +120,7 @@ import (
 #### Telemetry
 - Create spans for all significant operations:
   ```go
-  ctx, span := metrics.SpanFromContext(ctx, "operation.name")
+  ctx, span, _ := metrics.SpanFromContext(ctx, "operation.name")
   defer span.End()
   ```
 - Add attributes to spans for debugging:
@@ -133,13 +133,15 @@ import (
 ### Web Layer
 
 #### HTTP Handlers
-- Handlers return status code and error:
+- Handlers are plain `net/http` handler methods:
   ```go
-  func (h *Handler) Handle(w http.ResponseWriter, r *http.Request) (int, error)
+  func (h *Handlers) Name(w http.ResponseWriter, r *http.Request)
   ```
-- Use middleware for auth, telemetry, recovery
+- Handlers for routes that take a party ID have a third parameter, `partyRequest`; register them through `membersOnly` or `ownerOnly`, which check access (routes for invited people are the exception)
+- `web.Routes` adds the auth and telemetry middleware; set `AuthenticatedRoute` on routes that need a login
 - `web.Routes` parses the query and form and rejects invalid ones (a GET with a malformed query still loads); read values with `r.FormValue`, or `r.PostFormValue` for credentials
-- Redirect with `http.Redirect(w, r, "/path", http.StatusSeeOther)`
+- Redirect with `web.Redirect(w, r, "/path")` in every handler that an htmx request can reach, because htmx follows an `http.Redirect` and swaps the whole target page into the current one; `http.Redirect` with `http.StatusSeeOther` is fine for handlers that only plain forms reach
+- Choose between a page and a fragment with `web.WantsFragment(w, r)` instead of reading `HX-Request`; it also sets `Vary`, so call it before writing the response
 
 #### Templates
 - Use Go html/template with `.gohtml` extension

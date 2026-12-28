@@ -64,12 +64,12 @@ func (h *PartyHandler) AddMovie(w http.ResponseWriter, r *http.Request) {
     err := h.partyService.AddMovie(ctx, partyID, movieID)
     if err != nil {
         h.renderer.SetErrorFlashMessage(w, r, "Failed to add movie")
-        http.Redirect(w, r, "/parties", http.StatusSeeOther)
+        web.Redirect(w, r, "/parties")
         return
     }
     
     h.renderer.SetInfoFlashMessage(w, r, "Movie added successfully!")
-    http.Redirect(w, r, fmt.Sprintf("/parties/%d", partyID), http.StatusSeeOther)
+    web.Redirect(w, r, fmt.Sprintf("/parties/%d", partyID))
 }
 
 func (h *PartyHandler) MovieListPartial(w http.ResponseWriter, r *http.Request) {
@@ -86,6 +86,26 @@ func (h *PartyHandler) MovieListPartial(w http.ResponseWriter, r *http.Request) 
     h.renderer.RenderPartial(w, r, http.StatusOK, "partials/movies/list.gohtml", data)
 }
 ```
+
+## Handling htmx Requests
+
+These functions in the `web` package are not part of the `Renderer`.
+
+### Redirect
+`web.Redirect(w, r, path)` sends the browser to another page of the app. Use it in every handler that an htmx request can reach. htmx follows a redirect from `http.Redirect` and swaps the whole target page into the current one, so `web.Redirect` tells htmx to navigate instead. Other requests get a normal 303 redirect. `http.Redirect` with `http.StatusSeeOther` is fine for handlers that only plain forms reach.
+
+### WantsFragment
+`web.WantsFragment(w, r)` reports whether to respond with a fragment instead of a full page. Use it when one URL serves both:
+
+```go
+if web.WantsFragment(w, r) {
+    h.renderer.RenderPartial(w, r, http.StatusOK, "movies/partials/search_results.gohtml", data)
+    return
+}
+h.renderer.Render(w, r, http.StatusOK, "movies/index.gohtml", data)
+```
+
+Do not read the `HX-Request` header directly. `WantsFragment` also sets `Vary`, so that caches keep the page and the fragment apart, and returns false when htmx restores a page from the history, because htmx then needs the full page. Call it before writing the response, because it sets a header.
 
 ## Method Descriptions
 

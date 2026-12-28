@@ -41,7 +41,7 @@ func (h *PartyHandler) Show(w http.ResponseWriter, r *http.Request) {
 	if err != nil {
 		logger.ErrorContext(ctx, "invalid party ID", slog.Any("error", err))
 		h.renderer.SetErrorFlashMessage(w, r, "Invalid party ID")
-		http.Redirect(w, r, "/parties", http.StatusBadRequest)
+		web.Redirect(w, r, "/parties")
 		return
 	}
 
@@ -75,13 +75,13 @@ func (h *PartyHandler) AddMovie(w http.ResponseWriter, r *http.Request) {
 	if err := h.partyService.AddMovieToParty(ctx, partyID, movieID); err != nil {
 		logger.ErrorContext(ctx, "failed to add movie", slog.Any("error", err))
 		h.renderer.SetErrorFlashMessage(w, r, "Failed to add movie to party")
-		http.Redirect(w, r, "/parties", http.StatusSeeOther)
+		web.Redirect(w, r, "/parties")
 		return
 	}
 
 	// Success - set flash and redirect
 	h.renderer.SetInfoFlashMessage(w, r, "Movie added successfully!")
-	http.Redirect(w, r, "/parties/"+strconv.Itoa(partyID), http.StatusSeeOther)
+	web.Redirect(w, r, "/parties/"+strconv.Itoa(partyID))
 }
 
 // MovieListPartial renders just the movie list (for HTMX updates).
