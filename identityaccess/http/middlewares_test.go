@@ -1,11 +1,13 @@
 package http_test
 
 import (
+	"bytes"
 	"context"
 	"errors"
 	"log/slog"
 	"net/http"
 	"net/http/httptest"
+	"strings"
 	"testing"
 
 	"github.com/gorilla/sessions"
@@ -42,12 +44,12 @@ func (brokenSessionStore) GetAccountIDFromSession(context.Context, *http.Request
 func TestAuthenticateMiddleware_UnreadableSession(t *testing.T) {
 	t.Parallel()
 
-	logger := slog.New(slog.DiscardHandler)
-
 	// Serves a request from a logged in user through both middlewares, as web.Routes does for authenticated routes.
 	serve := func(t *testing.T, authenticatedRoute, htmx bool) (*httptest.ResponseRecorder, *web.SessionAccessor, bool) {
 		t.Helper()
 
+		var logs bytes.Buffer
+		logger := slog.New(slog.NewJSONHandler(&logs, nil))
 		cookieStore := web.NewCookieStore([]byte("test-key"))
 		accessor := web.NewSessionAccessor(cookieStore, logger)
 		mw := identityaccesshttp.NewAuthMiddlewares(
@@ -71,6 +73,8 @@ func TestAuthenticateMiddleware_UnreadableSession(t *testing.T) {
 		}
 		rec := httptest.NewRecorder()
 		mw.AuthenticateMiddleware()(handler)(rec, req)
+		testhelpers.Assert(t, strings.Contains(logs.String(), `"level":"ERROR","msg":"error getting account id from session`),
+			"expected the failure to be logged as an error, got %s", &logs)
 		return rec, accessor, called
 	}
 
@@ -116,6 +120,75 @@ func TestAuthenticateMiddleware_UnreadableSession(t *testing.T) {
 
 	for name, test := range tests {
 		t.Run(name, test)
+	}
+}
+
+func TestAuthenticateMiddleware_UndecodableCookie(t *testing.T) {
+	t.Parallel()
+
+	discard := slog.New(slog.DiscardHandler)
+	oldAccessor := web.NewSessionAccessor(web.NewCookieStore([]byte("old-key")), discard)
+	oldCookie, err := newLoggedInRequest(t, oldAccessor, http.MethodGet, "/", 1).Cookie(sessionCookieName)
+	testhelpers.Ok(t, err, "failed to get cookie")
+
+	for cookieName, cookie := range map[string]string{"old key": oldCookie.Value, "garbage": "stale*cookie"} {
+		for name, tc := range map[string]struct {
+			authenticatedRoute bool
+			htmx               bool
+		}{
+			"public route":                  {},
+			"authenticated route":           {authenticatedRoute: true},
+			"authenticated route with htmx": {authenticatedRoute: true, htmx: true},
+		} {
+			t.Run(cookieName+" on "+name, func(t *testing.T) {
+				t.Parallel()
+
+				var buf bytes.Buffer
+				logger := slog.New(slog.NewJSONHandler(&buf, &slog.HandlerOptions{Level: slog.LevelDebug}))
+				cookieStore := web.NewCookieStore([]byte("test-key"))
+				accessor := web.NewSessionAccessor(cookieStore, logger)
+				mw := identityaccesshttp.NewAuthMiddlewares(
+					logger, newTestSessionStore(accessor, &fakeRevoker{}), nil, nil, nil, web.NewFlashMessager(logger, cookieStore),
+				)
+
+				called := false
+				handler := http.HandlerFunc(func(_ http.ResponseWriter, r *http.Request) {
+					called = true
+					testhelpers.Assert(t, !web.IsAuthenticated(r.Context()), "expected the request not to be authenticated")
+				})
+				if tc.authenticatedRoute {
+					handler = mw.AuthenticatedMiddleware()(handler)
+				}
+
+				req := httptest.NewRequest(http.MethodGet, "/", nil)
+				req.AddCookie(&http.Cookie{Name: sessionCookieName, Value: cookie})
+				if tc.htmx {
+					req.Header.Set("HX-Request", "true")
+				}
+				rec := httptest.NewRecorder()
+				mw.AuthenticateMiddleware()(handler)(rec, req)
+
+				logs := buf.String()
+				testhelpers.Equals(t, !tc.authenticatedRoute, called)
+				assertLoggedOut(t, accessor, rec)
+				switch {
+				case tc.htmx:
+					testhelpers.Equals(t, http.StatusOK, rec.Code)
+					testhelpers.Equals(t, "/login", rec.Header().Get("HX-Redirect"))
+					assertOnlyFlash(t, rec, web.FlashErrorKey, "Please log in first.")
+				case tc.authenticatedRoute:
+					assertLoginRedirect(t, rec, web.FlashErrorKey, "Please log in first.")
+				default:
+					testhelpers.Equals(t, "", rec.Header().Get("Location"))
+				}
+
+				testhelpers.Assert(t, strings.Contains(logs, `"level":"INFO","msg":"could not decode existing session cookie`),
+					"expected the undecodable cookie to be logged, got %s", logs)
+				for _, unwanted := range []string{`"level":"ERROR"`, `"level":"WARN"`, "session has no", "accountID", cookie} {
+					testhelpers.Assert(t, !strings.Contains(logs, unwanted), "expected %q not to be logged, got %s", unwanted, logs)
+				}
+			})
+		}
 	}
 }
 

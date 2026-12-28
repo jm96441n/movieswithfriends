@@ -38,6 +38,10 @@ var (
 	ErrFailedToGetAccountIDFromSession = errors.New("failed to get accountl id from session")
 	ErrFailedToGetSessionVersion       = errors.New("failed to get session version from session")
 	ErrFailedToGetSessionID            = errors.New("failed to get session id from session")
+
+	// ErrUndecodableSession means that the client sent a cookie that we did not sign, that is too old, or that is
+	// damaged. This is expected, for example after the session key changes, and is not a server fault.
+	ErrUndecodableSession = errors.New("session cookie could not be decoded")
 )
 
 // NewCookieStore returns the store backing the session cookie. The cookie is hidden from JavaScript and is not sent on
@@ -71,18 +75,36 @@ func (s *SessionAccessor) getFlashes(ctx context.Context, r *http.Request, w htt
 	return flashes
 }
 
-// getProfileIDFromSession retrieves the profile ID from the session.
+// readSession returns the request's session, which is empty if there is no cookie. The error is ErrUndecodableSession unless
+// the server itself is at fault, and does not contain the cookie's value.
+func (s *SessionAccessor) readSession(r *http.Request) (*sessions.Session, error) {
+	session, err := s.sessionStore.Get(r, sessionName)
+	if err == nil {
+		return session, nil
+	}
+
+	// Implemented by the errors of securecookie. Not all of its decoding errors say that they are, so check for the others.
+	var cookieErr interface {
+		error
+		IsUsage() bool
+		IsInternal() bool
+	}
+	if errors.As(err, &cookieErr) && (cookieErr.IsUsage() || cookieErr.IsInternal()) {
+		return nil, fmt.Errorf("failed to read session: %w", err)
+	}
+
+	return nil, fmt.Errorf("%w: %w", ErrUndecodableSession, err)
+}
+
+// GetProfileIDFromSession retrieves the profile ID from the session. It returns ErrFailedToGetProfileIDFromSession if the
+// session has none, and ErrUndecodableSession if the cookie cannot be decoded.
 func (s *SessionAccessor) GetProfileIDFromSession(ctx context.Context, r *http.Request) (int, error) {
-	ctx, span, _ := metrics.SpanFromContext(ctx, "Handlers.getProfileIDFromSession")
+	_, span, _ := metrics.SpanFromContext(ctx, "Handlers.getProfileIDFromSession")
 	defer span.End()
 
-	session, err := s.sessionStore.Get(r, sessionName)
+	session, err := s.readSession(r)
 	if err != nil {
-		session, err = s.sessionStore.New(r, sessionName)
-		if err != nil {
-			s.logger.DebugContext(ctx, "failed to create new session")
-			return 0, nil
-		}
+		return 0, err
 	}
 
 	sessionProfileID := session.Values["profileID"]
@@ -116,17 +138,15 @@ func (s *SessionAccessor) ClearSession(w http.ResponseWriter, r *http.Request) e
 	return nil
 }
 
+// GetAccountIDFromSession retrieves the account ID from the session. It returns ErrFailedToGetAccountIDFromSession if the
+// session has none, and ErrUndecodableSession if the cookie cannot be decoded.
 func (s *SessionAccessor) GetAccountIDFromSession(ctx context.Context, r *http.Request) (int, error) {
 	_, span, _ := metrics.SpanFromContext(ctx, "getAccountIDFromSession")
 	defer span.End()
 
-	session, err := s.sessionStore.Get(r, sessionName)
+	session, err := s.readSession(r)
 	if err != nil {
-		session, err = s.sessionStore.New(r, sessionName)
-		if err != nil {
-			s.logger.DebugContext(ctx, "failed to create new session")
-			return 0, nil
-		}
+		return 0, err
 	}
 
 	sessionAccountID := session.Values["accountID"]
@@ -144,7 +164,7 @@ func (s *SessionAccessor) GetSessionVersionFromSession(ctx context.Context, r *h
 	_, span, _ := metrics.SpanFromContext(ctx, "getSessionVersionFromSession")
 	defer span.End()
 
-	session, err := s.sessionStore.Get(r, sessionName)
+	session, err := s.readSession(r)
 	if err != nil {
 		return 0, fmt.Errorf("%w: %w", ErrFailedToGetSessionVersion, err)
 	}
@@ -163,7 +183,7 @@ func (s *SessionAccessor) GetSessionIDFromSession(ctx context.Context, r *http.R
 	_, span, _ := metrics.SpanFromContext(ctx, "getSessionIDFromSession")
 	defer span.End()
 
-	session, err := s.sessionStore.Get(r, sessionName)
+	session, err := s.readSession(r)
 	if err != nil {
 		return "", fmt.Errorf("%w: %w", ErrFailedToGetSessionID, err)
 	}

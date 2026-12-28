@@ -210,7 +210,7 @@ func (h *Handlers) handleFailedToLoadProfile(w http.ResponseWriter, r *http.Requ
 	ctx := r.Context()
 	logger.ErrorContext(ctx, "failed to load profile", slog.Any("error", err))
 
-	if !errors.Is(err, store.ErrNoRecord) && !errors.Is(err, web.ErrFailedToGetProfileIDFromSession) {
+	if !errors.Is(err, store.ErrNoRecord) && !errors.Is(err, web.ErrFailedToGetProfileIDFromSession) && !errors.Is(err, web.ErrUndecodableSession) {
 		h.renderer.ServerError(w, r, err)
 		return
 	}

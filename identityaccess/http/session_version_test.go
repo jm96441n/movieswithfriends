@@ -192,6 +192,21 @@ func TestSessionVersion(t *testing.T) {
 			env.assertLoggedIn(t, editing)
 			env.assertLoggedIn(t, other)
 		},
+		"logging in replaces an undecodable cookie": func(t *testing.T) {
+			t.Parallel()
+
+			env.createProfile(t, "rotated@example.com")
+			req := httptest.NewRequest(http.MethodPost, "/login", nil)
+			req.AddCookie(&http.Cookie{Name: sessionCookieName, Value: "stale"})
+			req.PostForm = url.Values{"email": {"rotated@example.com"}, "password": {profileEditPassword}}
+			req.Form = req.PostForm
+
+			rec := httptest.NewRecorder()
+			env.middleware.AuthenticateMiddleware()(env.handlers.LoginHandler)(rec, req)
+
+			testhelpers.Equals(t, "/profile", rec.Header().Get("Location"))
+			env.assertLoggedIn(t, rec)
+		},
 		"session without a version is rejected": func(t *testing.T) {
 			t.Parallel()
 

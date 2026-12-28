@@ -56,6 +56,11 @@ func (a *AuthMiddlewares) AuthenticateMiddleware() func(http.HandlerFunc) http.H
 					next.ServeHTTP(w, req)
 					return
 				}
+				if errors.Is(err, web.ErrUndecodableSession) {
+					// Clearing the session logs why the cookie could not be decoded.
+					a.continueLoggedOut(w, req, next)
+					return
+				}
 				logger.ErrorContext(ctx, "error getting account id from session, logging user out", slog.Any("error", err))
 				a.continueLoggedOut(w, req, next)
 				return

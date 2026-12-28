@@ -5,6 +5,7 @@ import (
 	"log/slog"
 	"net/http"
 	"net/http/httptest"
+	"strings"
 	"testing"
 
 	"github.com/jm96441n/movieswithfriends/web"
@@ -120,5 +121,69 @@ func TestSessionAccessor_GetSessionIDFromSession(t *testing.T) {
 			t.Errorf("expected a new ID of at least 128 bits for each login, got one of length %d, repeated: %v", len(id), seen[id])
 		}
 		seen[id] = true
+	}
+}
+
+func TestSessionAccessor_UndecodableCookie(t *testing.T) {
+	t.Parallel()
+
+	logger := slog.New(slog.DiscardHandler)
+	key := []byte("test-key")
+
+	signedWith := func(t *testing.T, key []byte) string {
+		t.Helper()
+
+		rec := httptest.NewRecorder()
+		req := httptest.NewRequest(http.MethodPost, "/login", nil)
+		err := web.NewSessionAccessor(web.NewCookieStore(key), logger).
+			SetProfileSessionValues(req.Context(), rec, req, 1, 1, 2, "Jane Doe", "jane@example.com")
+		if err != nil {
+			t.Fatalf("failed to create session: %v", err)
+		}
+		return rec.Result().Cookies()[0].Value
+	}
+
+	tests := map[string]struct {
+		serverKey   []byte
+		cookie      string
+		serverFault bool
+	}{
+		"signed with another key":  {serverKey: key, cookie: signedWith(t, []byte("old-key"))},
+		"not base64":               {serverKey: key, cookie: "not*base64"},
+		"too long":                 {serverKey: key, cookie: strings.Repeat("abcd", 2000)},
+		"server has no key to use": {serverKey: nil, cookie: signedWith(t, key), serverFault: true},
+	}
+
+	for name, tc := range tests {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+
+			accessor := web.NewSessionAccessor(web.NewCookieStore(tc.serverKey), logger)
+			req := httptest.NewRequest(http.MethodGet, "/", nil)
+			req.AddCookie(&http.Cookie{Name: "moviesWithFriendsCookie", Value: tc.cookie})
+
+			_, accountErr := accessor.GetAccountIDFromSession(req.Context(), req)
+			_, profileErr := accessor.GetProfileIDFromSession(req.Context(), req)
+			_, versionErr := accessor.GetSessionVersionFromSession(req.Context(), req)
+			_, idErr := accessor.GetSessionIDFromSession(req.Context(), req)
+
+			for getter, err := range map[string]error{"account": accountErr, "profile": profileErr, "version": versionErr, "id": idErr} {
+				if err == nil {
+					t.Errorf("%s: expected an error", getter)
+					continue
+				}
+				if got := errors.Is(err, web.ErrUndecodableSession); got == tc.serverFault {
+					t.Errorf("%s: expected ErrUndecodableSession: %v, got %v", getter, !tc.serverFault, err)
+				}
+				if strings.Contains(err.Error(), tc.cookie) {
+					t.Errorf("%s: expected the error not to contain the cookie, got %v", getter, err)
+				}
+			}
+
+			// Callers treat these as a request without a login, which would keep the bad cookie.
+			if errors.Is(accountErr, web.ErrFailedToGetAccountIDFromSession) || errors.Is(profileErr, web.ErrFailedToGetProfileIDFromSession) {
+				t.Errorf("expected the errors to differ from those of an empty session, got %v and %v", accountErr, profileErr)
+			}
+		})
 	}
 }
