@@ -9,6 +9,7 @@ import (
 	"log/slog"
 	"net/http"
 	"net/url"
+	"strings"
 	"time"
 
 	"github.com/hashicorp/go-retryablehttp"
@@ -144,31 +145,8 @@ func (t *TMDBClient) Search(ctx context.Context, term string, page int) (SearchR
 	ctx, cancel := context.WithTimeout(ctx, searchTimeout)
 	defer cancel()
 
-	term = url.QueryEscape(term)
-	req, err := t.newRequest(ctx, http.MethodGet, fmt.Sprintf("%s/search/movie?query=%s&page=%d", t.baseURL, term, page))
-	if err != nil {
-		return SearchResults{}, err
-	}
-
-	res, err := t.client.Do(req)
-	if err != nil {
-		return SearchResults{}, err
-	}
-
-	defer res.Body.Close()
-
-	// TODO: use a limited reader here
-	respBody, err := io.ReadAll(res.Body)
-	if err != nil {
-		return SearchResults{}, err
-	}
-
-	if res.StatusCode != http.StatusOK {
-		return SearchResults{}, fmt.Errorf("tmdb search failed: status %d: %s", res.StatusCode, respBody)
-	}
-
 	result := SearchResults{}
-	err = json.Unmarshal(respBody, &result)
+	_, err := t.getJSON(ctx, fmt.Sprintf("%s/search/movie?query=%s&page=%d", t.baseURL, url.QueryEscape(term), page), &result)
 	if err != nil {
 		return SearchResults{}, err
 	}
@@ -240,11 +218,18 @@ func (t *TMDBClient) getJSON(ctx context.Context, url string, result any) (int, 
 		return res.StatusCode, fmt.Errorf("tmdb request failed: status %d", res.StatusCode)
 	}
 
+	// TODO: use a limited reader here
 	respBody, err := io.ReadAll(res.Body)
 	if err != nil {
 		return res.StatusCode, err
 	}
-	return res.StatusCode, json.Unmarshal(respBody, result)
+	err = json.Unmarshal(respBody, result)
+	var typeErr *json.UnmarshalTypeError
+	if errors.As(err, &typeErr) {
+		// A number that does not fit is quoted in full after the word "number".
+		typeErr.Value, _, _ = strings.Cut(typeErr.Value, " ")
+	}
+	return res.StatusCode, err
 }
 
 func (t *TMDBClient) newRequest(ctx context.Context, method, url string) (*retryablehttp.Request, error) {

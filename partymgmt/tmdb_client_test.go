@@ -211,6 +211,85 @@ func TestTMDBClient_GetMovie_MovieRequestFails(t *testing.T) {
 	}
 }
 
+func TestTMDBClient_Search(t *testing.T) {
+	t.Parallel()
+
+	client, _ := newTMDBTestClient(t, http.NotFound, http.NotFound)
+	client.SetTransport(roundTripFunc(func(r *http.Request) (*http.Response, error) {
+		testhelpers.Equals(t, "/search/movie", r.URL.Path)
+		testhelpers.Equals(t, "heat & dust", r.URL.Query().Get("query"))
+		testhelpers.Equals(t, "2", r.URL.Query().Get("page"))
+		return newResponse(http.StatusOK, `{"page":2,"results":[`+heatBody+`]}`), nil
+	}))
+	result, err := client.Search(t.Context(), "heat & dust", 2)
+	testhelpers.Ok(t, err, "failed to search")
+	testhelpers.Equals(t, 2, result.Page)
+	testhelpers.Equals(t, 1, len(result.Movies))
+	testhelpers.Equals(t, "Heat", result.Movies[0].Title)
+}
+
+func TestTMDBClient_Search_RequestFails(t *testing.T) {
+	t.Parallel()
+
+	longBody := tmdbErrorBody + strings.Repeat(" rejected", 10_000)
+	for _, status := range []int{http.StatusUnauthorized, http.StatusNotFound, http.StatusNotImplemented} {
+		t.Run(fmt.Sprint(status), func(t *testing.T) {
+			t.Parallel()
+
+			client, log := newTMDBTestClient(t, http.NotFound, http.NotFound)
+			client.SetTransport(roundTripFunc(func(*http.Request) (*http.Response, error) {
+				return newResponse(status, longBody), nil
+			}))
+			_, err := client.Search(t.Context(), "heat", 1)
+			if err == nil {
+				t.Fatal("expected an error")
+			}
+			if !strings.Contains(err.Error(), fmt.Sprint(status)) {
+				t.Errorf("expected status %d in error %q", status, err)
+			}
+			if strings.Contains(err.Error(), "rejected") {
+				t.Errorf("expected no response body in error of %d bytes: %.100q", len(err.Error()), err.Error())
+			}
+			if strings.Contains(log.String(), "rejected") {
+				t.Errorf("expected no response body in log of %d bytes", log.Len())
+			}
+		})
+	}
+}
+
+// The decoder quotes a number that does not fit its field in full.
+func TestTMDBClient_Search_UnexpectedJSON(t *testing.T) {
+	t.Parallel()
+
+	number := strings.Repeat("9", 1000)
+	tests := map[string]struct{ body, want string }{
+		"not JSON":        {body: "<html>" + tmdbKey + "</html>", want: "invalid character"},
+		"wrong type":      {body: `{"page":"` + tmdbKey + `"}`, want: "cannot unmarshal string into Go struct field SearchResults.page"},
+		"number too long": {body: `{"page":` + number + `}`, want: "cannot unmarshal number into Go struct field SearchResults.page"},
+	}
+	for name, tc := range tests {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+
+			client, log := newTMDBTestClient(t, http.NotFound, http.NotFound)
+			client.SetTransport(roundTripFunc(func(*http.Request) (*http.Response, error) {
+				return newResponse(http.StatusOK, tc.body), nil
+			}))
+			_, err := client.Search(t.Context(), "heat", 1)
+			if err == nil {
+				t.Fatal("expected an error")
+			}
+			if !strings.Contains(err.Error(), tc.want) {
+				t.Errorf("expected %q in error %q", tc.want, err)
+			}
+			if strings.Contains(err.Error(), number) {
+				t.Errorf("expected no number from the response in error %q", err)
+			}
+			assertNoTMDBKey(t, err, log)
+		})
+	}
+}
+
 func TestTMDBClient_GetMovie_Trailer(t *testing.T) {
 	t.Parallel()
 
