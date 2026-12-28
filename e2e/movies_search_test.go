@@ -3,6 +3,7 @@ package e2e_test
 import (
 	"context"
 	"fmt"
+	"html/template"
 	"strings"
 	"testing"
 	"time"
@@ -23,6 +24,7 @@ func TestMovieSearch(t *testing.T) {
 		"testSearchErrorGoesAwayWithNextSearch":                    testSearchErrorGoesAwayWithNextSearch(ctx, connPool, page, port),
 		"testAddMovieToPartiesShowsErrors":                         testAddMovieToPartiesShowsErrors(ctx, connPool, page, port),
 		"testAddToPartyDialogOpensAgain":                           testAddToPartyDialogOpensAgain(ctx, connPool, page, port),
+		"testLongWordsFitOnPhonesInMovieSearch":                    testLongWordsFitOnPhonesInMovieSearch(ctx, connPool, page, port),
 	}
 
 	for name, testFn := range tests {
@@ -410,4 +412,82 @@ func testAddToPartyDialogOpensAgain(ctx context.Context, testConn *pgxpool.Pool,
 			})
 		}
 	}
+}
+
+// A title, a tagline and a search term can be one long word, which has to break instead of making the page wider.
+func testLongWordsFitOnPhonesInMovieSearch(ctx context.Context, testConn *pgxpool.Pool, page playwright.Page, appPort string) func(t *testing.T) {
+	return func(t *testing.T) {
+		helpers.Setup(ctx, t, testConn, page)
+		account := helpers.SeedAccountWithProfile(ctx, t, testConn, helpers.TestAccountInfo{Email: "buddy@santa.com", Password: "anotherpassword", FirstName: "Buddy", LastName: "TheElf"})
+		helpers.LoginAs(t, page, account)
+
+		size := *page.ViewportSize() // A copy, because resizing changes the original
+		t.Cleanup(func() { _ = page.SetViewportSize(size.Width, size.Height) })
+
+		longWord := strings.Repeat("Koyaanisqatsi", 8)
+		movie := func(title, tagline string) map[string]any {
+			return map[string]any{"Title": title, "Tagline": tagline, "Rating": 7.853, "ReleaseDate": "1983-04-27", "Genres": "Documentary", "PosterURL": "", "TMDBID": 1}
+		}
+		results := page.Locator("#search-results")
+		asserter := playwright.NewPlaywrightAssertions()
+		// search shows the app's own markup for the given movies, without asking TMDB.
+		search := func(term string, movies ...map[string]any) {
+			t.Helper()
+			body := renderSearchResults(t, map[string]any{"IsAuthenticated": true, "SearchValue": term, "SearchFailed": false, "Movies": movies})
+			helpers.Ok(t, page.Route("**/movies?search=*", func(route playwright.Route) {
+				_ = route.Fulfill(playwright.RouteFulfillOptions{ContentType: playwright.String("text/html"), Body: body})
+			}), "could not answer the search")
+			defer func() { helpers.Ok(t, page.Unroute("**/movies?search=*"), "could not stop answering searches") }()
+
+			_, err := page.Goto(fmt.Sprintf("http://localhost:%s/movies", appPort))
+			helpers.Ok(t, err, "could not go to the search page")
+			helpers.FillInField(t, helpers.FormField{Label: "Search", Value: term}, page)
+			helpers.Ok(t, asserter.Locator(results).ToContainText(longWord), "expected the results")
+		}
+
+		search("koyaanisqatsi", movie(longWord, "Life out of balance"), movie("Koyaanisqatsi", longWord))
+		for _, width := range []int{320, 390} {
+			helpers.Ok(t, page.SetViewportSize(width, 844), "could not resize page")
+			expectContentInside(t, page, "#search-results .card", 2)
+
+			long, err := results.Locator(".badge").First().BoundingBox()
+			helpers.Ok(t, err, "could not measure the rating beside the long title")
+			short, err := results.Locator(".badge").Last().BoundingBox()
+			helpers.Ok(t, err, "could not measure the rating beside the short title")
+			helpers.Assert(t, long.Width == short.Width && long.Height == short.Height, "expected ratings of the same size at %dpx, got %+v and %+v", width, *long, *short)
+
+			title, err := results.Locator(".card-title").Last().BoundingBox()
+			helpers.Ok(t, err, "could not measure the short title")
+			helpers.Assert(t, title.Height < 30, "expected a word that fits to stay on one line at %dpx, the title is %vpx tall", width, title.Height)
+		}
+
+		search(longWord)
+		for _, width := range []int{320, 390} {
+			helpers.Ok(t, page.SetViewportSize(width, 844), "could not resize page")
+			expectContentInside(t, page, "#search-results .mwf-empty", 1)
+		}
+
+		movieID := helpers.SeedMovie(ctx, t, testConn, longWord, 86)
+		_, err := testConn.Exec(ctx, `UPDATE movies SET release_date = '1983-04-27', trailer_url = '', genres = '{}', tagline = $1, overview = $1`, longWord)
+		helpers.Ok(t, err, "failed to complete the movie")
+		_, err = page.Goto(fmt.Sprintf("http://localhost:%s/movies/%d", appPort, movieID))
+		helpers.Ok(t, err, "could not go to the movie page")
+		for _, width := range []int{320, 390} {
+			helpers.Ok(t, page.SetViewportSize(width, 844), "could not resize page")
+			expectContentInside(t, page, "#movie-header .container, .card", 3)
+		}
+	}
+}
+
+// renderSearchResults renders the app's template for search results. The functions only have to return plausible text.
+func renderSearchResults(t *testing.T, data map[string]any) string {
+	t.Helper()
+	text := func(s string) string { return s }
+	results, err := template.New("search_results.gohtml").Funcs(template.FuncMap{
+		"sanitizeToID": strings.ToLower, "formatStringDate": text, "joinGenres": text,
+	}).ParseFiles("../ui/html/pages/movies/partials/search_results.gohtml")
+	helpers.Ok(t, err, "could not parse the search results template")
+	var body strings.Builder
+	helpers.Ok(t, results.ExecuteTemplate(&body, "search_results", data), "could not render the search results")
+	return body.String()
 }

@@ -7,7 +7,7 @@
         <img src="{{ .PosterURL }}" class="card-img-top" alt="Movie Poster" />
         <div class="card-body">
           <div class="d-flex justify-content-between align-items-start mb-2">
-            <h5 class="card-title mb-0">{{ .Title }}</h5>
+            <h5 class="card-title mb-0 text-break">{{ .Title }}</h5>
             {{- if .Rating }}
               <span class="badge bg-warning text-body">{{ .Rating }}</span>
             {{- end }}
@@ -67,7 +67,7 @@
         <div class="mwf-empty">
           {{ if .SearchValue }}
             <i aria-hidden="true" class="fas fa-search d-block mb-2"></i>
-            <p>
+            <p class="text-break">
               No movies found for &ldquo;{{ .SearchValue }}&rdquo;. Check the
               spelling or try fewer words.
             </p>
