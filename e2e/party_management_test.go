@@ -28,6 +28,7 @@ func TestCreateParty(t *testing.T) {
 		"testPartyPageAccess":                     testPartyPageAccess(ctx, connPool, page, port),
 		"testPickMovie":                           testPickMovie(ctx, connPool, page, port),
 		"testSelectedMovieDetails":                testSelectedMovieDetails(ctx, connPool, page, port),
+		"testLongWordsFitOnPhones":                testLongWordsFitOnPhones(ctx, connPool, page, port),
 		"testRenameParty":                         testRenameParty(ctx, connPool, page, port),
 		"testAcceptInvitation":                    testAcceptInvitation(ctx, connPool, page, port),
 		"testInviteThenSignUp":                    testInviteThenSignUp(ctx, connPool, page, port),
@@ -764,6 +765,86 @@ func testSelectedMovieDetails(ctx context.Context, testConn *pgxpool.Pool, page 
 		helpers.Ok(t, asserter.Locator(page.GetByRole("button", playwright.PageGetByRoleOptions{Name: "Mark as Watched"})).ToBeVisible(), "expected the other buttons")
 		expectActionsStackedOnPhones(t, page, "Mark as Watched", "Pick Another")
 	}
+}
+
+// Names, titles and emails can be one long word, which has to break instead of making its row wider than the card.
+func testLongWordsFitOnPhones(ctx context.Context, testConn *pgxpool.Pool, page playwright.Page, appPort string) func(*testing.T) {
+	return func(t *testing.T) {
+		helpers.Setup(ctx, t, testConn, page)
+		account := helpers.SeedAccountWithProfile(ctx, t, testConn, helpers.TestAccountInfo{
+			Email: "buddy@santa.com", Password: "anotherpassword", FirstName: strings.Repeat("Buddy", 12), LastName: strings.Repeat("Elf", 20),
+		})
+		_, partyID := helpers.SeedPartyWithUsersAndMovies(ctx, t, testConn, helpers.PartyConfig{
+			NumMembers: 1, NumMovies: 3, NumWatchedMovies: 1, CurrentAccount: account, CurrentUserOwns: true,
+		})
+		helpers.LoginAs(t, page, account)
+
+		size := *page.ViewportSize() // A copy, because resizing changes the original
+		t.Cleanup(func() { _ = page.SetViewportSize(size.Width, size.Height) })
+
+		exec := func(query string, args ...any) {
+			t.Helper()
+			_, err := testConn.Exec(ctx, query, args...)
+			helpers.Ok(t, err, "failed to update the database")
+		}
+		openParty := func() {
+			t.Helper()
+			_, err := page.Goto(fmt.Sprintf("http://localhost:%s/parties/%d", appPort, partyID))
+			helpers.Ok(t, err, "could not goto party page")
+		}
+		expectFit := func(selector string, count int) {
+			t.Helper()
+			for _, width := range []int{320, 390} {
+				helpers.Ok(t, page.SetViewportSize(width, 844), "could not resize page")
+				expectContentInside(t, page, selector, count)
+			}
+		}
+
+		email := strings.Repeat("buddy", 16) + "@santa.com"
+		exec(`UPDATE profiles SET first_name = repeat('Wolfe', 12), last_name = repeat('schlegel', 12) WHERE id_profile <> $1`, account.ProfileID)
+		exec(`UPDATE parties SET name = repeat('MovieNight', 10)`)
+		exec(`UPDATE movies SET title = repeat('Koyaanisqatsi', 8)`)
+		exec(`UPDATE party_movies SET watch_status = 'selected' WHERE id_movie = (SELECT max(id_movie) FROM movies)`)
+		exec(`INSERT INTO invitations (id_party, email) VALUES ($1, $2)`, partyID, email)
+
+		openParty()
+		expectFit(".card", 5)
+		helpers.Ok(t, page.GetByRole("button", playwright.PageGetByRoleOptions{Name: "Invite", Exact: playwright.Bool(true)}).Click(), "could not open the invite modal")
+		helpers.Ok(t, playwright.NewPlaywrightAssertions().Locator(page.GetByText(email)).ToBeVisible(), "expected the pending invite")
+		expectFit("#inviteModal .modal-content", 1)
+
+		// Without watched movies, the watch history has a hint with the title of the selected movie.
+		exec(`UPDATE party_movies SET watch_status = 'unwatched', watch_date = NULL WHERE watch_status = 'watched'`)
+		openParty()
+		expectFit(".card", 5)
+	}
+}
+
+// expectContentInside checks that the page does not scroll sideways, and that nothing sticks out of the right side of the
+// elements that match the selector, of which there must be the given number.
+func expectContentInside(t *testing.T, page playwright.Page, selector string, count int) {
+	t.Helper()
+	got, err := page.Evaluate(`([selector, count]) => {
+		const problems = []
+		if (document.documentElement.scrollWidth > window.innerWidth) problems.push('page is ' + document.documentElement.scrollWidth + 'px wide')
+		const boxes = [...document.querySelectorAll(selector)]
+		if (boxes.length !== count) problems.push('found ' + boxes.length + ' elements')
+		for (const box of boxes) {
+			const right = box.getBoundingClientRect().right
+			if (right > window.innerWidth) problems.push(selector + ' is wider than the page')
+			for (const element of box.querySelectorAll('*')) {
+				if (!element.checkVisibility()) continue
+				// The text can stick out of an element that fits, so measure both.
+				const text = document.createRange()
+				text.selectNodeContents(element)
+				const end = Math.max(element.getBoundingClientRect().right, text.getBoundingClientRect().right)
+				if (end > right + 0.5) problems.push(element.tagName + ' "' + element.textContent.trim().slice(0, 30) + '" sticks out')
+			}
+		}
+		return problems.join(', ')
+	}`, []any{selector, count})
+	helpers.Ok(t, err, "could not measure the page")
+	helpers.Assert(t, got == "", "at %dpx: %v", page.ViewportSize().Width, got)
 }
 
 // expectSettingsBelowNameOnPhones checks that the link to the settings does not take space from the party's name on phones,

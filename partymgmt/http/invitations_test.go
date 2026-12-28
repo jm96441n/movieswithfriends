@@ -388,7 +388,7 @@ func TestCreateInviteHandler_InvalidEmail(t *testing.T) {
 	t.Run("the longest email is invited and the form is emptied", func(t *testing.T) {
 		app, f := newPartyApp(t, connPool), seedPartyFixture(ctx, t, connPool)
 		body := send(t, app, f, " "+longest+" ")
-		testhelpers.Assert(t, strings.Contains(body, "<div>"+longest+"</div>"), "expected the pending invitation")
+		testhelpers.Assert(t, strings.Contains(body, ">"+longest+"</div>"), "expected the pending invitation")
 		testhelpers.Assert(t, strings.Contains(body, `value=""`), "expected an empty field")
 		testhelpers.Assert(t, !strings.Contains(body, "is-invalid") && !strings.Contains(body, tooLong), "expected no error")
 		testhelpers.Assert(t, strings.Contains(app.infoLog.String(), successLog), "expected the invitation to be logged")

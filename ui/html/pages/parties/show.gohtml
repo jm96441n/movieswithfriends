@@ -107,7 +107,7 @@
                   </form>
                 </div>
                 <div class="small">
-                  <p class="mb-1">
+                  <p class="mb-1 text-break">
                     <strong>Added by:</strong>
                     {{ $selectedMovie.AddedBy.FirstName }}
                     {{ $selectedMovie.AddedBy.LastName }}
@@ -178,14 +178,14 @@
                         <div class="mwf-avatar mwf-avatar-sm me-3" aria-hidden="true">
                           {{ printf "%.1s%.1s" .FirstName .LastName }}
                         </div>
-                        <div class="flex-grow-1">
+                        <div class="flex-grow-1 text-break">
                           <div class="d-flex align-items-center">
                             <h6 class="mb-0">{{ .FirstName }} {{ .LastName }}</h6>
                             <span class="badge bg-primary ms-2">Owner</span>
                           </div>
                           <small class="text-muted">Created the party</small>
                         </div>
-                        <div class="dropdown">
+                        <div class="dropdown ms-3">
                           <button
                             class="btn btn-link text-muted p-0"
                             type="button"
@@ -210,13 +210,13 @@
                         <div class="mwf-avatar mwf-avatar-sm me-3" aria-hidden="true">
                           {{ printf "%.1s%.1s" .FirstName .LastName }}
                         </div>
-                        <div class="flex-grow-1">
+                        <div class="flex-grow-1 text-break">
                           <h6 class="mb-0">{{ .FirstName }} {{ .LastName }}</h6>
                           <small class="text-muted"
                             >Joined {{ formatFullDate .JoinedOn }}</small
                           >
                         </div>
-                        <div class="dropdown">
+                        <div class="dropdown ms-3">
                           <button
                             class="btn btn-link text-muted p-0"
                             type="button"
@@ -262,7 +262,7 @@
                   <li class="list-group-item d-flex align-items-center">
                     <i
                       aria-hidden="true"
-                      class="fas fa-fw text-muted me-3 {{ if eq .Kind "added" }}
+                      class="fas fa-fw flex-shrink-0 text-muted me-3 {{ if eq .Kind "added" }}
                         fa-plus
                       {{ else if eq .Kind "watched" }}
                         fa-check
@@ -272,7 +272,7 @@
                         fa-star
                       {{ end }}"
                     ></i>
-                    <div class="flex-grow-1">
+                    <div class="flex-grow-1 text-break">
                       {{ if eq .Kind "watched" }}
                         The party watched
                       {{ else }}
@@ -320,7 +320,7 @@
                   >
                     <div class="list-group-item unwatched-movie">
                       <div class="d-flex align-items-center">
-                        <div class="flex-grow-1">
+                        <div class="flex-grow-1 text-break">
                           <h6 class="mb-1">{{ .Title }}</h6>
                           <small class="text-muted">
                             Added by {{ .AddedBy.FirstName }} •
@@ -360,7 +360,7 @@
                   >
                     <div class="list-group-item">
                       <div class="d-flex align-items-center">
-                        <div class="flex-grow-1">
+                        <div class="flex-grow-1 text-break">
                           <h6 class="mb-1">{{ .Title }}</h6>
                           <small class="text-muted"
                             >Watched on {{ formatFullDate .WatchDate }}</small
@@ -373,7 +373,7 @@
                 {{ else }}
                   <div class="mwf-empty">
                     <i aria-hidden="true" class="fas fa-check-circle d-block mb-2"></i>
-                    <p class="mb-0">
+                    <p class="mb-0 text-break">
                       Nothing watched yet.
                       {{ if $party.MoviesByStatus.SelectedMovie }}
                         Mark
@@ -397,10 +397,10 @@
         <div class="modal-dialog modal-dialog-centered">
           <div class="modal-content">
             <div class="modal-header">
-              <h5 class="modal-title">Invite to {{ $party.Name }}</h5>
+              <h5 class="modal-title text-break">Invite to {{ $party.Name }}</h5>
               <button
                 type="button"
-                class="btn-close"
+                class="btn-close flex-shrink-0"
                 data-bs-dismiss="modal"
               ></button>
             </div>
