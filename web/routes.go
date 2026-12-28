@@ -46,7 +46,8 @@ func Routes(logger *slog.Logger, assets fs.FS, authMiddlewares AuthMiddlewares, 
 	for _, resisterer := range registerers {
 		routes := resisterer.RegisterRoutes()
 		for _, r := range routes {
-			handlerFunc := r.Handler
+			// Runs after authentication, so that logged out users are still sent to the login page.
+			handlerFunc := rejectInvalidText(logger, r.Handler)
 			if r.AuthenticatedRoute {
 				handlerFunc = requireAuthMW(handlerFunc)
 			}

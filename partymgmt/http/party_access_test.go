@@ -357,6 +357,16 @@ func TestPartyRoutes_DatabaseFailureIsNotReportedAsNotFound(t *testing.T) {
 	}
 }
 
+type passthroughMiddlewares struct{}
+
+func (passthroughMiddlewares) AuthenticateMiddleware() func(http.HandlerFunc) http.HandlerFunc {
+	return func(next http.HandlerFunc) http.HandlerFunc { return next }
+}
+
+func (passthroughMiddlewares) AuthenticatedMiddleware() func(http.HandlerFunc) http.HandlerFunc {
+	return func(next http.HandlerFunc) http.HandlerFunc { return next }
+}
+
 // partyApp serves the registered routes with the real templates.
 type partyApp struct {
 	handlerFor       func(idWatcher int) http.Handler
@@ -421,11 +431,7 @@ func newPartyApp(t *testing.T, conn *pgxpool.Pool) partyApp {
 				InvitationsService: partymgmt.NewInvitationsService(store.NewInvitationsRepository(conn)),
 				PartiesRepository:  partyRepo,
 			})
-			mux := http.NewServeMux()
-			for _, route := range handlers.RegisterRoutes() {
-				mux.Handle(route.Path, route.Handler)
-			}
-			return mux
+			return web.Routes(logger, fstest.MapFS{}, passthroughMiddlewares{}, handlers)
 		},
 	}
 }

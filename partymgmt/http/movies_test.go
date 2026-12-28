@@ -45,7 +45,7 @@ func TestMoviesIndexHandler_FragmentOnlyForHTMXSwaps(t *testing.T) {
 
 			testhelpers.Equals(t, http.StatusOK, rec.Code)
 			testhelpers.Equals(t, tc.wantPage, strings.Contains(rec.Body.String(), "<html"))
-			testhelpers.Equals(t, []string{"HX-Request, HX-History-Restore-Request"}, rec.Header().Values("Vary"))
+			testhelpers.Equals(t, []string{"Accept-Encoding", "HX-Request, HX-History-Restore-Request"}, rec.Header().Values("Vary"))
 		})
 	}
 }
