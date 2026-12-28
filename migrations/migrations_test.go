@@ -134,6 +134,7 @@ func TestMigrations_NormalizeEmails(t *testing.T) {
 
 	emails := []string{
 		"jane@example.com", " Sam@Example.com ", "\t\n\v\f\rTABS@example.com\r\f\v\n\t", "JOSÉ.İK@Example.com", "José.İk@example.com", "\u00a0Nbsp@example.com",
+		" \t\v",
 	}
 	var normalized []string
 	for _, email := range emails {
@@ -187,7 +188,7 @@ func TestMigrations_NormalizeEmailsStopsOnConflicts(t *testing.T) {
 	testhelpers.Ok(t, err, "failed to migrate down")
 
 	var ids []any
-	for _, email := range []string{"jane@example.com", "Sam@example.com", "Jane@Example.com", "Alone@example.com", "sam@example.com\t", " jane@example.com"} {
+	for _, email := range []string{"jane@example.com", "Sam@example.com", "Jane@Example.com", "Alone@example.com", "sam@example.com\t", " jane@example.com", " ", "\t\v"} {
 		var id int
 		err = connPool.QueryRow(ctx, insertAccount, email).Scan(&id)
 		testhelpers.Ok(t, err, "failed to insert account")
@@ -205,7 +206,7 @@ func TestMigrations_NormalizeEmailsStopsOnConflicts(t *testing.T) {
 	_, err = provider.Up(ctx)
 	var pgErr *pgconn.PgError
 	testhelpers.Assert(t, errors.As(err, &pgErr), "expected a database error, got %v", err)
-	wantIDs := fmt.Sprintf(": %d, %d, %d; %d, %d", ids[0], ids[2], ids[5], ids[1], ids[4])
+	wantIDs := fmt.Sprintf(": %d, %d, %d; %d, %d; %d, %d", ids[0], ids[2], ids[5], ids[1], ids[4], ids[6], ids[7])
 	testhelpers.Assert(t, strings.HasSuffix(pgErr.Message, wantIDs), "expected the message to end in %q, got %q", wantIDs, pgErr.Message)
 	// This covers the fields that are not part of the error's text, such as the detail.
 	logged := strings.ToLower(fmt.Sprintf("%v %+v", err, *pgErr))
@@ -218,11 +219,11 @@ func TestMigrations_NormalizeEmailsStopsOnConflicts(t *testing.T) {
 	testhelpers.Equals(t, int64(beforeNormalizeEmails), version)
 
 	// Once the conflicts are resolved, migrating again works.
-	_, err = connPool.Exec(ctx, "DELETE FROM accounts WHERE id_account IN ($1, $2, $3)", ids[2], ids[5], ids[1])
+	_, err = connPool.Exec(ctx, "DELETE FROM accounts WHERE id_account IN ($1, $2, $3, $4)", ids[2], ids[5], ids[1], ids[6])
 	testhelpers.Ok(t, err, "failed to delete accounts")
 	_, err = provider.Up(ctx)
 	testhelpers.Ok(t, err, "failed to migrate up")
-	testhelpers.Equals(t, []string{"alone@example.com", "jane@example.com", "sam@example.com"},
+	testhelpers.Equals(t, []string{"", "alone@example.com", "jane@example.com", "sam@example.com"},
 		queryStrings(ctx, t, connPool, `SELECT email FROM accounts ORDER BY email COLLATE "C"`))
 }
 
@@ -245,6 +246,7 @@ func TestMigrations_EnforceNormalizedInvitationEmails(t *testing.T) {
 	// The first two become duplicates, which are allowed.
 	emails := []string{
 		"sam@example.com", " Sam@Example.com ", "\t\n\v\f\rTABS@example.com\r\f\v\n\t", "JOSÉ.İK@Example.com", "\u00a0Nbsp@example.com",
+		" \t\v",
 	}
 	var normalized []string
 	for _, email := range emails {

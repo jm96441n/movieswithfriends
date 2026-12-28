@@ -250,17 +250,18 @@ func TestProfileUpdate_PendingInvitations(t *testing.T) {
 		linker         identityaccess.InvitationLinker
 		email, current string
 		wantErr        bool
+		wantEmailErr   error
 		// want has the emails of the invitations linked to the profile. The one linked before the update always stays.
 		want []string
 	}{
 		"email changed":                {linker: linker, email: newEmail, current: password, want: []string{"earlier@example.com", "new@example.com"}},
 		"email changed, other case":    {linker: linker, email: " NEW@Example.com ", current: password, want: []string{"earlier@example.com", "new@example.com"}},
 		"only case and spaces changed": {linker: failingLinker{}, email: " JANE@Example.com\t", want: []string{"earlier@example.com"}},
-		"email in use, other case":     {linker: linker, email: "Taken@Example.com ", current: password, wantErr: true, want: []string{"earlier@example.com"}},
+		"email in use, other case":     {linker: linker, email: "Taken@Example.com ", current: password, wantEmailErr: identityaccess.ErrEmailInUse, want: []string{"earlier@example.com"}},
 		"email unchanged":              {linker: linker, email: email, want: []string{"earlier@example.com"}},
 		"email unchanged never links":  {linker: failingLinker{}, email: email, want: []string{"earlier@example.com"}},
 		"wrong password":               {linker: linker, email: newEmail, current: "wrong", wantErr: true, want: []string{"earlier@example.com"}},
-		"email in use":                 {linker: linker, email: takenEmail, current: password, wantErr: true, want: []string{"earlier@example.com"}},
+		"email in use":                 {linker: linker, email: takenEmail, current: password, wantEmailErr: identityaccess.ErrEmailInUse, want: []string{"earlier@example.com"}},
 		"linking fails, nothing saved": {linker: failingLinker{}, email: newEmail, current: password, wantErr: true, want: []string{"earlier@example.com"}},
 	}
 
@@ -291,10 +292,16 @@ func TestProfileUpdate_PendingInvitations(t *testing.T) {
 			profile, err := svc.GetProfileByID(ctx, idProfile)
 			testhelpers.Ok(t, err, "failed to get profile")
 			err = profile.Update(ctx, logger, identityaccess.ProfileUpdateReq{FirstName: "Janet", LastName: "Doe", Email: tc.email, CurrentPassword: tc.current})
-			testhelpers.Assert(t, (err != nil) == tc.wantErr, "expected an error: %t, got %v", tc.wantErr, err)
+			if tc.wantEmailErr != nil {
+				var editErr *identityaccess.ProfileEditValidationError
+				testhelpers.Assert(t, errors.As(err, &editErr), "expected a validation error, got %v", err)
+				testhelpers.Equals(t, tc.wantEmailErr, editErr.EmailError)
+			} else {
+				testhelpers.Assert(t, (err != nil) == tc.wantErr, "expected an error: %t, got %v", tc.wantErr, err)
+			}
 
 			wantEmail, wantName := identityaccess.NormalizeEmail(tc.email), "Janet"
-			if tc.wantErr {
+			if tc.wantErr || tc.wantEmailErr != nil {
 				wantEmail, wantName = email, "Jane"
 			}
 			saved, err := svc.GetProfileByID(ctx, idProfile)
