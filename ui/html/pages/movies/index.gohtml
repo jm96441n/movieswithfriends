@@ -34,7 +34,7 @@
       {{ template "search_results" . }}
     </div>
     <!-- Outside #search-results so a late search response can't remove an open modal -->
-    <div id="addToPartyModalContainer"></div>
+    {{ template "add_to_party_dialog" . }}
   </div>
   <!-- TODO: Pagination 
     <nav class="my-4">

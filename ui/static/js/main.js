@@ -21,15 +21,35 @@ function openInviteDialogFromLink() {
 }
 
 function addAddPartyModalAfterSwapListener() {
+  let opener = null
+  let closing = null
+
   // Not htmx.on: it waits for the window load event, so clicks made while
   // images are still loading would never open the modal
   document.body.addEventListener('htmx:afterSwap', function (evt) {
-    if (evt.detail.target.id === 'addToPartyModalContainer') {
-      const modalElement = document.getElementById('addToPartiesModal')
-      if (modalElement) {
-        const modal = new bootstrap.Modal(modalElement)
-        modal.show()
-      }
+    if (evt.detail.target.id !== 'addToPartyModalContainer') {
+      return
+    }
+    opener = evt.detail.requestConfig.elt
+    const dialog = document.getElementById('addToPartiesModal')
+    const show = () => bootstrap.Modal.getOrCreateInstance(dialog).show()
+    // Bootstrap does not open a dialog properly while it is still closing
+    if (closing === dialog) {
+      dialog.addEventListener('hidden.bs.modal', show, { once: true })
+    } else {
+      show()
+    }
+  })
+
+  document.body.addEventListener('hide.bs.modal', function (evt) {
+    closing = evt.target
+  })
+
+  document.body.addEventListener('hidden.bs.modal', function (evt) {
+    closing = null
+    // Bootstrap only does this for buttons with data-bs-toggle
+    if (evt.target.id === 'addToPartiesModal') {
+      opener?.focus()
     }
   })
 }
@@ -112,7 +132,6 @@ function addHtmxErrorAlertListener() {
     }
     const { elt, xhr, requestConfig } = evt.detail
     const { verb, path, parameters, triggeringEvent } = requestConfig
-    const dialog = elt.closest('.modal')
     const keys = [elt, JSON.stringify([verb, path, parameters])]
     keys.forEach((key) => newest.set(key, xhr))
 
@@ -132,7 +151,8 @@ function addHtmxErrorAlertListener() {
         const replaced = keys.some((key) => newest.get(key) !== xhr)
         // The status is 0 when no response arrived
         if (!replaced && (xhr.status === 0 || xhr.status >= 400)) {
-          showHtmxErrorAlert(dialog)
+          // Not looked up earlier: the dialog may show another form by now, and then the alert does not belong in it
+          showHtmxErrorAlert(elt.closest('.modal'))
           failure = { shownAt: performance.now(), keys }
         }
       })

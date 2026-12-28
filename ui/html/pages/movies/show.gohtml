@@ -77,6 +77,7 @@
                     class="btn btn-success btn-lg"
                     hx-get="/movies/{{ .Movie.ID }}/modal?type=id"
                     hx-target="#addToPartyModalContainer"
+                    hx-sync="#addToPartyModalContainer:replace"
                     hx-trigger="click"
                   >
                     <i aria-hidden="true" class="fas fa-plus me-2"></i> Add to Party
@@ -203,5 +204,5 @@
       </div>
     </div>
   </div>
-  <div id="addToPartyModalContainer"></div>
+  {{ template "add_to_party_dialog" . }}
 {{ end }}

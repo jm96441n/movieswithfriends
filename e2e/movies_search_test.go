@@ -22,6 +22,7 @@ func TestMovieSearch(t *testing.T) {
 		"testSearchSuccessfulSearchAndAddMovieToPartyWhenLoggedIn": testSearchSuccessfulSearchAndAddMovieToPartyWhenLoggedIn(ctx, connPool, page, port),
 		"testSearchErrorGoesAwayWithNextSearch":                    testSearchErrorGoesAwayWithNextSearch(ctx, connPool, page, port),
 		"testAddMovieToPartiesShowsErrors":                         testAddMovieToPartiesShowsErrors(ctx, connPool, page, port),
+		"testAddToPartyDialogOpensAgain":                           testAddToPartyDialogOpensAgain(ctx, connPool, page, port),
 	}
 
 	for name, testFn := range tests {
@@ -168,7 +169,7 @@ func testSearchSuccessfulSearchAndAddMovieToPartyWhenLoggedIn(ctx context.Contex
 			"The Matrix Revolutions": matrixThree,
 		}
 
-		// Each click on Add to Party replaces the dialog, which keeps its name.
+		// Each click on Add to Party loads the dialog's form again.
 		dialog := page.GetByRole("dialog", playwright.PageGetByRoleOptions{Name: "Add to Party", Exact: playwright.Bool(true)})
 		for _, movie := range []playwright.Locator{matrixOne, matrixOne, matrixTwo} {
 			helpers.Ok(t, movie.Locator("button:has-text('Add to Party')").Click(), "could not open the dialog")
@@ -178,6 +179,30 @@ func testSearchSuccessfulSearchAndAddMovieToPartyWhenLoggedIn(ctx context.Contex
 			helpers.Ok(t, dialog.GetByRole("button", playwright.LocatorGetByRoleOptions{Name: "Close", Exact: playwright.Bool(true)}).Click(), "could not close the dialog")
 			helpers.Ok(t, asserter.Locator(page.Locator("#addToPartiesModal")).ToBeHidden(), "expected the dialog to close")
 		}
+
+		// The dialog is for the movie that was clicked last, because the click cancels the earlier request.
+		firstRequests := make(chan playwright.Route, 1)
+		helpers.Ok(t, page.Route("**/modal?*", func(route playwright.Route) {
+			select {
+			case firstRequests <- route: // never answered
+			default:
+				_ = route.Continue()
+			}
+		}), "could not hold back the first request")
+		_, err = page.Evaluate(`() => document.body.addEventListener('htmx:sendAbort', () => document.body.setAttribute('data-canceled', ''), { once: true })`)
+		helpers.Ok(t, err, "could not listen for the canceled request")
+		_, err = page.ExpectRequest("**/modal?*", func() error { return matrixOne.Locator("button:has-text('Add to Party')").Click() })
+		helpers.Ok(t, err, "could not click Add to Party for the first movie")
+		helpers.Ok(t, matrixTwo.Locator("button:has-text('Add to Party')").Click(), "could not click Add to Party for the second movie")
+		helpers.Ok(t, asserter.Locator(page.Locator("body[data-canceled]")).ToHaveCount(1), "expected the second click to cancel the first request")
+		helpers.Ok(t, asserter.Locator(dialog).ToBeFocused(), "expected the dialog to open")
+		idMatrixTwo, err := matrixTwo.Locator("input[name=tmdb_id]").InputValue()
+		helpers.Ok(t, err, "could not get the movie's ID")
+		helpers.Ok(t, asserter.Locator(dialog.Locator("input[name=tmdb_id]")).ToHaveValue(idMatrixTwo), "expected the dialog of the second movie")
+		helpers.Ok(t, asserter.Locator(page.Locator("#htmx-error")).ToHaveCount(0), "expected no error for the canceled request")
+		helpers.Ok(t, page.Unroute("**/modal?*"), "could not unblock requests")
+		helpers.Ok(t, dialog.GetByRole("button", playwright.LocatorGetByRoleOptions{Name: "Close", Exact: playwright.Bool(true)}).Click(), "could not close the dialog")
+		helpers.Ok(t, asserter.Locator(page.Locator("#addToPartiesModal")).ToBeHidden(), "expected the dialog to close")
 
 		unwatchedCount := partyCfg.NumMovies - partyCfg.NumWatchedMovies
 		for title, locator := range cases {
@@ -274,10 +299,115 @@ func testAddMovieToPartiesShowsErrors(ctx context.Context, testConn *pgxpool.Poo
 		helpers.Ok(t, err, "failed to get the parties with the movie")
 		helpers.Equals(t, []int{firstID, secondID}, idParties)
 
+		// An error does not come back when the dialog is opened again.
+		closeButton := modal.GetByRole("button", playwright.LocatorGetByRoleOptions{Name: "Close", Exact: playwright.Bool(true)}).First()
+		openDialog := func() {
+			t.Helper()
+			helpers.Ok(t, addToParty.Click(), "could not open the dialog")
+			// Bootstrap ignores the close button until the dialog has finished opening, which is when it has the focus.
+			helpers.Ok(t, asserter.Locator(modal).ToBeFocused(), "expected the dialog to open")
+		}
+		openDialog()
+		helpers.Ok(t, page.Route("**/party_movies", func(route playwright.Route) { _ = route.Abort() }), "could not block requests")
+		helpers.Ok(t, done.Click(), "could not click Done")
+		helpers.Ok(t, asserter.Locator(modal.GetByRole("alert")).ToBeVisible(), "expected an error in the dialog")
+		helpers.Ok(t, page.Unroute("**/party_movies"), "could not unblock requests")
+		helpers.Ok(t, closeButton.Click(), "could not close the dialog")
+		helpers.Ok(t, asserter.Locator(modal).ToBeHidden(), "expected the dialog to close")
+		openDialog()
+		helpers.Ok(t, asserter.Locator(failure).ToHaveCount(0), "expected no error in the reopened dialog")
+
+		// A late error of an earlier form is shown on the page, not in the dialog that has been opened since.
+		lateRequests := make(chan playwright.Route, 1)
+		helpers.Ok(t, page.Route("**/party_movies", func(route playwright.Route) { lateRequests <- route }), "could not hold back the request")
+		_, err = page.ExpectRequest("**/party_movies", func() error { return done.Click() })
+		helpers.Ok(t, err, "could not click Done")
+		helpers.Ok(t, closeButton.Click(), "could not close the dialog")
+		helpers.Ok(t, asserter.Locator(modal).ToBeHidden(), "expected the dialog to close")
+		openDialog()
+		helpers.Ok(t, (<-lateRequests).Abort(), "could not fail the late request")
+		helpers.Ok(t, asserter.Locator(failure).ToBeInViewport(), "expected an error on the page")
+		helpers.Ok(t, asserter.Locator(modal.GetByRole("alert")).ToHaveCount(0), "expected no error in the reopened dialog")
+		helpers.Ok(t, page.Unroute("**/party_movies"), "could not unblock requests")
+		helpers.Ok(t, closeButton.Click(), "could not close the dialog")
+		helpers.Ok(t, asserter.Locator(modal).ToBeHidden(), "expected the dialog to close")
+
 		// A failure to open the dialog again is shown on the page, not in the closed dialog.
 		helpers.Ok(t, page.Route("**/modal?*", func(route playwright.Route) { _ = route.Abort() }), "could not block requests")
 		helpers.Ok(t, addToParty.Click(), "could not click Add to Party")
 		helpers.Ok(t, asserter.Locator(failure).ToBeInViewport(), "expected an error on the page")
 		helpers.Ok(t, page.Unroute("**/modal?*"), "could not unblock requests")
+	}
+}
+
+func testAddToPartyDialogOpensAgain(ctx context.Context, testConn *pgxpool.Pool, page playwright.Page, appPort string) func(t *testing.T) {
+	return func(t *testing.T) {
+		helpers.Setup(ctx, t, testConn, page)
+		account := helpers.SeedAccountWithProfile(ctx, t, testConn, helpers.TestAccountInfo{Email: "buddy@santa.com", Password: "anotherpassword", FirstName: "Buddy", LastName: "TheElf"})
+		partyName, _ := helpers.SeedPartyWithUsersAndMovies(ctx, t, testConn, helpers.PartyConfig{CurrentAccount: account, CurrentUserOwns: true})
+		movieID := helpers.SeedMovie(ctx, t, testConn, "Heat", 170)
+		_, err := testConn.Exec(ctx, `UPDATE movies SET release_date = '1995-12-15', trailer_url = '', genres = '{}'`)
+		helpers.Ok(t, err, "failed to complete the movie")
+		helpers.LoginAs(t, page, account)
+		t.Cleanup(func() {
+			helpers.Ok(t, page.EmulateMedia(playwright.PageEmulateMediaOptions{ReducedMotion: playwright.ReducedMotionNoPreference}), "could not restore the motion setting")
+		})
+
+		asserter := playwright.NewPlaywrightAssertions()
+		addToParty := page.GetByRole("button", playwright.PageGetByRoleOptions{Name: "Add to Party", Exact: playwright.Bool(true)})
+		dialog := page.GetByRole("dialog", playwright.PageGetByRoleOptions{Name: "Add to Party", Exact: playwright.Bool(true)})
+		closeButton := dialog.GetByRole("button", playwright.LocatorGetByRoleOptions{Name: "Close", Exact: playwright.Bool(true)})
+		expectOpen := func(t *testing.T) {
+			t.Helper()
+			// Bootstrap moves the focus when the dialog has finished opening, and removes the class when it starts to close.
+			helpers.Ok(t, asserter.Locator(page.Locator("#addToPartiesModal.show")).ToBeFocused(), "expected the dialog to open")
+			helpers.Ok(t, asserter.Locator(dialog.GetByText(partyName)).ToBeVisible(), "expected the party in the dialog")
+			helpers.Ok(t, asserter.Locator(page.Locator(".modal-backdrop")).ToHaveCount(1), "expected a single backdrop")
+			helpers.Ok(t, asserter.Locator(page.Locator("body.modal-open")).ToHaveCount(1), "expected the page behind the dialog not to scroll")
+		}
+		closeDialog := func(t *testing.T) {
+			t.Helper()
+			helpers.Ok(t, closeButton.Click(), "could not close the dialog")
+			helpers.Ok(t, asserter.Locator(addToParty).ToBeFocused(), "expected the focus on the button that opened the dialog")
+			helpers.Ok(t, asserter.Locator(dialog).ToHaveCount(0), "expected the dialog to close")
+			helpers.Ok(t, asserter.Locator(page.Locator(".modal-backdrop, body.modal-open, body[style*=overflow], body[style*=padding]")).ToHaveCount(0), "expected the page to be usable again")
+		}
+		// clickAfterResponse runs the script, which clicks Add to Party, and waits until the response is on the page.
+		clickAfterResponse := func(t *testing.T, script string) {
+			t.Helper()
+			_, err := addToParty.Evaluate(`(button, script) => new Promise((resolve) => {
+				document.body.addEventListener('htmx:afterSettle', resolve, { once: true })
+				new Function('button', script)(button)
+			})`, script)
+			helpers.Ok(t, err, "could not click Add to Party")
+		}
+
+		for _, motion := range []*playwright.ReducedMotion{playwright.ReducedMotionNoPreference, playwright.ReducedMotionReduce} {
+			t.Run(string(*motion), func(t *testing.T) {
+				helpers.Ok(t, page.EmulateMedia(playwright.PageEmulateMediaOptions{ReducedMotion: motion}), "could not set the motion setting")
+				_, err := page.Goto(fmt.Sprintf("http://localhost:%s/movies/%d", appPort, movieID))
+				helpers.Ok(t, err, "could not goto movie page")
+
+				for range 3 {
+					helpers.Ok(t, addToParty.Click(), "could not click Add to Party")
+					expectOpen(t)
+					closeDialog(t)
+				}
+
+				// The second response arrives while the dialog is opening.
+				clickAfterResponse(t, "button.click()")
+				clickAfterResponse(t, "button.click()")
+				expectOpen(t)
+
+				// It arrives while the dialog is open.
+				clickAfterResponse(t, "button.click()")
+				expectOpen(t)
+
+				// It arrives while the dialog is closing.
+				clickAfterResponse(t, "document.querySelector('#addToPartiesModal .btn-close').click(); button.click()")
+				expectOpen(t)
+				closeDialog(t)
+			})
+		}
 	}
 }

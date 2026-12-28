@@ -28,6 +28,7 @@
                   class="btn btn-success btn-sm"
                   hx-get="/movies/{{ .TMDBID }}/modal?type=tmdb"
                   hx-target="#addToPartyModalContainer"
+                  hx-sync="#addToPartyModalContainer:replace"
                   hx-trigger="click"
                 >
                   <i aria-hidden="true" class="fas fa-plus me-2"></i> Add to Party
