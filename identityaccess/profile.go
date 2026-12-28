@@ -158,7 +158,8 @@ func hashPassword(password string) ([]byte, error) {
 
 // Update saves the edited profile and account. The profile must come from ProfileService.GetProfileByID, because changing
 // the email also links the invitations sent to the new one. If the request has the email that p was loaded with, the stored
-// email stays, even if it has changed since. Afterwards p has the stored email.
+// email stays, even if it has changed since. Afterwards p has the stored email. If the request changes the email or password
+// and the password has changed since p was loaded, the current password is incorrect and nothing is saved.
 func (p *Profile) Update(ctx context.Context, logger *slog.Logger, req ProfileUpdateReq) error {
 	ctx, span, _ := metrics.SpanFromContext(ctx, "profile.Update")
 	defer span.End()
@@ -180,7 +181,7 @@ func (p *Profile) Update(ctx context.Context, logger *slog.Logger, req ProfileUp
 		LastName:  req.LastName,
 	}
 
-	updateAccountAttrs := store.AccountUpdateAttrs{ID: p.Account.ID}
+	updateAccountAttrs := store.AccountUpdateAttrs{ID: p.Account.ID, SessionVersion: p.Account.SessionVersion}
 
 	var onUpdated store.ProfileTxnFunc
 	if req.Email != p.Account.Email {
@@ -203,6 +204,10 @@ func (p *Profile) Update(ctx context.Context, logger *slog.Logger, req ProfileUp
 		if errors.Is(err, store.ErrDuplicateEmailAddress) {
 			logger.DebugContext(ctx, "email exists for another account")
 			return &ProfileEditValidationError{EmailError: ErrEmailInUse}
+		}
+		if errors.Is(err, store.ErrSessionVersionChanged) {
+			logger.InfoContext(ctx, "password changed while the profile was being updated")
+			return &ProfileEditValidationError{PasswordError: ErrCurrentPasswordIncorrect}
 		}
 		logger.ErrorContext(ctx, "error updating profile and account", slog.Any("error", err))
 		return err

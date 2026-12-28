@@ -249,7 +249,8 @@ func TestUpdateProfile(t *testing.T) {
 		"updateSucceedsNoPasswordChange": {
 			expectedErr: nil,
 			accountUpdateAttrs: store.AccountUpdateAttrs{
-				Email: newEmail,
+				SessionVersion: 1,
+				Email:          newEmail,
 			},
 			profileUpdateAttrs: store.ProfileUpdateAttrs{
 				FirstName: newFirstName,
@@ -266,8 +267,9 @@ func TestUpdateProfile(t *testing.T) {
 		"updateSucceedsWithPasswordChange": {
 			expectedErr: nil,
 			accountUpdateAttrs: store.AccountUpdateAttrs{
-				Email:    newEmail,
-				Password: newPassword,
+				SessionVersion: 1,
+				Email:          newEmail,
+				Password:       newPassword,
 			},
 			profileUpdateAttrs: store.ProfileUpdateAttrs{
 				FirstName: newFirstName,
@@ -296,7 +298,8 @@ func TestUpdateProfile(t *testing.T) {
 		},
 		"updateKeepsEmailWithPasswordChange": {
 			accountUpdateAttrs: store.AccountUpdateAttrs{
-				Password: newPassword,
+				SessionVersion: 1,
+				Password:       newPassword,
 			},
 			profileUpdateAttrs: store.ProfileUpdateAttrs{
 				FirstName: newFirstName,
@@ -310,10 +313,41 @@ func TestUpdateProfile(t *testing.T) {
 				SessionVersion:  2,
 			},
 		},
+		"updateFailsOldVersionPassword": {
+			expectedErr:        store.ErrSessionVersionChanged,
+			accountUpdateAttrs: store.AccountUpdateAttrs{Password: newPassword},
+			profileUpdateAttrs: store.ProfileUpdateAttrs{
+				FirstName: newFirstName,
+				LastName:  newLastName,
+			},
+			want: store.GetProfileResult{
+				FirstName:       originalFirstName,
+				LastName:        originalLastName,
+				AccountEmail:    originalEmail,
+				AccountPassword: originalPassword,
+				SessionVersion:  1,
+			},
+		},
+		"updateFailsOldVersionDupeEmail": {
+			expectedErr:        store.ErrSessionVersionChanged,
+			accountUpdateAttrs: store.AccountUpdateAttrs{Email: dupeEmail},
+			profileUpdateAttrs: store.ProfileUpdateAttrs{
+				FirstName: newFirstName,
+				LastName:  newLastName,
+			},
+			want: store.GetProfileResult{
+				FirstName:       originalFirstName,
+				LastName:        originalLastName,
+				AccountEmail:    originalEmail,
+				AccountPassword: originalPassword,
+				SessionVersion:  1,
+			},
+		},
 		"updateFailsWithoutPasswordDupeEmail": {
 			expectedErr: store.ErrDuplicateEmailAddress,
 			accountUpdateAttrs: store.AccountUpdateAttrs{
-				Email: dupeEmail,
+				SessionVersion: 1,
+				Email:          dupeEmail,
 			},
 			profileUpdateAttrs: store.ProfileUpdateAttrs{
 				FirstName: "newName",
@@ -330,8 +364,9 @@ func TestUpdateProfile(t *testing.T) {
 		"updateFailsWithPasswordDupeEmail": {
 			expectedErr: store.ErrDuplicateEmailAddress,
 			accountUpdateAttrs: store.AccountUpdateAttrs{
-				Email:    dupeEmail,
-				Password: []byte("newPassword"),
+				SessionVersion: 1,
+				Email:          dupeEmail,
+				Password:       []byte("newPassword"),
 			},
 			profileUpdateAttrs: store.ProfileUpdateAttrs{
 				FirstName: "newName",
@@ -401,7 +436,7 @@ func TestUpdateProfile_OnUpdated(t *testing.T) {
 	update := func(result error) error {
 		called := false
 		_, err := repo.UpdateProfile(ctx,
-			store.AccountUpdateAttrs{ID: idAccount, Email: "new@example.com", Password: []byte("new")},
+			store.AccountUpdateAttrs{ID: idAccount, SessionVersion: 1, Email: "new@example.com", Password: []byte("new")},
 			store.ProfileUpdateAttrs{ID: idProfile, FirstName: "Janet", LastName: "Smith"},
 			func(ctx context.Context, txn pgx.Tx, id int) error {
 				called = true
@@ -470,7 +505,7 @@ func TestTakenEmailIsNotInDBLog(t *testing.T) {
 
 	for _, password := range [][]byte{nil, []byte("new")} {
 		_, err = repo.UpdateProfile(ctx,
-			store.AccountUpdateAttrs{ID: idAccount, Email: takenEmail, Password: password},
+			store.AccountUpdateAttrs{ID: idAccount, SessionVersion: 1, Email: takenEmail, Password: password},
 			store.ProfileUpdateAttrs{ID: idProfile, FirstName: "Sam", LastName: "Doe"}, nil)
 		testhelpers.Assert(t, errors.Is(err, store.ErrDuplicateEmailAddress), "expected error %v, got %v", store.ErrDuplicateEmailAddress, err)
 	}
@@ -495,7 +530,7 @@ func TestSimultaneousUseOfEmail(t *testing.T) {
 	}
 	changeEmail := func(ctx context.Context, repo *store.ProfileRepository, idProfile, idAccount int) error {
 		_, err := repo.UpdateProfile(ctx,
-			store.AccountUpdateAttrs{ID: idAccount, Email: email},
+			store.AccountUpdateAttrs{ID: idAccount, SessionVersion: 1, Email: email},
 			store.ProfileUpdateAttrs{ID: idProfile, FirstName: "Second", LastName: "Doe"}, nil)
 		return err
 	}

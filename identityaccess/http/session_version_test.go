@@ -10,6 +10,7 @@ import (
 	"net/url"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/jackc/pgx/v5/pgxpool"
 	"github.com/jm96441n/movieswithfriends/identityaccess"
@@ -597,4 +598,61 @@ func TestSessionVersion_DatabaseFailure(t *testing.T) {
 
 	rec, called, _ := env.visit(newLoggedInRequest(t, env.accessor, http.MethodGet, "/", 1), false)
 	assertServerError(t, rec, called)
+}
+
+// The password changes after the edit has passed the session check and loaded the profile, but before it is saved.
+func TestProfileEditHandler_OverlapWithPasswordChange(t *testing.T) {
+	t.Parallel()
+
+	ctx, cancel := context.WithTimeout(context.Background(), time.Minute)
+	t.Cleanup(cancel)
+	editEnv := newProfileEditEnv(t, "identityaccess_http_edit_password_overlap_schema")
+	env := newSessionVersionEnv(editEnv.connPool)
+	env.handlers = editEnv.newHandlers(t, slog.New(slog.DiscardHandler))
+
+	profile := env.createProfile(t, "jane@example.com")
+	login := env.login(t, "jane@example.com")
+
+	txn, err := env.connPool.Begin(ctx)
+	testhelpers.Ok(t, err, "failed to begin transaction")
+	defer txn.Rollback(ctx)
+	_, err = txn.Exec(ctx, "update accounts set password = 'changed', session_version = session_version + 1 where id_account = $1", profile.Account.ID)
+	testhelpers.Ok(t, err, "failed to change the password")
+
+	req := followUpRequest(http.MethodPost, "/profile", login)
+	req.PostForm = url.Values{
+		"firstName":       {"Janet"},
+		"lastName":        {"Doe"},
+		"email":           {"jane@example.com"},
+		"currentPassword": {profileEditPassword},
+		"newPassword":     {"1NewPassword"},
+		"confirmPassword": {"1NewPassword"},
+	}
+	req.Form = req.PostForm
+	rec := httptest.NewRecorder()
+	done := make(chan struct{})
+	go func() {
+		defer close(done)
+		env.middleware.AuthenticateMiddleware()(env.middleware.AuthenticatedMiddleware()(env.handlers.ProfileEditHandler))(rec, req)
+	}()
+	testhelpers.WaitForBlockedBy(ctx, t, env.connPool, txn.Conn().PgConn().PID())
+	testhelpers.Ok(t, txn.Commit(ctx), "failed to commit the password change")
+	<-done
+
+	testhelpers.Equals(t, http.StatusBadRequest, rec.Code)
+	body := rec.Body.String()
+	inputs := parseInputs(body)
+	testhelpers.Equals(t, "Janet", inputs["firstName"]["value"])
+	testhelpers.Equals(t, "true", inputs["currentPassword"]["aria-invalid"])
+	testhelpers.Equals(t, "Current password is incorrect", elementText(t, body, "currentPasswordFeedback"))
+	assertNewPasswordCleared(t, body, true)
+
+	// Showing the flash message saves the session, which must keep the old version.
+	next := followUpRequest(http.MethodGet, "/profile", rec)
+	version, err := env.accessor.GetSessionVersionFromSession(ctx, next)
+	testhelpers.Ok(t, err, "failed to get session version")
+	testhelpers.Equals(t, profile.Account.SessionVersion, version)
+	env.assertRejected(t, func(target string) *http.Request {
+		return followUpRequest(http.MethodGet, target, rec)
+	})
 }

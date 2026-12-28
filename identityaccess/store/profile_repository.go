@@ -21,6 +21,7 @@ const pgUniqueViolationCode = "23505"
 var (
 	ErrNoRecord              = errors.New("store: no matching record found")
 	ErrDuplicateEmailAddress = errors.New("email address already exists")
+	ErrSessionVersionChanged = errors.New("store: session version of the account has changed")
 )
 
 func NewProfileRepository(db *pgxpool.Pool) *ProfileRepository {
@@ -269,6 +270,9 @@ type AccountUpdateAttrs struct {
 	ID       int
 	Email    string
 	Password []byte
+	// SessionVersion is the version that was loaded together with the password hash that the current password was checked
+	// against. It is only used, and then required, when Email or Password is set.
+	SessionVersion int
 }
 
 // LogValue implements slog.LogValuer so that logging the attributes never exposes the password hash or email.
@@ -301,7 +305,8 @@ func (r UpdateProfileResult) LogValue() slog.Value {
 const getUpdatedAccountQuery = `select email, session_version from accounts where id_account = $1`
 
 // UpdateProfile updates the account and profile. The account's session version increases when the password is updated. The
-// database only accepts a normalized email. If onUpdated is set and fails, neither is updated.
+// database only accepts a normalized email. If onUpdated is set and fails, neither is updated. Neither is updated either if
+// the email or password is set and the account has another session version, which returns ErrSessionVersionChanged.
 func (p *ProfileRepository) UpdateProfile(ctx context.Context, accountAttrs AccountUpdateAttrs, profileAttrs ProfileUpdateAttrs, onUpdated ProfileTxnFunc) (UpdateProfileResult, error) {
 	ctx, span, _ := metrics.SpanFromContext(ctx, "profileRepository.UpdateProfile")
 	defer span.End()
@@ -347,11 +352,10 @@ func (p *ProfileRepository) UpdateProfile(ctx context.Context, accountAttrs Acco
 	return res, nil
 }
 
-// isEmailTakenQuery returns no row if the account does not exist.
-const isEmailTakenQuery = `
-  select exists(select 1 from accounts other where other.email = $1 and other.id_account <> accounts.id_account)
-  from accounts
-  where id_account = $2`
+// lockAccountQuery takes the lock that changing the email needs, so that it does not have to be upgraded.
+const lockAccountQuery = `select session_version from accounts where id_account = $1 for update`
+
+const isEmailTakenQuery = `select exists(select 1 from accounts where email = $1 and id_account <> $2)`
 
 const updatePasswordQuery = `update accounts set password = $1, session_version = session_version + 1 where id_account = $2`
 
@@ -359,6 +363,23 @@ const updatePasswordQuery = `update accounts set password = $1, session_version 
 func updateAccount(ctx context.Context, txn pgx.Tx, attrs AccountUpdateAttrs) error {
 	ctx, span, _ := metrics.SpanFromContext(ctx, "profileRepository.updateAccount")
 	defer span.End()
+
+	if attrs.Email == "" && len(attrs.Password) == 0 {
+		return nil
+	}
+
+	// The lock keeps the password from changing between this check and the commit.
+	var sessionVersion int
+	err := txn.QueryRow(ctx, lockAccountQuery, attrs.ID).Scan(&sessionVersion)
+	if err != nil {
+		if errors.Is(err, pgx.ErrNoRows) {
+			return ErrNoRecord
+		}
+		return err
+	}
+	if sessionVersion != attrs.SessionVersion {
+		return ErrSessionVersionChanged
+	}
 
 	if attrs.Email != "" {
 		err := updateEmail(ctx, txn, attrs.ID, attrs.Email)
@@ -383,9 +404,6 @@ func updateEmail(ctx context.Context, txn pgx.Tx, idAccount int, email string) e
 	var taken bool
 	err := txn.QueryRow(ctx, isEmailTakenQuery, email, idAccount).Scan(&taken)
 	if err != nil {
-		if errors.Is(err, pgx.ErrNoRows) {
-			return ErrNoRecord
-		}
 		return err
 	}
 	if taken {
