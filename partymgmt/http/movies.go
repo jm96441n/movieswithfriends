@@ -1,6 +1,7 @@
 package http
 
 import (
+	"context"
 	"errors"
 	"fmt"
 	"log/slog"
@@ -27,14 +28,21 @@ func (h *Handlers) MoviesIndexHandler(w http.ResponseWriter, r *http.Request) {
 	templateData.SearchValue = queryParams.Get("search")
 	term := strings.TrimSpace(queryParams.Get("search"))
 
-	movies, err := h.moviesService.SearchMovies(ctx, logger, term)
-	if err != nil {
-		// degrade to empty results; the error is logged for debugging
-		logger.ErrorContext(ctx, "failed to search movies", slog.Any("error", err))
-		movies = nil
+	// An empty term is what htmx sends when the user clears the search box.
+	if term != "" {
+		movies, err := h.moviesService.SearchMovies(ctx, logger, term)
+		if err != nil {
+			if errors.Is(ctx.Err(), context.Canceled) {
+				logger.InfoContext(ctx, "movie search canceled by the client", slog.Any("error", err))
+			} else {
+				logger.ErrorContext(ctx, "failed to search movies", slog.Any("error", err))
+			}
+			// The status stays 200, because htmx neither swaps in error responses nor restores a page from them.
+			templateData.SearchFailed = true
+			w.Header().Set("Cache-Control", "no-store")
+		}
+		templateData.Movies = movies
 	}
-
-	templateData.Movies = movies
 
 	if web.WantsFragment(w, r) {
 		h.renderer.RenderPartial(w, r, http.StatusOK, "movies/partials/search_results.gohtml", templateData)

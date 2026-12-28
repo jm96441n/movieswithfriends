@@ -3,6 +3,7 @@ package partymgmt
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"log/slog"
@@ -68,7 +69,7 @@ type Genre struct {
 // NewTMDBClient loads the movie genres from TMDB before it returns.
 func NewTMDBClient(ctx context.Context, baseURL, apiKey string, logger *slog.Logger) (*TMDBClient, error) {
 	httpClient := retryablehttp.NewClient()
-	httpClient.Logger = logger
+	httpClient.Logger = retryLogger{logger}
 	client := &TMDBClient{
 		client:     httpClient,
 		baseURL:    baseURL,
@@ -81,6 +82,19 @@ func NewTMDBClient(ctx context.Context, baseURL, apiKey string, logger *slog.Log
 		return nil, fmt.Errorf("failed to fill cache: %w", err)
 	}
 	return client, nil
+}
+
+// retryLogger keeps requests that the caller canceled, such as when the user leaves the page, from being logged as errors.
+type retryLogger struct{ *slog.Logger }
+
+func (l retryLogger) Error(msg string, keysAndValues ...any) {
+	for _, value := range keysAndValues {
+		if err, ok := value.(error); ok && errors.Is(err, context.Canceled) {
+			l.Logger.Info(msg, keysAndValues...)
+			return
+		}
+	}
+	l.Logger.Error(msg, keysAndValues...)
 }
 
 func (t *TMDBClient) GetGenre(genreID int) (Genre, error) {

@@ -312,7 +312,7 @@ func newPartyApp(t *testing.T, conn *pgxpool.Pool) partyApp {
 		if strings.Contains(r.URL.Path, "424242") {
 			lookups.Add(1)
 		}
-		if strings.Contains(r.URL.Path, fmt.Sprint(brokenTMDBID)) {
+		if strings.Contains(r.URL.RequestURI(), fmt.Sprint(brokenTMDBID)) {
 			fmt.Fprint(w, "not JSON")
 			return
 		}

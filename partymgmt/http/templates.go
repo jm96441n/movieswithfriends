@@ -21,6 +21,7 @@ type MoviesTemplateData struct {
 	Movie                    partymgmt.Movie
 	MovieAddedToCurrentParty bool
 	SearchValue              string
+	SearchFailed             bool
 	web.BaseTemplateData
 }
 

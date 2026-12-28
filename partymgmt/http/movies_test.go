@@ -50,6 +50,81 @@ func TestMoviesIndexHandler_FragmentOnlyForHTMXSwaps(t *testing.T) {
 	}
 }
 
+func TestMoviesIndexHandler_NoResults(t *testing.T) {
+	t.Parallel()
+
+	// The search does not use the database.
+	connPool, err := pgxpool.New(context.Background(), "postgres://localhost/unused")
+	testhelpers.Ok(t, err, "failed to create pool")
+	t.Cleanup(connPool.Close)
+
+	const (
+		start       = "Start typing"
+		noMovies    = "No movies found"
+		unavailable = "Movie search is unavailable"
+	)
+	brokenSearch := fmt.Sprintf("/movies?search=heat+%%26+%d", brokenTMDBID)
+	searchBox := fmt.Sprintf(`value="heat &amp; %d"`, brokenTMDBID)
+	retryLink := fmt.Sprintf(`href="/movies?search=heat%%20%%26%%20%d"`, brokenTMDBID)
+
+	tests := map[string]struct {
+		target      string
+		htmx        bool
+		canceled    bool
+		wantMessage string
+		want        []string
+		wantCache   string
+		wantErrors  int
+	}{
+		"no search": {target: "/movies", wantMessage: start},
+		// Canceled, so that a search would fail.
+		"empty search":  {target: "/movies?search=", htmx: true, canceled: true, wantMessage: start},
+		"nothing found": {target: "/movies?search=heat", wantMessage: noMovies},
+		"search fails": {
+			target: brokenSearch, wantMessage: unavailable, want: []string{searchBox, retryLink, `hx-history="false"`},
+			wantCache: "no-store", wantErrors: 1,
+		},
+		"search fails in htmx": {
+			target: brokenSearch, htmx: true, wantMessage: unavailable, want: []string{retryLink, `hx-history="false"`},
+			wantCache: "no-store", wantErrors: 1,
+		},
+		"canceled by the client": {
+			target: "/movies?search=heat", htmx: true, canceled: true, wantMessage: unavailable, wantCache: "no-store",
+		},
+	}
+	for name, tc := range tests {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+
+			app := newPartyApp(t, connPool)
+			ctx, cancel := context.WithCancel(t.Context())
+			defer cancel()
+			if tc.canceled {
+				cancel()
+			}
+			req := httptest.NewRequestWithContext(ctx, http.MethodGet, tc.target, nil)
+			if tc.htmx {
+				req.Header.Set("HX-Request", "true")
+			}
+			rec := httptest.NewRecorder()
+			app.handlerFor(1).ServeHTTP(rec, req)
+
+			testhelpers.Equals(t, http.StatusOK, rec.Code)
+			testhelpers.Equals(t, !tc.htmx, strings.Contains(rec.Body.String(), "<html"))
+			testhelpers.Equals(t, tc.wantCache, rec.Header().Get("Cache-Control"))
+			for _, message := range []string{start, noMovies, unavailable} {
+				want := message == tc.wantMessage
+				testhelpers.Assert(t, strings.Contains(rec.Body.String(), message) == want, "expected presence of %q to be %t", message, want)
+			}
+			for _, text := range tc.want {
+				testhelpers.Assert(t, strings.Contains(rec.Body.String(), text), "expected %q in %s", text, rec.Body)
+			}
+			testhelpers.Equals(t, tc.wantErrors, strings.Count(app.errorLog.String(), "level=ERROR"))
+			testhelpers.Equals(t, 0, len(app.flash.errors))
+		})
+	}
+}
+
 func TestMoviesCreateHandler_TMDBFails(t *testing.T) {
 	t.Parallel()
 

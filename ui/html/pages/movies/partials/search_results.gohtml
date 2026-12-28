@@ -45,21 +45,39 @@
       </div>
     </div>
   {{- else }}
-    <div class="col-12">
-      <div class="mwf-empty">
-        {{ if .SearchValue }}
-          <i aria-hidden="true" class="fas fa-search d-block mb-2"></i>
-          <p>
-            No movies found for &ldquo;{{ .SearchValue }}&rdquo;. Check the
-            spelling or try fewer words.
-          </p>
-          <a href="/movies" class="btn btn-outline-primary">Clear Search</a>
-        {{ else }}
-          <i aria-hidden="true" class="fas fa-film d-block mb-2"></i>
-          Start typing above to find movies to add to your parties
-        {{ end }}
+    {{ if .SearchFailed }}
+      <!-- hx-history keeps htmx from saving the failure, so that going back searches again -->
+      <div class="col-12" hx-history="false">
+        <div class="mwf-empty">
+          <i
+            aria-hidden="true"
+            class="fas fa-exclamation-triangle d-block mb-2"
+          ></i>
+          <p>Movie search is unavailable right now. Please try again.</p>
+          <a
+            href="/movies?search={{ .SearchValue }}"
+            class="btn btn-outline-primary"
+            >Try Again</a
+          >
+        </div>
       </div>
-    </div>
+    {{ else }}
+      <div class="col-12">
+        <div class="mwf-empty">
+          {{ if .SearchValue }}
+            <i aria-hidden="true" class="fas fa-search d-block mb-2"></i>
+            <p>
+              No movies found for &ldquo;{{ .SearchValue }}&rdquo;. Check the
+              spelling or try fewer words.
+            </p>
+            <a href="/movies" class="btn btn-outline-primary">Clear Search</a>
+          {{ else }}
+            <i aria-hidden="true" class="fas fa-film d-block mb-2"></i>
+            Start typing above to find movies to add to your parties
+          {{ end }}
+        </div>
+      </div>
+    {{ end }}
   {{- end }}
 {{ end }}
 
