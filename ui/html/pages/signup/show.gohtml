@@ -102,7 +102,8 @@
                     id="password"
                     {{ fieldAria .HasPasswordError "passwordFeedback" "passwordRules" }}
                     required
-                    pattern="(?=.*\d)(?=.*[a-z])(?=.*[A-Z]).{8,{{ .MaxPasswordBytes }}}"
+                    {{/* Like the server, count characters (not UTF-16 units) and accept accented letters. minlength would count units. */}}
+                    pattern="(?=.*\d)(?=.*\p{Changes_When_Uppercased})(?=.*\p{Changes_When_Lowercased}).{8,{{ .MaxPasswordBytes }}}"
                     title="Must contain at least one number and one uppercase and lowercase letter, and be 8 to {{ .MaxPasswordBytes }} characters long"
                   />
                   <button

@@ -108,9 +108,11 @@ func validateText(value string, maxLength int, errMissing, errTooLong error) err
 	return nil
 }
 
+// validatePassword applies the rules for new passwords. The minimum length counts characters, the maximum counts bytes.
+// Existing passwords may not follow the rules, so it must not be used to check credentials.
 func validatePassword(password string) error {
 	var err error
-	if len(password) < 8 {
+	if utf8.RuneCountInString(password) < 8 {
 		err = errors.Join(err, ErrPasswordTooShort)
 	}
 

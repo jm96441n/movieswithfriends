@@ -51,6 +51,61 @@ func TestSignupReq_Validate(t *testing.T) {
 			},
 			want: &identityaccess.SignupValidationError{PasswordError: identityaccess.ErrPasswordTooShort},
 		},
+		"passwordTooShortAccented": {
+			req: &identityaccess.SignupReq{
+				Email:     "email@email.com",
+				Password:  "1Passwé",
+				FirstName: "FirstName",
+				LastName:  "Lastname",
+			},
+			want: &identityaccess.SignupValidationError{PasswordError: identityaccess.ErrPasswordTooShort},
+		},
+		"passwordShortestAccented": {
+			req: &identityaccess.SignupReq{
+				Email:     "email@email.com",
+				Password:  "1Passwéé",
+				FirstName: "FirstName",
+				LastName:  "Lastname",
+			},
+			want: nil,
+		},
+		"passwordTooShortEmoji": {
+			req: &identityaccess.SignupReq{
+				Email:     "email@email.com",
+				Password:  "1Pa🎬🎬🎬🎬",
+				FirstName: "FirstName",
+				LastName:  "Lastname",
+			},
+			want: &identityaccess.SignupValidationError{PasswordError: identityaccess.ErrPasswordTooShort},
+		},
+		"passwordShortestEmoji": {
+			req: &identityaccess.SignupReq{
+				Email:     "email@email.com",
+				Password:  "1Pa🎬🎬🎬🎬🎬",
+				FirstName: "FirstName",
+				LastName:  "Lastname",
+			},
+			want: nil,
+		},
+		// NUL and invalid UTF-8 are allowed, and each invalid byte counts as one character.
+		"passwordTooShortInvalidUTF8": {
+			req: &identityaccess.SignupReq{
+				Email:     "email@email.com",
+				Password:  "1Pa\x00\xff\xff\xff",
+				FirstName: "FirstName",
+				LastName:  "Lastname",
+			},
+			want: &identityaccess.SignupValidationError{PasswordError: identityaccess.ErrPasswordTooShort},
+		},
+		"passwordShortestInvalidUTF8": {
+			req: &identityaccess.SignupReq{
+				Email:     "email@email.com",
+				Password:  "1Pa\x00\xff\xff\xff\xff",
+				FirstName: "FirstName",
+				LastName:  "Lastname",
+			},
+			want: nil,
+		},
 		"passwordMissingNumber": {
 			req: &identityaccess.SignupReq{
 				Email:     "email@email.com",
@@ -149,6 +204,12 @@ func TestAuthenticator_Authenticate(t *testing.T) {
 	seedProfile(ctx, t, connPool, existingUserEmail, hashedPassword)
 	seedProfile(ctx, t, connPool, identityaccess.NormalizeEmail("JOSÉ@example.com"), hashedPassword)
 
+	// Passwords like this one were accepted when their length was counted in bytes.
+	shortPassword := "1Passwé"
+	hashedShortPassword, err := bcrypt.GenerateFromPassword([]byte(shortPassword), bcrypt.DefaultCost)
+	testhelpers.Ok(t, err, "failed to generate password hash")
+	seedProfile(ctx, t, connPool, "short@example.com", hashedShortPassword)
+
 	authenticator := &identityaccess.Authenticator{
 		ProfileRepository: store.NewProfileRepository(connPool),
 	}
@@ -162,6 +223,10 @@ func TestAuthenticator_Authenticate(t *testing.T) {
 			expectedErr: nil,
 			email:       existingUserEmail,
 			password:    existingUserPassword,
+		},
+		"existingPasswordIsShorterThanTheMinimum": {
+			email:    "short@example.com",
+			password: shortPassword,
 		},
 		"emailInOtherCaseWithSpaces": {
 			email:    " EMAIL@Email.com\t",

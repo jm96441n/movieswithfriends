@@ -178,12 +178,18 @@ func testSignupFailsWithFormValidations(ctx context.Context, testConn *pgxpool.P
 		helpers.Ok(t, playwright.NewPlaywrightAssertions().Locator(page.Locator(".invalid-feedback:visible")).ToHaveText("Enter a valid email address, like name@example.com"), "expected only the email to be rejected")
 		helpers.FillInField(t, helpers.FormField{Label: "Email", Value: "buddy3@santa.com"}, page)
 
-		// the browser applies the longest password length too, without cutting the password off
+		// the browser applies the password rules too, without cutting the password off
 		checker := playwright.NewPlaywrightAssertions()
-		for password, invalid := range map[string]string{strings.Repeat("aB3", 24): "false", strings.Repeat("aB3", 24) + "a": "true"} {
+		for password, invalid := range map[string]string{
+			strings.Repeat("aB3", 24): "false", strings.Repeat("aB3", 24) + "a": "true",
+			// like the server, it counts characters, even those that JavaScript counts as two
+			"1Passwé": "true", "1Passwéé": "false", "1Pa🎬🎬🎬🎬": "true", "1Pa🎬🎬🎬🎬🎬": "false",
+			// and it accepts accented letters as uppercase and lowercase
+			"1passwoÉ": "false", "1PASSWOé": "false", "1passwoé": "true", "1PASSWOÉ": "true", "PasswordÉé": "true",
+		} {
 			helpers.FillInField(t, helpers.FormField{Label: "Password", Value: password}, page)
 			helpers.Ok(t, checker.Locator(page.Locator("#password")).ToHaveValue(password), "expected the whole password to be kept")
-			helpers.Ok(t, checker.Locator(page.Locator("#password")).ToHaveAttribute("aria-invalid", invalid), "unexpected validity of a password of %d bytes", len(password))
+			helpers.Ok(t, checker.Locator(page.Locator("#password")).ToHaveAttribute("aria-invalid", invalid), "unexpected validity of password %q", password)
 		}
 	}
 }

@@ -60,8 +60,13 @@ func TestProfileUpdate(t *testing.T) {
 			email: email, current: password, new: "1Short", confirm: "1Short",
 			wantNewErrs: []error{identityaccess.ErrPasswordTooShort},
 		},
-		"password change to the longest password":            {email: email, current: password, new: longest, confirm: longest},
-		"password change to the longest multi-byte password": {email: email, current: password, new: longestMultiByte, confirm: longestMultiByte},
+		"password change to a short multi-byte password": {
+			email: email, current: password, new: "1Passwé", confirm: "1Passwé",
+			wantNewErrs: []error{identityaccess.ErrPasswordTooShort},
+		},
+		"password change to the shortest multi-byte password": {email: email, current: password, new: "1Passwéé", confirm: "1Passwéé"},
+		"password change to the longest password":             {email: email, current: password, new: longest, confirm: longest},
+		"password change to the longest multi-byte password":  {email: email, current: password, new: longestMultiByte, confirm: longestMultiByte},
 		"password change to a too long password": {
 			email: email, current: password, new: longest + "a", confirm: longest + "a",
 			wantNewErrs: []error{identityaccess.ErrPasswordTooLong},
