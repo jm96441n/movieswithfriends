@@ -60,7 +60,14 @@
               </div>
               <div class="col-md-9">
                 <div class="mwf-eyebrow mb-1">Now Showing</div>
-                <h2 class="h3 mb-2 text-break">{{ $selectedMovie.Title }}</h2>
+                <div class="d-flex flex-wrap align-items-center column-gap-3 row-gap-2 mb-2">
+                  <h2 class="h3 mb-0 text-break">{{ $selectedMovie.Title }}</h2>
+                  {{ with $selectedMovie.Rating }}
+                    <span class="badge bg-warning text-body" id="selected-movie-rating"
+                      >TMDB rating: {{ . }}</span
+                    >
+                  {{ end }}
+                </div>
                 {{ with $selectedMovie }}
                   {{ if or .ReleaseDate .Genres .Runtime }}
                     <p class="text-muted mb-4" id="selected-movie-details">

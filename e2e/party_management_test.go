@@ -746,17 +746,20 @@ func testSelectedMovieDetails(ctx context.Context, testConn *pgxpool.Pool, page 
 
 		asserter := playwright.NewPlaywrightAssertions()
 		details := page.Locator("#selected-movie-details")
+		rating := page.GetByText("TMDB rating")
 		trailer := page.GetByRole("link", playwright.PageGetByRoleOptions{Name: "Watch Trailer"})
 
-		update(`runtime = 170, release_date = '1995-06-15', genres = '{Crime,Drama}', tagline = 'A crime saga', trailer_url = 'https://www.youtube.com/watch?v=heat'`)
+		update(`runtime = 170, rating = 7.853, release_date = '1995-06-15', genres = '{Crime,Drama}', tagline = 'A crime saga', trailer_url = 'https://www.youtube.com/watch?v=heat'`)
 		helpers.Ok(t, asserter.Locator(details).ToHaveText(regexp.MustCompile(`^\s*Jun 15, 1995\s+•\s+Crime, Drama\s+•\s+2h 50m\s*$`)), "expected all details")
+		helpers.Ok(t, asserter.Locator(rating).ToHaveText("TMDB rating: 7.853"), "expected the rating")
 		helpers.Ok(t, asserter.Locator(page.GetByText("A crime saga")).ToBeVisible(), "expected the tagline")
 		helpers.Ok(t, asserter.Locator(trailer).ToHaveAttribute("href", "https://www.youtube.com/watch?v=heat"), "expected a link to the trailer")
 		helpers.Ok(t, asserter.Locator(trailer).ToHaveAttribute("target", "_blank"), "expected the trailer to open in a new tab")
 		expectActionsStackedOnPhones(t, page, "Watch Trailer", "Mark as Watched", "Pick Another")
 
-		update(`runtime = NULL, release_date = NULL, genres = NULL, tagline = '', trailer_url = NULL`)
+		update(`runtime = NULL, rating = NULL, release_date = NULL, genres = NULL, tagline = '', trailer_url = NULL`)
 		helpers.Ok(t, asserter.Locator(details).ToHaveCount(0), "expected no details")
+		helpers.Ok(t, asserter.Locator(rating).ToHaveCount(0), "expected no rating")
 		helpers.Ok(t, asserter.Locator(page.GetByText("Trailer")).ToHaveCount(0), "expected no trailer button")
 		helpers.Ok(t, asserter.Locator(page.GetByRole("button", playwright.PageGetByRoleOptions{Name: "Mark as Watched"})).ToBeVisible(), "expected the other buttons")
 		expectActionsStackedOnPhones(t, page, "Mark as Watched", "Pick Another")

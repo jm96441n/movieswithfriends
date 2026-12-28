@@ -42,16 +42,18 @@ type PartyMovie struct {
 	ID    int    `json:"id_movie"`
 	Title string `json:"title"`
 	// ReleaseDate is formatted as YYYY-MM-DD.
-	ReleaseDate string    `json:"release_date"`
-	TrailerURL  string    `json:"trailer_url"`
-	PosterURL   string    `json:"poster_url"`
-	Runtime     int       `json:"runtime"`
-	Tagline     string    `json:"tagline"`
-	Genres      []string  `json:"genres"`
-	WatchDate   time.Time `json:"watch_date"`
-	AddedBy     FullName  `json:"added_by"`
-	AddedOn     time.Time `json:"created_at"`
-	PartyName   string
+	ReleaseDate string `json:"release_date"`
+	TrailerURL  string `json:"trailer_url"`
+	PosterURL   string `json:"poster_url"`
+	Runtime     int    `json:"runtime"`
+	// Rating is the average vote on TMDB, from 0 to 10.
+	Rating    float64   `json:"rating"`
+	Tagline   string    `json:"tagline"`
+	Genres    []string  `json:"genres"`
+	WatchDate time.Time `json:"watch_date"`
+	AddedBy   FullName  `json:"added_by"`
+	AddedOn   time.Time `json:"created_at"`
+	PartyName string
 }
 
 type MoviesByStatus struct {

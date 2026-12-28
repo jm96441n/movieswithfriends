@@ -545,7 +545,7 @@ func TestGetMoviesForParty_Details(t *testing.T) {
 	idParty := seedParty(ctx, t, connPool, "test-party", "abcdef")
 
 	complete := seedPartyMovie(ctx, t, connPool, idParty, idProfile, store.WatchStatusSelected)
-	_, err := connPool.Exec(ctx, `update movies set runtime = 170, release_date = '1995-12-15', tagline = 'A Los Angeles crime saga',
+	_, err := connPool.Exec(ctx, `update movies set runtime = 170, rating = 7.853, release_date = '1995-12-15', tagline = 'A Los Angeles crime saga',
 		trailer_url = 'https://www.youtube.com/watch?v=heat', genres = '{Crime,Drama}' where id_movie = $1`, complete)
 	testhelpers.Ok(t, err, "failed to set details")
 	nulls := seedPartyMovie(ctx, t, connPool, idParty, idProfile, store.WatchStatusUnwatched)
@@ -557,6 +557,7 @@ func TestGetMoviesForParty_Details(t *testing.T) {
 	type details struct {
 		ID          int      `json:"id_movie"`
 		Runtime     *int     `json:"runtime"`
+		Rating      *float64 `json:"rating"`
 		ReleaseDate *string  `json:"release_date"`
 		Tagline     string   `json:"tagline"`
 		TrailerURL  *string  `json:"trailer_url"`
@@ -573,11 +574,11 @@ func TestGetMoviesForParty_Details(t *testing.T) {
 	})
 	testhelpers.Ok(t, err, "failed to get movies")
 
-	runtime, zero, date, trailer, noTrailer := 170, 0, "1995-12-15", "https://www.youtube.com/watch?v=heat", ""
+	runtime, zero, rating, noRating, date, trailer, noTrailer := 170, 0, 7.853, 0.0, "1995-12-15", "https://www.youtube.com/watch?v=heat", ""
 	testhelpers.Equals(t, map[int]details{
-		complete: {ID: complete, Runtime: &runtime, ReleaseDate: &date, Tagline: "A Los Angeles crime saga", TrailerURL: &trailer, Genres: []string{"Crime", "Drama"}},
+		complete: {ID: complete, Runtime: &runtime, Rating: &rating, ReleaseDate: &date, Tagline: "A Los Angeles crime saga", TrailerURL: &trailer, Genres: []string{"Crime", "Drama"}},
 		nulls:    {ID: nulls},
-		empty:    {ID: empty, Runtime: &zero, TrailerURL: &noTrailer, Genres: []string{}},
+		empty:    {ID: empty, Runtime: &zero, Rating: &noRating, TrailerURL: &noTrailer, Genres: []string{}},
 	}, got)
 }
 
