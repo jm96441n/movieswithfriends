@@ -96,6 +96,7 @@ func (p *MoviesRepository) getMovieBySomeID(ctx context.Context, id int, assignF
 	return nil
 }
 
+// The update changes nothing. It is there because DO NOTHING would not return the ID of the existing movie.
 const insertMovieQuery = `INSERT INTO movies(
   title,
   release_date,
@@ -108,7 +109,9 @@ const insertMovieQuery = `INSERT INTO movies(
   runtime,
   genres,
   budget
-  ) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11) RETURNING id_movie`
+  ) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11)
+  ON CONFLICT (tmdb_id) DO UPDATE SET title = movies.title
+  RETURNING id_movie`
 
 type CreateMovieParams struct {
 	Title       string
@@ -126,7 +129,8 @@ type CreateMovieParams struct {
 	Budget      int
 }
 
-// CreateMovie creates a movie in the database
+// CreateMovie saves the movie and returns its ID. If a movie with the same TMDB ID exists, that one is left as it is and its
+// ID is returned.
 func (p *MoviesRepository) CreateMovie(ctx context.Context, createParams CreateMovieParams) (int, error) {
 	ctx, span, _ := metrics.SpanFromContext(ctx, "MoviesRepository.CreateMovie")
 	defer span.End()

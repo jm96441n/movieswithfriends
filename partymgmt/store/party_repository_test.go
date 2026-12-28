@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"log/slog"
 	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -308,7 +309,7 @@ func TestGetRecentActivity(t *testing.T) {
 	addMovie := func(idParty int, title string, addedOn time.Time, status store.WatchStatusEnum, watchedOn *time.Time) {
 		t.Helper()
 		var idMovie int
-		err := connPool.QueryRow(ctx, "insert into movies (title, poster_url, tmdb_id, overview, tagline) values ($1, '', 1, '', '') returning id_movie", title).Scan(&idMovie)
+		err := connPool.QueryRow(ctx, "insert into movies (title, poster_url, tmdb_id, overview, tagline) values ($1, '', $2, '', '') returning id_movie", title, nextTMDBID()).Scan(&idMovie)
 		testhelpers.Ok(t, err, "failed to insert movie")
 		exec("insert into party_movies (id_party, id_movie, id_added_by, created_at, watch_status, watch_date) values ($1, $2, $3, $4, $5, $6)", idParty, idMovie, idMember, addedOn, status, watchedOn)
 	}
@@ -487,10 +488,17 @@ func TestSelectMovieForParty_Concurrent(t *testing.T) {
 	}
 }
 
+var seededMovies atomic.Int64
+
+// nextTMDBID returns a new ID that is higher than those the tests choose themselves.
+func nextTMDBID() int64 {
+	return 1_000_000 + seededMovies.Add(1)
+}
+
 func seedPartyMovie(ctx context.Context, t *testing.T, conn *pgxpool.Pool, idParty, idAddedBy int, status store.WatchStatusEnum) int {
 	t.Helper()
 	var idMovie int
-	err := conn.QueryRow(ctx, "insert into movies (title, poster_url, tmdb_id, overview, tagline) values ('Heat', '', 1, '', '') returning id_movie").Scan(&idMovie)
+	err := conn.QueryRow(ctx, "insert into movies (title, poster_url, tmdb_id, overview, tagline) values ('Heat', '', $1, '', '') returning id_movie", nextTMDBID()).Scan(&idMovie)
 	testhelpers.Ok(t, err, "failed to insert movie")
 	_, err = conn.Exec(ctx, "insert into party_movies (id_party, id_movie, id_added_by, watch_status) values ($1, $2, $3, $4)", idParty, idMovie, idAddedBy, status)
 	testhelpers.Ok(t, err, "failed to add movie to party")

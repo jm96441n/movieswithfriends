@@ -265,6 +265,88 @@ func TestMigrations_ClearMissingReleaseDates(t *testing.T) {
 	testhelpers.Equals(t, want, queryStrings(ctx, t, connPool, releaseDates))
 }
 
+func TestMigrations_MergeMoviesWithSameTMDBID(t *testing.T) {
+	t.Parallel()
+
+	const (
+		schema = "migrations_merge_movies"
+		// beforeUniqueTMDBID is the version before the one that merges movies and adds the constraint.
+		beforeUniqueTMDBID = 20261227180000
+	)
+
+	ctx := t.Context()
+	connPool := testhelpers.SetupConnPool(ctx, t, schema)
+	provider := newProvider(t, connPool)
+
+	// The migration has to handle every table that refers to movies.
+	testhelpers.Equals(t, []string{"party_movies.fk_party_movies_movies"}, queryStrings(ctx, t, connPool, `
+		SELECT relname || '.' || conname FROM pg_constraint JOIN pg_class ON pg_class.oid = conrelid
+		WHERE contype = 'f' AND confrelid = 'movies'::regclass`))
+
+	_, err := provider.DownTo(ctx, beforeUniqueTMDBID)
+	testhelpers.Ok(t, err, "failed to migrate down")
+
+	const insertMovie = "INSERT INTO movies (title, poster_url, tmdb_id, overview, tagline) VALUES ($1, '', $2, '', '')"
+	for _, movie := range []struct {
+		title  string
+		tmdbID int
+	}{{"heat 1", 949}, {"alien", 348}, {"heat 2", 949}, {"heat 3", 949}} {
+		_, err := connPool.Exec(ctx, insertMovie, movie.title, movie.tmdbID)
+		testhelpers.Ok(t, err, "failed to insert movie")
+	}
+
+	// Each party is named after what should be left of its copies. The last rows belong to no party.
+	for _, row := range []struct{ party, movie, status, watchDate string }{
+		{"only removed copy", "heat 3", "unwatched", ""},
+		{"selected beats unwatched", "heat 1", "unwatched", ""},
+		{"selected beats unwatched", "heat 2", "selected", ""},
+		{"three copies", "heat 1", "selected", ""},
+		{"three copies", "heat 2", "watched", ""},
+		{"three copies", "heat 3", "watched", "2026-03-05"},
+		{"three copies", "alien", "selected", ""},
+		{"untouched", "alien", "watched", "2026-03-01"},
+		{"", "heat 1", "unwatched", ""},
+		{"", "heat 2", "unwatched", ""},
+		{"", "heat 3", "unwatched", ""},
+	} {
+		_, err := connPool.Exec(ctx, "INSERT INTO parties (name) SELECT $1::text WHERE $1 <> '' AND NOT EXISTS (SELECT 1 FROM parties WHERE name = $1)", row.party)
+		testhelpers.Ok(t, err, "failed to insert party")
+		_, err = connPool.Exec(ctx, `
+			INSERT INTO party_movies (id_party, id_movie, watch_status, watch_date)
+			SELECT (SELECT id_party FROM parties WHERE name = $1), id_movie, $3::text::watch_status, nullif($4, '')::date
+			FROM movies WHERE title = $2`, row.party, row.movie, row.status, row.watchDate)
+		testhelpers.Ok(t, err, "failed to add movie to party")
+	}
+
+	_, err = provider.Up(ctx)
+	testhelpers.Ok(t, err, "failed to migrate up")
+
+	const movies = "SELECT title FROM movies ORDER BY id_movie"
+	testhelpers.Equals(t, []string{"heat 1", "alien"}, queryStrings(ctx, t, connPool, movies))
+	testhelpers.Equals(t, []string{
+		"none: heat 1 unwatched",
+		"none: heat 1 unwatched",
+		"none: heat 1 unwatched",
+		"only removed copy: heat 1 unwatched",
+		"selected beats unwatched: heat 1 selected",
+		"three copies: alien selected",
+		"three copies: heat 1 watched 2026-03-05",
+		"untouched: alien watched 2026-03-01",
+	}, queryStrings(ctx, t, connPool, `
+		SELECT concat_ws(' ', coalesce(name, 'none') || ':', title, watch_status, to_char(watch_date, 'YYYY-MM-DD')) COLLATE "C" AS row
+		FROM party_movies JOIN movies USING (id_movie) LEFT JOIN parties USING (id_party) ORDER BY row`))
+
+	_, err = connPool.Exec(ctx, insertMovie, "heat 4", 949)
+	var pgErr *pgconn.PgError
+	testhelpers.Assert(t, errors.As(err, &pgErr) && pgErr.ConstraintName == "unique_movies_tmdb_id", "expected a unique violation, got %v", err)
+
+	_, err = provider.DownTo(ctx, beforeUniqueTMDBID)
+	testhelpers.Ok(t, err, "failed to migrate down again")
+	_, err = connPool.Exec(ctx, insertMovie, "heat 5", 949)
+	testhelpers.Ok(t, err, "failed to insert a duplicate after migrating down")
+	testhelpers.Equals(t, []string{"heat 1", "alien", "heat 5"}, queryStrings(ctx, t, connPool, movies))
+}
+
 func queryStrings(ctx context.Context, t *testing.T, connPool *pgxpool.Pool, query string) []string {
 	t.Helper()
 

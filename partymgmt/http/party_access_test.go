@@ -451,7 +451,12 @@ func (a partyApp) send(idWatcher int, method, target string, form url.Values, ht
 	return rec
 }
 
-var partyFixtures atomic.Int64
+var partyFixtures, seededMovies atomic.Int64
+
+// nextTMDBID returns a new ID that is higher than those the tests choose themselves.
+func nextTMDBID() int64 {
+	return 1_000_000 + seededMovies.Add(1)
+}
 
 func seedPartyFixture(ctx context.Context, t *testing.T, conn *pgxpool.Pool) partyFixture {
 	t.Helper()
@@ -466,7 +471,7 @@ func seedPartyFixture(ctx context.Context, t *testing.T, conn *pgxpool.Pool) par
 	insertMovie := func(name string) int {
 		var id int
 		err := conn.QueryRow(ctx, `insert into movies (title, poster_url, tmdb_id, overview, tagline, runtime)
-			values ($1, 'poster.com', 1, '', '', 90) returning id_movie`, fmt.Sprintf("%s %d", name, n)).Scan(&id)
+			values ($1, 'poster.com', $2, '', '', 90) returning id_movie`, fmt.Sprintf("%s %d", name, n), nextTMDBID()).Scan(&id)
 		testhelpers.Ok(t, err, "failed to insert movie")
 		return id
 	}

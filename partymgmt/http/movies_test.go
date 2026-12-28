@@ -195,7 +195,7 @@ func TestMoviesShowHandler_UnknownDetails(t *testing.T) {
 		t.Run(name, func(t *testing.T) {
 			var id int
 			err := connPool.QueryRow(ctx, `insert into movies (title, poster_url, tmdb_id, overview, tagline, runtime, release_date, genres, trailer_url)
-				values ('Heat', '', 1, '', '', 170, '1995-06-15', '{Crime,Drama}', 'https://www.youtube.com/watch?v=heat') returning id_movie`).Scan(&id)
+				values ('Heat', '', $1, '', '', 170, '1995-06-15', '{Crime,Drama}', 'https://www.youtube.com/watch?v=heat') returning id_movie`, nextTMDBID()).Scan(&id)
 			testhelpers.Ok(t, err, "failed to insert movie")
 			_, err = connPool.Exec(ctx, "update movies set "+tc.set+" where id_movie = $1", id)
 			testhelpers.Ok(t, err, "failed to set details")

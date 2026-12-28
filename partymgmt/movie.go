@@ -162,8 +162,7 @@ func (m *MovieService) GetOrCreateMovie(ctx context.Context, logger *slog.Logger
 		return *movieID.MovieID, nil
 	}
 
-	// this is racy, it's very possible that we duplicate the create movie path
-	// this is fine for now
+	// Another request can save the movie after this lookup. Both then ask TMDB, but CreateMovie returns the same ID to both.
 	movie, err := m.GetMovie(ctx, movieID)
 	if errors.Is(err, ErrMovieDoesNotExist) {
 		// we know tmdbid is set from the validate call earlier
@@ -210,7 +209,6 @@ func convertGetResultToMovie(ctx context.Context, movie *Movie) store.GetAssignF
 
 // CreateMovie does not log its errors, that is up to the caller.
 func (m *MovieService) CreateMovie(ctx context.Context, logger *slog.Logger, tmdbID int) (int, error) {
-	// TODO: refactor to use upserts
 	ctx, span, _ := metrics.SpanFromContext(ctx, "MovieService.CreateMovie")
 	defer span.End()
 	movie := Movie{}
@@ -234,7 +232,7 @@ func (m *MovieService) CreateMovie(ctx context.Context, logger *slog.Logger, tmd
 	if err != nil {
 		return 0, fmt.Errorf("failed to create movie %q: %w", tmdbMovie.Title, err)
 	}
-	logger.InfoContext(ctx, "movie created in db", slog.Any("movieID", movieID))
+	logger.InfoContext(ctx, "movie saved in db", slog.Any("movieID", movieID))
 
 	return movieID, nil
 }

@@ -12,9 +12,9 @@ func TestCreateMovie_LongText(t *testing.T) {
 	t.Parallel()
 
 	tests := map[string]store.CreateMovieParams{
-		"title":       {Title: strings.Repeat("é", 101)},
-		"poster URL":  {PosterURL: "https://image.tmdb.org/t/p/w500/" + strings.Repeat("a", 100) + ".jpg"},
-		"trailer URL": {TrailerURL: "https://www.youtube.com/watch?v=" + strings.Repeat("a", 255)},
+		"title":       {TMDBID: 1, Title: strings.Repeat("é", 101)},
+		"poster URL":  {TMDBID: 2, PosterURL: "https://image.tmdb.org/t/p/w500/" + strings.Repeat("a", 100) + ".jpg"},
+		"trailer URL": {TMDBID: 3, TrailerURL: "https://www.youtube.com/watch?v=" + strings.Repeat("a", 255)},
 	}
 
 	ctx := t.Context()
@@ -119,4 +119,22 @@ func TestGetMovie_NullDetails(t *testing.T) {
 			testhelpers.Equals(t, want, got)
 		})
 	}
+}
+
+func TestCreateMovie_KeepsExistingMovie(t *testing.T) {
+	t.Parallel()
+
+	ctx := t.Context()
+	repo := store.NewMoviesRepository(testhelpers.SetupConnPool(ctx, t, "create_movie_keeps_existing_schema"))
+
+	first, err := repo.CreateMovie(ctx, store.CreateMovieParams{Title: "Heat", Genres: []string{}, TMDBID: 949})
+	testhelpers.Ok(t, err, "failed to create movie")
+	second, err := repo.CreateMovie(ctx, store.CreateMovieParams{Title: "Other", Genres: []string{}, TMDBID: 949})
+	testhelpers.Ok(t, err, "failed to create movie again")
+	testhelpers.Equals(t, first, second)
+
+	var title string
+	err = repo.GetMovieByID(ctx, first, func(res *store.GetMovieResult) { title = res.Title })
+	testhelpers.Ok(t, err, "failed to get movie")
+	testhelpers.Equals(t, "Heat", title)
 }

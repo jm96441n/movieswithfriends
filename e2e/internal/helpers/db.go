@@ -109,11 +109,13 @@ func SeedPartyWithUsersAndMovies(ctx context.Context, t *testing.T, conn *pgxpoo
 
 const insertMovieQuery = `INSERT INTO movies (title, poster_url, tmdb_id, overview, tagline, runtime) VALUES ($1, $2, $3, $4, $5, $6) RETURNING id_movie`
 
+var movieNumber atomic.Int64
+
 func SeedMovie(ctx context.Context, t *testing.T, conn *pgxpool.Pool, title string, runtime int) int {
 	t.Helper()
 
 	var movieID int
-	err := conn.QueryRow(ctx, insertMovieQuery, title, "poster.com", 12345, "it's a movie", "still a movie", runtime).Scan(&movieID)
+	err := conn.QueryRow(ctx, insertMovieQuery, title, "poster.com", 12345+movieNumber.Add(1), "it's a movie", "still a movie", runtime).Scan(&movieID)
 	Ok(t, err, "failed to insert movie")
 
 	return movieID

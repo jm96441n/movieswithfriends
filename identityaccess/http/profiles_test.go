@@ -823,7 +823,7 @@ func TestWatchHistory_ShowsRuntimeOfEachMovie(t *testing.T) {
 	unknown, zero, short, hour, long, other := (*int)(nil), new(0), new(45), new(60), new(170), new(96)
 	for i, runtime := range []*int{unknown, zero, short, hour, long, other} {
 		_, err := env.connPool.Exec(ctx, `with movie as (
-				insert into movies (title, poster_url, tmdb_id, overview, tagline, runtime) values ($1, '', 1, '', '', $2) returning id_movie
+				insert into movies (title, poster_url, tmdb_id, overview, tagline, runtime) values ($1, '', $5 + 1, '', '', $2) returning id_movie
 			)
 			insert into party_movies (id_party, id_movie, id_added_by, watch_status, watch_date)
 			select $3, id_movie, $4, 'watched', now() - $5 * interval '1 day' from movie`,

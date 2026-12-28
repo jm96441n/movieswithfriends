@@ -61,12 +61,8 @@ func TestGetWatcherPartiesWithoutMovie(t *testing.T) {
 		savedTMDBID   = 100
 		unsavedTMDBID = 999
 	)
-	createMovie := func() int {
-		idMovie, err := store.NewMoviesRepository(connPool).CreateMovie(ctx, store.CreateMovieParams{Title: "Ronin", TMDBID: savedTMDBID})
-		testhelpers.Ok(t, err, "failed to create movie")
-		return idMovie
-	}
-	idMovie := createMovie()
+	idMovie, err := store.NewMoviesRepository(connPool).CreateMovie(ctx, store.CreateMovieParams{Title: "Ronin", TMDBID: savedTMDBID})
+	testhelpers.Ok(t, err, "failed to create movie")
 
 	idWatcher := seedProfile(ctx, t, connPool)
 	idOther := seedProfile(ctx, t, connPool)
@@ -83,7 +79,7 @@ func TestGetWatcherPartiesWithoutMovie(t *testing.T) {
 	withOnly := createParty(idWatcher, "only the movie", "aaaaaa")
 	withOthers := createParty(idWatcher, "the movie and others", "bbbbbb", store.WatchStatusUnwatched, store.WatchStatusWatched)
 	createParty(idWatcher, "two others", "cccccc", store.WatchStatusUnwatched, store.WatchStatusWatched)
-	empty := createParty(idWatcher, "no movies", "dddddd")
+	createParty(idWatcher, "no movies", "dddddd")
 	shared := createParty(idOther, "several members", "eeeeee", store.WatchStatusWatched, store.WatchStatusSelected, store.WatchStatusUnwatched)
 	for _, idMember := range []int{idWatcher, idThird} {
 		testhelpers.Ok(t, partyRepo.CreatePartyMember(ctx, idMember, shared), "failed to add member")
@@ -120,12 +116,5 @@ func TestGetWatcherPartiesWithoutMovie(t *testing.T) {
 	t.Run("by the TMDB ID of a movie that is not saved", func(t *testing.T) {
 		want := map[string]int{"only the movie": 1, "the movie and others": 3, "two others": 2, "no movies": 0, "several members": 3}
 		testhelpers.Equals(t, want, byTMDBID(t, unsavedTMDBID))
-	})
-
-	// Two requests that save the same movie at once can leave two rows with its TMDB ID. A party has the movie
-	// whichever row it was added with. This runs last, because it changes the parties.
-	t.Run("by the TMDB ID of a movie that is saved twice", func(t *testing.T) {
-		testhelpers.Ok(t, partyRepo.AddMovieToParties(ctx, []int{empty}, createMovie(), idWatcher), "failed to add movie")
-		testhelpers.Equals(t, map[string]int{"two others": 2, "several members": 3}, byTMDBID(t, savedTMDBID))
 	})
 }
