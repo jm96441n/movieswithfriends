@@ -6,7 +6,6 @@ import (
 	"fmt"
 	"log/slog"
 	"net/http"
-	"strconv"
 
 	"github.com/jm96441n/movieswithfriends/identityaccess"
 	"github.com/jm96441n/movieswithfriends/metrics"
@@ -65,16 +64,9 @@ func (h *Handlers) AcceptInviteHandler(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	partyID, err := strconv.Atoi(r.FormValue("partyID"))
+	partyID, err := parseID(r.FormValue("partyID"))
 	if err != nil {
-		logger.ErrorContext(ctx, "failed to convert partyID to int", slog.Any("error", err))
-		h.flashMessager.SetErrorFlashMessage(w, r, "There was an error accepting this invite, try again.")
-		web.Redirect(w, r, "/parties")
-		return
-	}
-
-	if partyID == 0 {
-		logger.ErrorContext(ctx, "invalid partyID", slog.Int("partyID", 0))
+		logger.ErrorContext(ctx, "invalid partyID", slog.Any("error", err))
 		h.flashMessager.SetErrorFlashMessage(w, r, "There was an error accepting this invite, try again.")
 		web.Redirect(w, r, "/parties")
 		return
@@ -130,9 +122,9 @@ func (h *Handlers) DeclineInviteHandler(w http.ResponseWriter, r *http.Request) 
 	defer span.End()
 	logger := h.logger.With("handler", "InvitationsHandler")
 
-	partyID, err := strconv.Atoi(r.FormValue("partyID"))
-	if err != nil || partyID == 0 {
-		logger.ErrorContext(ctx, "invalid partyID", slog.Any("error", err), slog.String("partyID", r.FormValue("partyID")))
+	partyID, err := parseID(r.FormValue("partyID"))
+	if err != nil {
+		logger.ErrorContext(ctx, "invalid partyID", slog.Any("error", err))
 		h.flashMessager.SetErrorFlashMessage(w, r, "There was an error declining this invite, try again.")
 		web.Redirect(w, r, "/parties")
 		return

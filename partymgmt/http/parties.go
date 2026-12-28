@@ -5,7 +5,6 @@ import (
 	"fmt"
 	"log/slog"
 	"net/http"
-	"strconv"
 
 	"github.com/jm96441n/movieswithfriends/partymgmt"
 	"github.com/jm96441n/movieswithfriends/partymgmt/store"
@@ -164,15 +163,15 @@ func (h *Handlers) PartiesIndexHandler(w http.ResponseWriter, r *http.Request) {
 func (h *Handlers) markMovieAsWatched(w http.ResponseWriter, r *http.Request, party partyRequest) {
 	ctx := r.Context()
 	logger := h.logger.With("handler", "markMovieAsWatched")
-	idMovie, err := strconv.ParseInt(r.PathValue("id"), 10, 32)
+	idMovie, err := parseID(r.PathValue("id"))
 	if err != nil {
 		h.renderNotFound(w, r)
 		return
 	}
 
-	err = h.partiesRepository.MarkPartyMovieAsWatched(ctx, party.idParty(), int(idMovie))
+	err = h.partiesRepository.MarkPartyMovieAsWatched(ctx, party.idParty(), idMovie)
 	if errors.Is(err, store.ErrNoRecord) {
-		logger.WarnContext(ctx, "movie is not in the party", slog.Int("party_id", party.idParty()), slog.Int64("movie_id", idMovie))
+		logger.WarnContext(ctx, "movie is not in the party", slog.Int("party_id", party.idParty()), slog.Int("movie_id", idMovie))
 		h.renderNotFound(w, r)
 		return
 	}

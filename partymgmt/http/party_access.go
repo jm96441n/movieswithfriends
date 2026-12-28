@@ -7,7 +7,6 @@ import (
 	"log/slog"
 	"net/http"
 	"slices"
-	"strconv"
 
 	"github.com/jm96441n/movieswithfriends/metrics"
 	"github.com/jm96441n/movieswithfriends/partymgmt"
@@ -90,22 +89,21 @@ func (h *Handlers) checkPartyAccess(w http.ResponseWriter, r *http.Request, ids 
 
 	party := partyRequest{idWatcher: watcher.ID}
 	for _, rawID := range ids(r) {
-		// Party IDs are 32-bit in the database, so anything else cannot exist.
-		id, err := strconv.ParseInt(rawID, 10, 32)
+		id, err := parseID(rawID)
 		if err != nil {
 			h.denyPartyAccess(ctx, logger, w, r, fmt.Errorf("%w: %w", partymgmt.ErrPartyNotFound, err))
 			return partyRequest{}, false
 		}
-		if slices.Contains(party.idParties, int(id)) {
+		if slices.Contains(party.idParties, id) {
 			continue
 		}
 
-		err = authorize(ctx, watcher.ID, int(id))
+		err = authorize(ctx, watcher.ID, id)
 		if err != nil {
 			h.denyPartyAccess(ctx, logger.With("watcher_id", watcher.ID, "party_id", id), w, r, err)
 			return partyRequest{}, false
 		}
-		party.idParties = append(party.idParties, int(id))
+		party.idParties = append(party.idParties, id)
 	}
 	return party, true
 }

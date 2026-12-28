@@ -3,8 +3,10 @@ package http
 import (
 	"context"
 	"errors"
+	"fmt"
 	"log/slog"
 	"net/http"
+	"strconv"
 
 	"github.com/jm96441n/movieswithfriends/identityaccess/services"
 	"github.com/jm96441n/movieswithfriends/metrics"
@@ -85,6 +87,18 @@ func NewHandlers(cfg Config) *Handlers {
 		profileAggregatorService: cfg.ProfileAggregatorService,
 		telemetry:                cfg.Telemetry,
 	}
+}
+
+// parseID parses an ID from a request. IDs are positive and 32-bit in the database, so anything else cannot exist.
+func parseID(rawID string) (int, error) {
+	id, err := strconv.ParseInt(rawID, 10, 32)
+	if err != nil {
+		return 0, err
+	}
+	if id < 1 {
+		return 0, fmt.Errorf("ID %d is not positive", id)
+	}
+	return int(id), nil
 }
 
 // getWatcherFromSession retrieves the watcher from the session.

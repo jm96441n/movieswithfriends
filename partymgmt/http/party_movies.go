@@ -4,7 +4,6 @@ import (
 	"errors"
 	"log/slog"
 	"net/http"
-	"strconv"
 
 	"github.com/jm96441n/movieswithfriends/partymgmt"
 )
@@ -57,13 +56,11 @@ func movieIDFromForm(r *http.Request) (partymgmt.MovieID, error) {
 		return partymgmt.MovieID{}, errors.New("expected either a movie_id or a tmdb_id")
 	}
 
-	// Both are 32-bit in the database.
-	parsed, err := strconv.ParseInt(formMovieID+formTMDBID, 10, 32)
+	id, err := parseID(formMovieID + formTMDBID)
 	if err != nil {
 		return partymgmt.MovieID{}, err
 	}
 
-	id := int(parsed)
 	if formMovieID != "" {
 		return partymgmt.MovieID{MovieID: &id}, nil
 	}
@@ -76,7 +73,7 @@ func (h *Handlers) GetAddMovieToPartyModal(w http.ResponseWriter, r *http.Reques
 	logger := h.logger.With("handler", "GetAddMovieToPartyModal")
 	idParams := r.PathValue("id")
 
-	movieID, err := strconv.Atoi(idParams)
+	movieID, err := parseID(idParams)
 	if err != nil {
 		h.renderer.ClientError(w, r, http.StatusBadRequest, "Please try again")
 		return

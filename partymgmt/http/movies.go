@@ -6,7 +6,6 @@ import (
 	"fmt"
 	"log/slog"
 	"net/http"
-	"strconv"
 	"strings"
 
 	"github.com/jm96441n/movieswithfriends/partymgmt"
@@ -66,9 +65,9 @@ func (h *Handlers) MoviesCreateHandler(w http.ResponseWriter, r *http.Request) {
 
 	idParams := r.FormValue("tmdb_id")
 
-	id, err := strconv.Atoi(idParams)
+	id, err := parseID(idParams)
 	if err != nil {
-		logger.ErrorContext(ctx, "failed to convert tmdb_id to int", slog.Any("error", err))
+		logger.ErrorContext(ctx, "invalid tmdb_id", slog.Any("error", err))
 		h.flashMessager.SetErrorFlashMessage(w, r, "There was an error navigating to this movie, try again.")
 		http.Redirect(w, r, "/movies", http.StatusSeeOther)
 		return
@@ -97,7 +96,7 @@ func (h *Handlers) MoviesShowHandler(w http.ResponseWriter, r *http.Request) {
 	logger := h.logger.With(slog.Any("handler", "MoviesShowHandler"))
 	idParams := r.PathValue("id")
 
-	id, err := strconv.Atoi(idParams)
+	id, err := parseID(idParams)
 	if err != nil {
 		h.renderer.ClientError(w, r, http.StatusBadRequest, "Please try again")
 		return
