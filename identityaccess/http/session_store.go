@@ -13,23 +13,23 @@ import (
 )
 
 const (
-	// revocationMargin is how much longer a revocation is kept than a cookie signed at the time of the logout. It covers
-	// requests that were in flight during the logout and sign the cookie afterwards, and differences between clocks.
+	// revocationMargin is how much longer a revocation is kept than a cookie signed at the time of the revocation. It covers
+	// requests that were in flight at that time and sign the cookie afterwards, and differences between clocks.
 	revocationMargin = 24 * time.Hour
 
-	// revocationTimeout is well below the server's write timeout, so that the browser is told to clear its cookie even if
-	// the database does not respond.
+	// revocationTimeout is well below the server's write timeout, so that the browser still gets the response with its
+	// cleared or new cookie even if the database does not respond.
 	revocationTimeout = 3 * time.Second
 )
 
-// ErrSessionNotRevoked means that the session was removed from this browser, but copies of its cookie still work.
+// ErrSessionNotRevoked means that this browser no longer uses the session, but copies of its cookie still work.
 var ErrSessionNotRevoked = errors.New("session was not revoked")
 
 type sessionRevoker interface {
 	RevokeSession(ctx context.Context, logger *slog.Logger, sessionID string, expiresAt time.Time) error
 }
 
-// SessionStore keeps sessions in cookies, and remembers which ones were logged out so that copies of them stop working.
+// SessionStore keeps sessions in cookies, and remembers which ones were revoked so that copies of them stop working.
 type SessionStore struct {
 	*web.SessionAccessor
 	revoker sessionRevoker
@@ -59,7 +59,16 @@ func (s *SessionStore) Logout(w http.ResponseWriter, r *http.Request) error {
 		return nil
 	}
 
-	// The logout counts even if the browser does not wait for the response.
+	return s.RevokeSession(ctx, sessionID)
+}
+
+// RevokeSession makes copies of the session's cookie stop working. It does not clear the cookie in this browser. If it
+// fails, it returns ErrSessionNotRevoked.
+func (s *SessionStore) RevokeSession(ctx context.Context, sessionID string) error {
+	ctx, span, _ := metrics.SpanFromContext(ctx, "identityaccess.http.SessionStore.RevokeSession")
+	defer span.End()
+
+	// The session has to end even if the browser does not wait for the response.
 	ctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), revocationTimeout)
 	defer cancel()
 

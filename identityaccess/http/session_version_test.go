@@ -1,12 +1,14 @@
 package http_test
 
 import (
+	"bytes"
 	"context"
 	"errors"
 	"log/slog"
 	"net/http"
 	"net/http/httptest"
 	"net/url"
+	"strings"
 	"testing"
 
 	"github.com/jackc/pgx/v5/pgxpool"
@@ -28,14 +30,21 @@ type sessionVersionEnv struct {
 }
 
 func newSessionVersionEnv(connPool *pgxpool.Pool) *sessionVersionEnv {
-	logger := slog.New(slog.DiscardHandler)
+	return newLoggingSessionVersionEnv(connPool, slog.New(slog.DiscardHandler), nil)
+}
+
+// newLoggingSessionVersionEnv uses the given logger everywhere. Sessions are revoked in the database if revoker is nil.
+func newLoggingSessionVersionEnv(connPool *pgxpool.Pool, logger *slog.Logger, revoker revoker) *sessionVersionEnv {
 	cookieStore := web.NewCookieStore([]byte("test-key"))
 	accessor := web.NewSessionAccessor(cookieStore, logger)
 	flashMessager := web.NewFlashMessager(logger, cookieStore)
 	profileRepo := store.NewProfileRepository(connPool)
 	profileSvc := identityaccess.NewProfileService(profileRepo, partymgmtstore.NewInvitationsRepository(connPool))
 	auth := &identityaccess.Authenticator{ProfileRepository: profileRepo}
-	sessionStore := newTestSessionStore(accessor, auth)
+	if revoker == nil {
+		revoker = auth
+	}
+	sessionStore := identityaccesshttp.NewSessionStore(accessor, revoker, logger)
 
 	return &sessionVersionEnv{
 		connPool:   connPool,
@@ -58,16 +67,28 @@ func (e *sessionVersionEnv) createProfile(t *testing.T, email string) identityac
 	return created
 }
 
-// login returns the response of a successful login, which carries the session cookie.
-func (e *sessionVersionEnv) login(t *testing.T, email string) *httptest.ResponseRecorder {
-	t.Helper()
-
-	req := httptest.NewRequest(http.MethodPost, "/login", nil)
-	req.PostForm = url.Values{"email": {email}, "password": {profileEditPassword}}
+// submitLogin submits the login form with the cookies of the given request.
+func (e *sessionVersionEnv) submitLogin(req *http.Request, email, password string) *httptest.ResponseRecorder {
+	req.PostForm = url.Values{"email": {email}, "password": {password}}
 	req.Form = req.PostForm
 
 	rec := httptest.NewRecorder()
 	e.middleware.AuthenticateMiddleware()(e.handlers.LoginHandler)(rec, req)
+	return rec
+}
+
+// login returns the response of a successful login, which carries the session cookie.
+func (e *sessionVersionEnv) login(t *testing.T, email string) *httptest.ResponseRecorder {
+	t.Helper()
+
+	return e.loginWith(t, httptest.NewRequest(http.MethodPost, "/login", nil), email)
+}
+
+// loginWith is like login, but sends the cookies of the given request.
+func (e *sessionVersionEnv) loginWith(t *testing.T, req *http.Request, email string) *httptest.ResponseRecorder {
+	t.Helper()
+
+	rec := e.submitLogin(req, email, profileEditPassword)
 	if loc := rec.Header().Get("Location"); loc != "/profile" {
 		t.Fatalf("expected the login to succeed, got status %d and location %q", rec.Code, loc)
 	}
@@ -198,14 +219,7 @@ func TestSessionVersion(t *testing.T) {
 			env.createProfile(t, "rotated@example.com")
 			req := httptest.NewRequest(http.MethodPost, "/login", nil)
 			req.AddCookie(&http.Cookie{Name: sessionCookieName, Value: "stale"})
-			req.PostForm = url.Values{"email": {"rotated@example.com"}, "password": {profileEditPassword}}
-			req.Form = req.PostForm
-
-			rec := httptest.NewRecorder()
-			env.middleware.AuthenticateMiddleware()(env.handlers.LoginHandler)(rec, req)
-
-			testhelpers.Equals(t, "/profile", rec.Header().Get("Location"))
-			env.assertLoggedIn(t, rec)
+			env.assertLoggedIn(t, env.loginWith(t, req, "rotated@example.com"))
 		},
 		"session without a version is rejected": func(t *testing.T) {
 			t.Parallel()
@@ -400,6 +414,179 @@ func assertServerError(t *testing.T, rec *httptest.ResponseRecorder, called bool
 	}
 	if cookies := rec.Result().Cookies(); len(cookies) != 0 {
 		t.Errorf("expected the session to be left alone, got cookies %v", cookies)
+	}
+}
+
+// unsavableSessionStore can read sessions, but fails to log one in.
+type unsavableSessionStore struct {
+	*identityaccesshttp.SessionStore
+}
+
+func (unsavableSessionStore) SetProfileSessionValues(context.Context, http.ResponseWriter, *http.Request, int, int, int, string, string) error {
+	return errors.New("failed to save session")
+}
+
+func TestLoginHandler_ReplacesSession(t *testing.T) {
+	t.Parallel()
+
+	connPool := testhelpers.SetupConnPool(context.Background(), t, "identityaccess_http_replaced_session_schema")
+	env := newSessionVersionEnv(connPool)
+
+	assertRejected := func(t *testing.T, session *httptest.ResponseRecorder) {
+		t.Helper()
+		env.assertRejected(t, func(target string) *http.Request {
+			return followUpRequest(http.MethodGet, target, session)
+		})
+	}
+
+	tests := map[string]func(t *testing.T){
+		"same user": func(t *testing.T) {
+			t.Parallel()
+
+			env.createProfile(t, "same@example.com")
+			otherDevice := env.login(t, "same@example.com")
+			replaced := env.login(t, "same@example.com")
+
+			current := env.loginWith(t, followUpRequest(http.MethodPost, "/login", replaced), "same@example.com")
+			assertRejected(t, replaced)
+			env.assertLoggedIn(t, current)
+
+			env.handlers.LogoutHandler(httptest.NewRecorder(), followUpRequest(http.MethodPost, "/logout", current))
+			assertRejected(t, replaced)
+			assertRejected(t, current)
+			env.assertLoggedIn(t, otherDevice)
+		},
+		"different user": func(t *testing.T) {
+			t.Parallel()
+
+			env.createProfile(t, "previous@example.com")
+			env.createProfile(t, "next@example.com")
+			previousOtherDevice := env.login(t, "previous@example.com")
+			nextOtherDevice := env.login(t, "next@example.com")
+			replaced := env.login(t, "previous@example.com")
+
+			current := env.loginWith(t, followUpRequest(http.MethodPost, "/login", replaced), "next@example.com")
+
+			assertRejected(t, replaced)
+			env.assertLoggedIn(t, current)
+			env.assertLoggedIn(t, previousOtherDevice)
+			env.assertLoggedIn(t, nextOtherDevice)
+		},
+		"failed login keeps the session": func(t *testing.T) {
+			t.Parallel()
+
+			env.createProfile(t, "failedlogin@example.com")
+			session := env.login(t, "failedlogin@example.com")
+
+			rec := env.submitLogin(followUpRequest(http.MethodPost, "/login", session), "failedlogin@example.com", "1WrongPassword")
+
+			assertLoginRedirect(t, rec, web.FlashErrorKey, "Email/Password combination is incorrect")
+			env.assertLoggedIn(t, session)
+			env.assertLoggedIn(t, rec)
+		},
+		"unsaved login keeps the session": func(t *testing.T) {
+			t.Parallel()
+
+			env.createProfile(t, "unsaved@example.com")
+			req := followUpRequest(http.MethodPost, "/login", env.login(t, "unsaved@example.com"))
+			req.PostForm = url.Values{"email": {"unsaved@example.com"}, "password": {profileEditPassword}}
+			req.Form = req.PostForm
+
+			revoker := &fakeRevoker{}
+			handlers := identityaccesshttp.NewHandlers(
+				serverErrorRenderer{}, nil, unsavableSessionStore{newTestSessionStore(env.accessor, revoker)}, nil, nil, nil,
+				&identityaccess.Authenticator{ProfileRepository: store.NewProfileRepository(connPool)}, nil, slog.New(slog.DiscardHandler),
+			)
+			rec := httptest.NewRecorder()
+			handlers.LoginHandler(rec, req)
+
+			testhelpers.Equals(t, http.StatusInternalServerError, rec.Code)
+			testhelpers.Equals(t, 0, revoker.calls)
+		},
+		"flash messages reach the next page": func(t *testing.T) {
+			t.Parallel()
+
+			env.createProfile(t, "flash@example.com")
+			withFlash := httptest.NewRecorder()
+			web.NewFlashMessager(slog.New(slog.DiscardHandler), web.NewCookieStore([]byte("test-key"))).
+				SetInfoFlashMessage(withFlash, followUpRequest(http.MethodGet, "/", env.login(t, "flash@example.com")), "Pending message")
+
+			current := env.loginWith(t, followUpRequest(http.MethodPost, "/login", withFlash), "flash@example.com")
+
+			assertRejected(t, withFlash)
+			assertOnlyFlash(t, current, web.FlashInfoKey, "Pending message")
+		},
+		"failed revocation is logged once": func(t *testing.T) {
+			t.Parallel()
+
+			env.createProfile(t, "unrevoked@example.com")
+			session := env.login(t, "unrevoked@example.com")
+			req := followUpRequest(http.MethodPost, "/login", session)
+			sessionID, err := env.accessor.GetSessionIDFromSession(req.Context(), req)
+			testhelpers.Ok(t, err, "failed to read session ID")
+
+			var buf bytes.Buffer
+			revoker := &fakeRevoker{err: errors.New("database unavailable")}
+			failing := newLoggingSessionVersionEnv(connPool, slog.New(slog.NewJSONHandler(&buf, nil)), revoker)
+			current := failing.loginWith(t, req, "unrevoked@example.com")
+
+			testhelpers.Equals(t, 1, revoker.calls)
+			env.assertLoggedIn(t, current)
+			logs := buf.String()
+			testhelpers.Equals(t, 1, strings.Count(logs, `"level":"ERROR"`))
+			testhelpers.Equals(t, 1, strings.Count(logs, "database unavailable"))
+			for _, secret := range []string{sessionID, req.Cookies()[0].Value} {
+				testhelpers.Assert(t, !strings.Contains(logs, secret), "expected the session not to be logged, got %s", logs)
+			}
+		},
+		"no error without a valid session": func(t *testing.T) {
+			t.Parallel()
+
+			env.createProfile(t, "invalid@example.com")
+			revoked := env.login(t, "invalid@example.com")
+			env.handlers.LogoutHandler(httptest.NewRecorder(), followUpRequest(http.MethodPost, "/logout", revoked))
+			undecodable := httptest.NewRequest(http.MethodPost, "/login", nil)
+			undecodable.AddCookie(&http.Cookie{Name: sessionCookieName, Value: "stale"})
+
+			for name, req := range map[string]*http.Request{
+				"missing":     httptest.NewRequest(http.MethodPost, "/login", nil),
+				"undecodable": undecodable,
+				"revoked":     followUpRequest(http.MethodPost, "/login", revoked),
+			} {
+				var buf bytes.Buffer
+				revoker := &fakeRevoker{}
+				logging := newLoggingSessionVersionEnv(connPool, slog.New(slog.NewJSONHandler(&buf, nil)), revoker)
+				env.assertLoggedIn(t, logging.loginWith(t, req, "invalid@example.com"))
+				testhelpers.Assert(t, revoker.calls == 0, "%s: expected no session to be revoked, got %d", name, revoker.calls)
+				testhelpers.Assert(t, !strings.Contains(buf.String(), `"level":"ERROR"`), "%s: expected no error to be logged, got %s", name, buf.String())
+			}
+		},
+		"password change does not revoke": func(t *testing.T) {
+			t.Parallel()
+
+			env.createProfile(t, "changed@example.com")
+			session := env.login(t, "changed@example.com")
+
+			revoker := &fakeRevoker{}
+			counting := newLoggingSessionVersionEnv(connPool, slog.New(slog.DiscardHandler), revoker)
+			edited := counting.editProfile(t, session, url.Values{
+				"firstName":       {"Jane"},
+				"lastName":        {"Doe"},
+				"email":           {"changed@example.com"},
+				"currentPassword": {profileEditPassword},
+				"newPassword":     {"1NewPassword"},
+				"confirmPassword": {"1NewPassword"},
+			})
+
+			testhelpers.Equals(t, 0, revoker.calls)
+			assertOnlyFlash(t, edited, web.FlashInfoKey, "Edited your profile!")
+			env.assertLoggedIn(t, edited)
+			assertRejected(t, session)
+		},
+	}
+
+	for name, test := range tests {
+		t.Run(name, test)
 	}
 }
 

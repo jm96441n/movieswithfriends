@@ -184,7 +184,7 @@ func (a *Authenticator) Authenticate(ctx context.Context, logger *slog.Logger, e
 	return profile, nil
 }
 
-// IsSessionCurrent reports whether a session may still be used for the account. It may not once it was logged out, the
+// IsSessionCurrent reports whether a session may still be used for the account. It may not once it was revoked, the
 // password has changed or the account is gone.
 func (a *Authenticator) IsSessionCurrent(ctx context.Context, accountID, sessionVersion int, sessionID string) (bool, error) {
 	ctx, span, _ := metrics.SpanFromContext(ctx, "authenticator.IsSessionCurrent")
@@ -207,7 +207,7 @@ func (a *Authenticator) RevokeSession(ctx context.Context, logger *slog.Logger, 
 		return fmt.Errorf("failed to store the revoked session: %w", err)
 	}
 
-	// The session is revoked either way, and the next logout tries again.
+	// The session is revoked either way, and the next revocation tries again.
 	err = a.ProfileRepository.DeleteExpiredRevocations(ctx, time.Now())
 	if err != nil {
 		logger.ErrorContext(ctx, "failed to delete expired session revocations", slog.Any("error", err))

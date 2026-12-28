@@ -31,10 +31,21 @@ func (h *Handlers) LoginHandler(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
+	// The user may already be logged in, and the new session overwrites the ID of the old one.
+	replacedID, err := h.sessionStore.GetSessionIDFromSession(r.Context(), r)
+	replacesSession := err == nil
+
 	err = h.setProfileSession(w, r, profile)
 	if err != nil {
 		h.renderer.ServerError(w, r, err)
 		return
+	}
+
+	if replacesSession {
+		err = h.sessionStore.RevokeSession(r.Context(), replacedID)
+		if err != nil {
+			logger.ErrorContext(r.Context(), "logged in without revoking the replaced session", slog.Any("error", err))
+		}
 	}
 
 	http.Redirect(w, r, "/profile", http.StatusSeeOther)

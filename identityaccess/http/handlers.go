@@ -32,6 +32,8 @@ type sessionStore interface {
 	// ClearSession only affects this browser. Use Logout to end a session that is still valid.
 	ClearSession(w http.ResponseWriter, r *http.Request) error
 	Logout(w http.ResponseWriter, r *http.Request) error
+	// RevokeSession ends a session that this browser no longer uses.
+	RevokeSession(ctx context.Context, sessionID string) error
 }
 
 // Handlers holds all HTTP handlers for the identityaccess domain.
