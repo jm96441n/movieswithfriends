@@ -6,7 +6,19 @@ document.addEventListener('DOMContentLoaded', () => {
   addHtmxRedirectListener()
   addHtmxErrorAlertListener()
   addNotificationMenuListeners()
+  openInviteDialogFromLink()
 })
+
+// The party cards link to the dialog on the party page, which only the owner's page has
+function openInviteDialogFromLink() {
+  if (location.hash !== '#inviteModal') {
+    return
+  }
+  // Otherwise the dialog would open again on reload, or when the user comes back to the page
+  history.replaceState(history.state, '', location.pathname + location.search)
+  // A click, so that Bootstrap moves the focus to the button when the dialog is closed
+  document.querySelector('[data-bs-target="#inviteModal"]')?.click()
+}
 
 function addAddPartyModalAfterSwapListener() {
   // Not htmx.on: it waits for the window load event, so clicks made while

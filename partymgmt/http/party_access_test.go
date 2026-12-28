@@ -176,13 +176,31 @@ func TestPartyRoutes_Access(t *testing.T) {
 		})
 	}
 
-	t.Run("only the owner sees pending invitations on the party page", func(t *testing.T) {
+	t.Run("only the owner sees pending invitations on the party page, and nobody a menu for the members", func(t *testing.T) {
 		f := seedPartyFixture(ctx, t, connPool)
 		for idWatcher, want := range map[int]bool{f.idOwner: true, f.idMember: false} {
 			body := app.send(idWatcher, http.MethodGet, fmt.Sprintf("/parties/%d", f.idParty), nil, false).Body.String()
 			testhelpers.Assert(t, strings.Contains(body, "Movie Club"), "expected the party page")
 			testhelpers.Equals(t, want, strings.Contains(body, pendingEmail))
 			testhelpers.Equals(t, want, strings.Contains(body, `id="inviteModal"`))
+			for _, text := range []string{"fa-ellipsis", "View Profile", "Remove from"} {
+				testhelpers.Assert(t, !strings.Contains(body, text), "watcher %d: expected no menu for the members, got %q", idWatcher, text)
+			}
+		}
+	})
+
+	t.Run("only the owner has a menu on the party card", func(t *testing.T) {
+		f := seedPartyFixture(ctx, t, connPool)
+		for idWatcher, want := range map[int]bool{f.idOwner: true, f.idMember: false} {
+			body := app.send(idWatcher, http.MethodGet, "/parties/", nil, false).Body.String()
+			testhelpers.Assert(t, strings.Contains(body, "Movie Club"), "expected the party card")
+			for _, text := range []string{
+				`aria-label="Menu for Movie Club"`,
+				fmt.Sprintf(`href="/parties/%d/edit"`, f.idParty),
+				fmt.Sprintf(`href="/parties/%d#inviteModal"`, f.idParty),
+			} {
+				testhelpers.Assert(t, strings.Contains(body, text) == want, "watcher %d: expected %q to be shown: %t", idWatcher, text, want)
+			}
 		}
 	})
 

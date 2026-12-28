@@ -185,22 +185,6 @@
                           </div>
                           <small class="text-muted">Created the party</small>
                         </div>
-                        <div class="dropdown ms-3">
-                          <button
-                            class="btn btn-link text-muted p-0"
-                            type="button"
-                            data-bs-toggle="dropdown"
-                          >
-                            <i aria-hidden="true" class="fas fa-ellipsis-vertical"></i>
-                          </button>
-                          <ul class="dropdown-menu dropdown-menu-end">
-                            <li>
-                              <a class="dropdown-item" href="#"
-                                ><i aria-hidden="true" class="fas fa-user me-2"></i>View Profile</a
-                              >
-                            </li>
-                          </ul>
-                        </div>
                       </div>
                     </div>
                   {{ else }}
@@ -215,31 +199,6 @@
                           <small class="text-muted"
                             >Joined {{ formatFullDate .JoinedOn }}</small
                           >
-                        </div>
-                        <div class="dropdown ms-3">
-                          <button
-                            class="btn btn-link text-muted p-0"
-                            type="button"
-                            data-bs-toggle="dropdown"
-                          >
-                            <i aria-hidden="true" class="fas fa-ellipsis-vertical"></i>
-                          </button>
-                          <ul class="dropdown-menu dropdown-menu-end">
-                            <li>
-                              <a class="dropdown-item" href="#"
-                                ><i aria-hidden="true" class="fas fa-user me-2"></i>View Profile</a
-                              >
-                            </li>
-
-                            {{ if $.CurrentWatcherIsOwner }}
-                              <li>
-                                <a class="dropdown-item text-danger" href="#"
-                                  ><i aria-hidden="true" class="fas fa-user-minus me-2"></i>Remove from
-                                  Party</a
-                                >
-                              </li>
-                            {{ end }}
-                          </ul>
                         </div>
                       </div>
                     </div>

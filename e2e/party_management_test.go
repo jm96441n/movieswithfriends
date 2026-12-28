@@ -29,6 +29,7 @@ func TestCreateParty(t *testing.T) {
 		"testPickMovie":                           testPickMovie(ctx, connPool, page, port),
 		"testSelectedMovieDetails":                testSelectedMovieDetails(ctx, connPool, page, port),
 		"testLongWordsFitOnPhones":                testLongWordsFitOnPhones(ctx, connPool, page, port),
+		"testPartyMenu":                           testPartyMenu(ctx, connPool, page, port),
 		"testRenameParty":                         testRenameParty(ctx, connPool, page, port),
 		"testAcceptInvitation":                    testAcceptInvitation(ctx, connPool, page, port),
 		"testInviteThenSignUp":                    testInviteThenSignUp(ctx, connPool, page, port),
@@ -670,6 +671,55 @@ func testPartyPageAccess(ctx context.Context, testConn *pgxpool.Pool, page playw
 		helpers.FillInField(t, helpers.FormField{Label: "Email Address", Value: account.Email}, page)
 		helpers.Ok(t, page.GetByRole("button", playwright.PageGetByRoleOptions{Name: "Send Invite"}).Click(), "could not send the invite")
 		helpers.Ok(t, asserter.Locator(page.Locator("#invite-modal-body").GetByText(account.Email)).ToBeVisible(), "expected the pending invite")
+	}
+}
+
+func testPartyMenu(ctx context.Context, testConn *pgxpool.Pool, page playwright.Page, appPort string) func(*testing.T) {
+	return func(t *testing.T) {
+		helpers.Setup(ctx, t, testConn, page)
+		account := helpers.SeedAccountWithProfile(ctx, t, testConn, helpers.TestAccountInfo{Email: "buddy@santa.com", Password: "anotherpassword", FirstName: "Buddy", LastName: "TheElf"})
+		cfg := helpers.PartyConfig{NumMembers: 1, NumMovies: 1, CurrentAccount: account}
+		joinedName, joinedID := helpers.SeedPartyWithUsersAndMovies(ctx, t, testConn, cfg)
+		cfg.CurrentUserOwns = true
+		ownedName, ownedID := helpers.SeedPartyWithUsersAndMovies(ctx, t, testConn, cfg)
+		helpers.LoginAs(t, page, account)
+
+		asserter := playwright.NewPlaywrightAssertions()
+		partyURL := func(partyID int) string { return fmt.Sprintf("http://localhost:%s/parties/%d", appPort, partyID) }
+		card := func(name string) playwright.Locator {
+			return page.Locator(".party-card").Filter(playwright.LocatorFilterOptions{HasText: name})
+		}
+		dialog := page.Locator("#inviteModal")
+		invite := page.GetByRole("button", playwright.PageGetByRoleOptions{Name: "Invite", Exact: playwright.Bool(true)})
+
+		_, err := page.Goto(fmt.Sprintf("http://localhost:%s/parties", appPort))
+		helpers.Ok(t, err, "could not goto parties page")
+		helpers.Ok(t, asserter.Locator(card(joinedName)).ToBeVisible(), "expected the joined party")
+		helpers.Ok(t, asserter.Locator(card(joinedName).GetByRole("button")).ToHaveCount(0), "expected no menu for members")
+
+		menu := card(ownedName).GetByRole("button", playwright.LocatorGetByRoleOptions{Name: "Menu for " + ownedName, Exact: playwright.Bool(true)})
+		helpers.Ok(t, menu.Click(), "could not open the party's menu")
+		helpers.Ok(t, asserter.Locator(card(ownedName).Locator(".dropdown-item")).ToHaveText([]string{"Settings", "Invite Members"}), "expected the owner's menu items")
+		helpers.Ok(t, card(ownedName).GetByRole("link", playwright.LocatorGetByRoleOptions{Name: "Invite Members"}).Click(), "could not click Invite Members")
+		helpers.Ok(t, asserter.Locator(dialog.GetByLabel("Email Address")).ToBeVisible(), "expected the invite dialog")
+		helpers.Ok(t, asserter.Page(page).ToHaveURL(partyURL(ownedID)), "expected the party page, without the fragment")
+		// Bootstrap ignores the close button until the dialog has finished opening, which is when it has the focus.
+		helpers.Ok(t, asserter.Locator(dialog).ToBeFocused(), "expected the focus in the dialog")
+		helpers.Ok(t, dialog.Locator(".modal-header .btn-close").Click(), "could not close the dialog")
+		helpers.Ok(t, asserter.Locator(dialog).ToBeHidden(), "expected the dialog to close")
+		helpers.Ok(t, asserter.Locator(invite).ToBeFocused(), "expected the focus on the button that opens the dialog")
+
+		_, err = page.Reload()
+		helpers.Ok(t, err, "could not reload the page")
+		helpers.Ok(t, asserter.Locator(invite).ToBeVisible(), "expected the party page")
+		helpers.Ok(t, asserter.Locator(dialog).ToBeHidden(), "expected the dialog to stay closed after a reload")
+
+		// Members have no dialog, so the link just shows them the party.
+		_, err = page.Goto(partyURL(joinedID) + "#inviteModal")
+		helpers.Ok(t, err, "could not goto party page")
+		helpers.Ok(t, asserter.Page(page).ToHaveURL(partyURL(joinedID)), "expected the fragment to be removed")
+		helpers.Ok(t, asserter.Locator(page.GetByRole("heading", playwright.PageGetByRoleOptions{Name: joinedName})).ToBeVisible(), "expected the party page")
+		helpers.Ok(t, asserter.Locator(page.Locator(".modal-backdrop")).ToHaveCount(0), "expected no dialog")
 	}
 }
 

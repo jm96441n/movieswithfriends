@@ -16,34 +16,31 @@
               <h5 class="card-title mb-1 text-break">{{ .Name }}</h5>
               <span class="badge bg-success">Active</span>
             </div>
-            <div class="dropdown">
-              <button
-                class="btn btn-link text-body p-0"
-                data-bs-toggle="dropdown"
-              >
-                <i aria-hidden="true" class="fas fa-ellipsis-v"></i>
-              </button>
-              <ul class="dropdown-menu dropdown-menu-end">
-                {{ if eq .IDOwner $.CurrentUserID }}
+            {{ if eq .IDOwner $.CurrentUserID }}
+              <div class="dropdown">
+                <button
+                  class="btn btn-link text-body p-0"
+                  type="button"
+                  data-bs-toggle="dropdown"
+                  aria-expanded="false"
+                  aria-label="Menu for {{ .Name }}"
+                >
+                  <i aria-hidden="true" class="fas fa-ellipsis-v"></i>
+                </button>
+                <ul class="dropdown-menu dropdown-menu-end">
                   <li>
                     <a class="dropdown-item" href="/parties/{{ .ID }}/edit"
                       ><i aria-hidden="true" class="fas fa-cog me-2"></i>Settings</a
                     >
                   </li>
                   <li>
-                    <a class="dropdown-item" href="#"
+                    <a class="dropdown-item" href="/parties/{{ .ID }}#inviteModal"
                       ><i aria-hidden="true" class="fas fa-user-plus me-2"></i>Invite Members</a
                     >
                   </li>
-                  <li><hr class="dropdown-divider" /></li>
-                {{ end }}
-                <li>
-                  <a class="dropdown-item text-danger" href="#"
-                    ><i aria-hidden="true" class="fas fa-sign-out-alt me-2"></i>Leave Party</a
-                  >
-                </li>
-              </ul>
-            </div>
+                </ul>
+              </div>
+            {{ end }}
           </div>
 
           <!-- Party Stats -->

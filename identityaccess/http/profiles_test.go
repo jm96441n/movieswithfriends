@@ -995,7 +995,7 @@ func TestProfileShowHandler_Parties(t *testing.T) {
 		want, wantNot []string
 	}{
 		"neither":          {want: []string{emptyMessage}, wantNot: []string{createCard, "Invitation Pending", "View Party"}},
-		"only parties":     {owns: true, want: []string{"Own Party", "Invite Members", createCard}, wantNot: []string{emptyMessage, "Invitation Pending"}},
+		"only parties":     {owns: true, want: []string{"Own Party", `aria-label="Menu for Own Party"`, "Invite Members", createCard}, wantNot: []string{emptyMessage, "Invitation Pending"}},
 		"only invitations": {invited: true, want: []string{"Host Party", "Invitation Pending", "Accept", "Decline", createCard}, wantNot: []string{emptyMessage, "View Party"}},
 		"both":             {owns: true, invited: true, want: []string{"Own Party", "Host Party", "Invitation Pending"}, wantNot: []string{emptyMessage}},
 	}
