@@ -24,7 +24,11 @@
                   </div>
                 </div>
               </td>
-              <td>{{ formatFullDate .WatchDate }}</td>
+              <td>
+                {{ if not .WatchDate.IsZero }}
+                  {{ formatFullDate .WatchDate }}
+                {{ end }}
+              </td>
               <td>{{ .PartyName }}</td>
               <!-- TODO: uncomment when we add ratings
                                   <td>

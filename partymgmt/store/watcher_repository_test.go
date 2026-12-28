@@ -3,7 +3,9 @@ package store_test
 import (
 	"context"
 	"log/slog"
+	"slices"
 	"testing"
+	"time"
 
 	"github.com/jm96441n/movieswithfriends/partymgmt/store"
 	"github.com/jm96441n/movieswithfriends/testhelpers"
@@ -47,6 +49,59 @@ func TestGetWatchedMoviesForWatcher_Runtime(t *testing.T) {
 		got[movie.IDMovie] = movie.Runtime
 	}
 	testhelpers.Equals(t, want, got)
+}
+
+func TestGetWatchedMoviesForWatcher_Pages(t *testing.T) {
+	t.Parallel()
+
+	ctx := context.Background()
+	connPool := testhelpers.SetupConnPool(ctx, t, baseSchemaName+"_watched_movies_pages_schema")
+	repo := store.NewWatcherRepository(connPool)
+
+	idMember := seedProfile(ctx, t, connPool)
+	idParty, err := store.NewPartyRepository(connPool).CreateParty(ctx, idMember, "test-party", "abcdef")
+	testhelpers.Ok(t, err, "failed to create party")
+
+	type watched struct {
+		idMovie int
+		date    time.Time
+	}
+	older, newer := time.Date(2024, 3, 15, 12, 0, 0, 0, time.UTC), time.Date(2024, 4, 15, 12, 0, 0, 0, time.UTC)
+	add := func(date *time.Time) watched {
+		t.Helper()
+		idMovie := seedPartyMovie(ctx, t, connPool, idParty, idMember, store.WatchStatusWatched)
+		_, err := connPool.Exec(ctx, "update party_movies set watch_date = $1 where id_movie = $2", date, idMovie)
+		testhelpers.Ok(t, err, "failed to set watch date")
+		if date == nil {
+			return watched{idMovie: idMovie}
+		}
+		return watched{idMovie, *date}
+	}
+
+	// More movies than fit on a page share a date, and as many have none.
+	var sameDate, undated []watched
+	for range 6 {
+		undated = append(undated, add(nil))
+		sameDate = append(sameDate, add(&older))
+	}
+	want := []watched{add(&newer)}
+	slices.Reverse(sameDate)
+	slices.Reverse(undated)
+	want = append(append(want, sameDate...), undated...)
+
+	var got []watched
+	for offset := 0; offset < 20; offset += 5 {
+		movies, err := repo.GetWatchedMoviesForWatcher(ctx, idMember, offset)
+		testhelpers.Ok(t, err, "failed to get watched movies")
+		for _, movie := range movies {
+			got = append(got, watched{movie.IDMovie, movie.WatchDate.UTC()})
+		}
+	}
+	testhelpers.Equals(t, want, got)
+
+	count, err := repo.GetWatchedMoviesCountForMember(ctx, slog.Default(), idMember)
+	testhelpers.Ok(t, err, "failed to count watched movies")
+	testhelpers.Equals(t, len(got), count)
 }
 
 func TestGetWatcherPartiesWithoutMovie(t *testing.T) {

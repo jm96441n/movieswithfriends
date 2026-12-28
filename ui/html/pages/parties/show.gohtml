@@ -321,9 +321,11 @@
                       <div class="d-flex align-items-center">
                         <div class="flex-grow-1 text-break">
                           <h6 class="mb-1">{{ .Title }}</h6>
-                          <small class="text-muted"
-                            >Watched on {{ formatFullDate .WatchDate }}</small
-                          >
+                          {{ if not .WatchDate.IsZero }}
+                            <small class="text-muted"
+                              >Watched on {{ formatFullDate .WatchDate }}</small
+                            >
+                          {{ end }}
                         </div>
                         <i aria-hidden="true" class="fas fa-chevron-right text-muted small"></i>
                       </div>

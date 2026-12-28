@@ -21,7 +21,8 @@ type WatchedMoviesForWatcherResult struct {
 	IDMovie int
 	Title   string
 	// Runtime is in minutes, or 0 if it is not known.
-	Runtime   int
+	Runtime int
+	// WatchDate is the zero time if it is not known.
 	WatchDate time.Time
 	PartyName string
 }
@@ -38,7 +39,7 @@ const getWatchedMoviesForWatcher = `
   JOIN party_members ON party_members.id_party = party_movies.id_party
   JOIN parties ON parties.id_party = party_movies.id_party 
   WHERE party_members.id_member = $1 AND party_movies.watch_status = 'watched'
-  ORDER BY party_movies.watch_date DESC
+  ORDER BY party_movies.watch_date DESC NULLS LAST, party_movies.id DESC
   LIMIT 5
   OFFSET $2;
 `
@@ -55,10 +56,16 @@ func (p *WatcherRepository) GetWatchedMoviesForWatcher(ctx context.Context, idWa
 
 	var movies []WatchedMoviesForWatcherResult
 	for rows.Next() {
-		var movie WatchedMoviesForWatcherResult
-		err := rows.Scan(&movie.IDMovie, &movie.Title, &movie.Runtime, &movie.WatchDate, &movie.PartyName)
+		var (
+			movie     WatchedMoviesForWatcherResult
+			watchDate *time.Time
+		)
+		err := rows.Scan(&movie.IDMovie, &movie.Title, &movie.Runtime, &watchDate, &movie.PartyName)
 		if err != nil {
 			return nil, err
+		}
+		if watchDate != nil {
+			movie.WatchDate = *watchDate
 		}
 		movies = append(movies, movie)
 	}

@@ -886,6 +886,35 @@ func TestWatchHistory_ShowsRuntimeOfEachMovie(t *testing.T) {
 	}
 }
 
+func TestWatchHistory_LeavesOutMissingWatchDate(t *testing.T) {
+	t.Parallel()
+
+	ctx := context.Background()
+	env := newProfileEditEnv(t, "identityaccess_http_watch_history_no_date_schema")
+	profile := env.createProfile(t, "jane@example.com")
+	idParty, err := partymgmtstore.NewPartyRepository(env.connPool).CreateParty(ctx, profile.ID, "Movie Club", "abcdef")
+	testhelpers.Ok(t, err, "failed to create party")
+	env.addWatchedMovies(t, idParty, profile.ID, nil, nil)
+	_, err = env.connPool.Exec(ctx, `update party_movies set watch_date = case when title = 'Movie 0' then timestamptz '2024-03-15 12:00:00+00' end
+		from movies where movies.id_movie = party_movies.id_movie`)
+	testhelpers.Ok(t, err, "failed to set watch dates")
+
+	req := httptest.NewRequest(http.MethodGet, "/profile", nil)
+	for _, c := range env.sessionCookies(t, profile.ID) {
+		req.AddCookie(c)
+	}
+	rec := httptest.NewRecorder()
+	env.newHandlers(t, slog.New(slog.DiscardHandler)).ProfileShowHandler(rec, req)
+	testhelpers.Equals(t, http.StatusOK, rec.Code)
+
+	var got []string
+	rowRegex := regexp.MustCompile(`(?s)<h6 class="mb-0">(Movie \d)</h6>.*?</td>\s*<td>(.*?)</td>`)
+	for _, match := range rowRegex.FindAllStringSubmatch(rec.Body.String(), -1) {
+		got = append(got, match[1]+": "+strings.TrimSpace(match[2]))
+	}
+	testhelpers.Equals(t, []string{"Movie 0: Mar 15, 2024", "Movie 1: "}, got)
+}
+
 func TestGetPaginatedWatchHistoryHandler_Page(t *testing.T) {
 	t.Parallel()
 

@@ -627,3 +627,22 @@ func TestPartyPage_SelectedMovieDetails(t *testing.T) {
 		})
 	}
 }
+
+func TestPartyPage_LeavesOutMissingWatchDate(t *testing.T) {
+	t.Parallel()
+
+	ctx := context.Background()
+	connPool := testhelpers.SetupConnPool(ctx, t, "partymgmt_http_missing_watch_date_schema")
+	app := newPartyApp(t, connPool)
+	f := seedPartyFixture(ctx, t, connPool)
+	testhelpers.Ok(t, store.NewPartyRepository(connPool).AddMovieToParties(ctx, []int{f.idParty}, f.idOtherMovie, f.idMember), "failed to add movie")
+	_, err := connPool.Exec(ctx, "update party_movies set watch_status = 'watched', watch_date = null where id_party = $1 and id_movie = $2", f.idParty, f.idOtherMovie)
+	testhelpers.Ok(t, err, "failed to mark movie as watched")
+
+	rec := app.send(f.idMember, http.MethodGet, fmt.Sprintf("/parties/%d", f.idParty), nil, false)
+	testhelpers.Equals(t, http.StatusOK, rec.Code)
+	_, history, found := strings.Cut(rec.Body.String(), "Watch History</h3>")
+	testhelpers.Assert(t, found, "expected a watch history")
+	testhelpers.Assert(t, regexp.MustCompile(`<h6 [^>]*>Other \d+</h6>`).MatchString(history), "expected the movie in the watch history")
+	testhelpers.Assert(t, !strings.Contains(history, "Watched on"), "expected no watch date")
+}
