@@ -97,26 +97,24 @@
                     </div>
                 </div>
             </div>
-        </div>
 -->
+    </div>
 
-      <!-- Movie Parties -->
+    <!-- Movie Parties -->
+    <div class="d-flex justify-content-between align-items-center mb-3">
+      <h2 class="h4 mb-0">My Movie Parties</h2>
+      <a href="/parties" class="text-decoration-none">View All</a>
+    </div>
+    <div class="mb-4">{{ template "party_list_container" . }}</div>
 
-      <div class="d-flex justify-content-between align-items-center">
-        <h2 class="h4">My Movie Parties</h2>
-        <a href="/parties" class="text-decoration-none">View All</a>
-      </div>
-      {{ template "party_list_container" . }}
-
-      <!-- Recent Watch History -->
-      <div class="d-flex justify-content-between align-items-center mb-3">
-        <h2 class="h4 mb-0">Recent Watch History</h2>
-        <!-- <a href="#" class="text-decoration-none">View All</a> -->
-      </div>
-      <div class="card border-0 shadow-sm">
-        <div class="card-body p-0">
-          {{ template "watch_list" . }}
-        </div>
+    <!-- Recent Watch History -->
+    <div class="d-flex justify-content-between align-items-center mb-3">
+      <h2 class="h4 mb-0">Recent Watch History</h2>
+      <!-- <a href="#" class="text-decoration-none">View All</a> -->
+    </div>
+    <div class="card border-0 shadow-sm overflow-hidden">
+      <div class="card-body p-0">
+        {{ template "watch_list" . }}
       </div>
     </div>
   </div>

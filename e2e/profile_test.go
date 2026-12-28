@@ -3,6 +3,7 @@ package e2e
 import (
 	"context"
 	"fmt"
+	"math"
 	"strings"
 	"testing"
 	"time"
@@ -59,6 +60,8 @@ func testCanViewProfile(ctx context.Context, testConn *pgxpool.Pool, page playwr
 
 		err = pageAssertions.Locator(parties).ToHaveCount(4) // 3 parties and 1 section for the "Create New Party" card
 		helpers.Ok(t, err, "expected 3 parties and the 'Create Party' card, got %v", err)
+
+		expectSectionsLineUp(t, page)
 
 		// check that we paginate watched movies to 5 in a list, we should see 5 currently and when we hit the next page button we should see 3
 		recentlyWatchedMovies := page.Locator(".recently-watched-movie")
@@ -127,6 +130,65 @@ func testCanViewProfile(ctx context.Context, testConn *pgxpool.Pool, page playwr
 		helpers.Ok(t, err, "could not open the URL of the list")
 		helpers.Ok(t, pageAssertions.Page(page).ToHaveURL(profileURL), "expected to be sent to the profile page")
 		helpers.LocatorHasText(t, page, pageAssertions, "#profile-name", "Buddy TheElf")
+	}
+}
+
+// expectSectionsLineUp checks that the stats, the headings, the party cards and the watch history of the profile page have the
+// same left and right edges.
+func expectSectionsLineUp(t *testing.T, page playwright.Page) {
+	t.Helper()
+
+	desktop := *page.ViewportSize() // A copy, because resizing changes the original
+	defer func() {
+		helpers.Ok(t, page.SetViewportSize(desktop.Width, desktop.Height), "could not restore the page size")
+	}()
+
+	cardWith := func(selector string) playwright.Locator {
+		return page.Locator(".card", playwright.PageLocatorOptions{Has: page.Locator(selector)})
+	}
+	heading := func(name string) playwright.Locator {
+		return page.GetByRole("heading", playwright.PageGetByRoleOptions{Name: name, Exact: playwright.Bool(true)})
+	}
+	firstStat := cardWith("#count-watched-movies")
+	viewAll := page.GetByRole("link", playwright.PageGetByRoleOptions{Name: "View All", Exact: playwright.Bool(true)})
+	partyCards := page.Locator("#party-list > .party-card > .card")
+	history := cardWith("#movies-table")
+
+	for _, width := range []int{390, 1280} {
+		helpers.Ok(t, page.SetViewportSize(width, 844), "could not resize page")
+
+		edges := func(name string, locator playwright.Locator) (left, right float64) {
+			t.Helper()
+			box, err := locator.BoundingBox()
+			helpers.Ok(t, err, "could not measure %s", name)
+			return box.X, box.X + box.Width
+		}
+		left, _ := edges("the first stat", firstStat)
+		_, right := edges("the link to all parties", viewAll)
+
+		expectLeft := func(name string, locator playwright.Locator) {
+			t.Helper()
+			got, _ := edges(name, locator)
+			helpers.Assert(t, math.Abs(got-left) < 1, "expected %s to start at %v at %dpx, got %v", name, left, width, got)
+		}
+		expectRight := func(name string, locator playwright.Locator) {
+			t.Helper()
+			_, got := edges(name, locator)
+			helpers.Assert(t, math.Abs(got-right) < 1, "expected %s to end at %v at %dpx, got %v", name, right, width, got)
+		}
+
+		expectLeft("the parties heading", heading("My Movie Parties"))
+		expectLeft("the first party card", partyCards.First())
+		expectLeft("the watch history heading", heading("Recent Watch History"))
+		expectLeft("the watch history", history)
+		expectRight("the watch history", history)
+		if width == 390 {
+			expectRight("the first stat", firstStat)
+			expectRight("the first party card", partyCards.First())
+		} else {
+			// The stats leave the last of their four columns empty, and there are three party cards in a row.
+			expectRight("the third party card", partyCards.Nth(2))
+		}
 	}
 }
 
