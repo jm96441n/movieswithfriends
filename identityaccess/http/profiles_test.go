@@ -1100,35 +1100,82 @@ func TestAuthenticateMiddleware_LogsProfileFailureOnce(t *testing.T) {
 
 	env := newProfileEditEnv(t, "identityaccess_http_middleware_failure_logs_schema")
 	profile := env.createProfile(t, "ingrid@example.com")
+	const missingID = 999999
 
-	var buf bytes.Buffer
-	logger := slog.New(slog.NewJSONHandler(&buf, &slog.HandlerOptions{Level: slog.LevelDebug}))
-	renderer, err := web.NewRenderer(logger, env.sessionStore.SessionAccessor, env.loader)
-	testhelpers.Ok(t, err, "failed to create renderer")
+	unsavable := web.NewCookieStore([]byte("test-key"))
+	unsavable.Codecs[0] = unsavableCodec{unsavable.Codecs[0]}
 
-	// The session check succeeds, but the query for the profile fails.
-	middleware := identityaccesshttp.NewAuthMiddlewares(
-		logger, env.sessionStore,
-		&identityaccess.Authenticator{ProfileRepository: store.NewProfileRepository(env.connPool)},
-		renderer,
-		identityaccess.NewProfileService(store.NewProfileRepository(newClosedPool(t)), nil),
-		nil,
-	)
-
-	login := httptest.NewRecorder()
-	err = env.sessionStore.SetProfileSessionValues(context.Background(), login, httptest.NewRequest(http.MethodPost, "/login", nil),
-		profile.Account.ID, profile.Account.SessionVersion, profile.ID, "Jane Doe", "ingrid@example.com")
-	testhelpers.Ok(t, err, "failed to create session")
-
-	called := false
-	rec := httptest.NewRecorder()
-	middleware.AuthenticateMiddleware()(func(http.ResponseWriter, *http.Request) { called = true })(rec, followUpRequest(http.MethodGet, "/some/path", login))
-
-	assertServerError(t, rec, called)
-	records := recordsAboveDebug(buf.String())
-	testhelpers.Assert(t, len(records) == 1, "expected one record above debug level, got %s", &buf)
-	for _, want := range []string{fmt.Sprintf(`"level":"ERROR","msg":"failed to load profile %d: `, profile.ID), `"path":"/some/path"`} {
-		testhelpers.Assert(t, strings.Contains(records[0], want), "expected a record with %s, got %s", want, records[0])
+	noProfile := []string{
+		`"level":"ERROR","msg":"session has no usable profile, logging user out"`,
+		fmt.Sprintf(`"accountID":%d,"error":"failed to load profile %d: `, profile.Account.ID, missingID),
 	}
-	testhelpers.Assert(t, !strings.Contains(buf.String(), "ingrid@example.com"), "expected the email not to be logged, got %s", &buf)
+
+	tests := map[string]struct {
+		profilePool *pgxpool.Pool
+		cookieStore *sessions.CookieStore
+		profileID   int
+		// wantCalled is whether the request is still served, logged out.
+		wantCalled bool
+		// wantRecords has the parts of each expected record.
+		wantRecords [][]string
+	}{
+		// The session check succeeds, but the query for the profile fails.
+		"database failure": {
+			profilePool: newClosedPool(t), cookieStore: env.cookieStore, profileID: profile.ID,
+			wantRecords: [][]string{{fmt.Sprintf(`"level":"ERROR","msg":"failed to load profile %d: `, profile.ID), `"path":"/some/path"`}},
+		},
+		"missing profile": {
+			profilePool: env.connPool, cookieStore: env.cookieStore, profileID: missingID, wantCalled: true,
+			wantRecords: [][]string{noProfile},
+		},
+		"missing profile, logout fails": {
+			profilePool: env.connPool, cookieStore: unsavable, profileID: missingID, wantCalled: true,
+			wantRecords: [][]string{noProfile, {`"level":"ERROR","msg":"failed to log user out"`, `failed to save session: `}},
+		},
+	}
+
+	for name, tc := range tests {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+
+			var buf bytes.Buffer
+			logger := slog.New(slog.NewJSONHandler(&buf, &slog.HandlerOptions{Level: slog.LevelDebug}))
+			sessionStore := newTestSessionStore(web.NewSessionAccessor(tc.cookieStore, logger), &fakeRevoker{})
+			renderer, err := web.NewRenderer(logger, sessionStore.SessionAccessor, env.loader)
+			testhelpers.Ok(t, err, "failed to create renderer")
+
+			middleware := identityaccesshttp.NewAuthMiddlewares(
+				logger, sessionStore,
+				&identityaccess.Authenticator{ProfileRepository: store.NewProfileRepository(env.connPool)},
+				renderer,
+				identityaccess.NewProfileService(store.NewProfileRepository(tc.profilePool), nil),
+				nil,
+			)
+
+			login := httptest.NewRecorder()
+			err = env.sessionStore.SetProfileSessionValues(context.Background(), login, httptest.NewRequest(http.MethodPost, "/login", nil),
+				profile.Account.ID, profile.Account.SessionVersion, tc.profileID, "Jane Doe", "ingrid@example.com")
+			testhelpers.Ok(t, err, "failed to create session")
+
+			called := false
+			rec := httptest.NewRecorder()
+			middleware.AuthenticateMiddleware()(func(http.ResponseWriter, *http.Request) { called = true })(rec, followUpRequest(http.MethodGet, "/some/path", login))
+
+			testhelpers.Equals(t, tc.wantCalled, called)
+			if !tc.wantCalled {
+				assertServerError(t, rec, called)
+			}
+			logs := buf.String()
+			records := recordsAboveDebug(logs)
+			testhelpers.Assert(t, len(records) == len(tc.wantRecords), "expected %d records above debug level, got %s", len(tc.wantRecords), logs)
+			for i, parts := range tc.wantRecords {
+				for _, want := range parts {
+					testhelpers.Assert(t, strings.Contains(records[i], want), "expected a record with %s, got %s", want, records[i])
+				}
+			}
+			for _, secret := range []string{"ingrid@example.com", "Jane", "Doe"} {
+				testhelpers.Assert(t, !strings.Contains(logs, secret), "expected %q not to be logged, got %s", secret, logs)
+			}
+		})
+	}
 }

@@ -118,7 +118,7 @@ func (s *SessionAccessor) GetProfileIDFromSession(ctx context.Context, r *http.R
 
 // ClearSession removes everything from the session, including pending flash messages. The cookie itself is kept so that
 // flash messages set afterwards in the same request reach the next page. Copies of the old cookie keep working, so it is
-// not enough to log a user out.
+// not enough to log a user out. The caller must log the error it returns.
 func (s *SessionAccessor) ClearSession(w http.ResponseWriter, r *http.Request) error {
 	ctx, span, _ := metrics.SpanFromContext(r.Context(), "clearSession")
 	defer span.End()
@@ -132,8 +132,7 @@ func (s *SessionAccessor) ClearSession(w http.ResponseWriter, r *http.Request) e
 	clear(session.Values)
 	err = session.Save(r, w)
 	if err != nil {
-		s.logger.ErrorContext(ctx, "failed to save session", slog.Any("error", err))
-		return err
+		return fmt.Errorf("failed to save session: %w", err)
 	}
 	return nil
 }
