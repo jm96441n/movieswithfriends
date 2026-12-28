@@ -4,6 +4,7 @@ import (
 	"fmt"
 	"log/slog"
 	"net/http"
+	"time"
 
 	"github.com/jm96441n/movieswithfriends/metrics"
 )
@@ -12,7 +13,7 @@ const recentNotificationsLimit = 10
 
 type notificationItem struct {
 	Message   string
-	CreatedAt string
+	CreatedAt time.Time
 }
 
 type NotificationsListTemplateData struct {
@@ -52,7 +53,7 @@ func (h *Handlers) GetNotificationsHandler(w http.ResponseWriter, r *http.Reques
 	for _, n := range notifications {
 		templateData.Notifications = append(templateData.Notifications, notificationItem{
 			Message:   n.Message,
-			CreatedAt: n.CreatedAt.Format("Jan 2, 2006 3:04 PM"),
+			CreatedAt: n.CreatedAt,
 		})
 	}
 

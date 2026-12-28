@@ -11,6 +11,7 @@ import (
 	"regexp"
 	"strings"
 	"time"
+	_ "time/tzdata" // for displayZone on machines without zone data
 	"unicode"
 
 	"github.com/jm96441n/movieswithfriends/metrics"
@@ -199,6 +200,19 @@ func countNoun(count int, noun string) string {
 	return fmt.Sprintf("%d %s", count, noun)
 }
 
+// displayZone is the time zone in which the site shows times to everybody, whatever the zone of the server is.
+var displayZone = mustLoadLocation("America/New_York")
+
+// mustLoadLocation panics if the zone cannot be loaded, which only a wrong name can cause because the binary embeds
+// time/tzdata.
+func mustLoadLocation(name string) *time.Location {
+	zone, err := time.LoadLocation(name)
+	if err != nil {
+		panic(fmt.Sprintf("failed to load time zone %q: %v", name, err))
+	}
+	return zone
+}
+
 func (rr *Renderer) templFunctions() template.FuncMap {
 	return template.FuncMap{
 		"navClasses": func(currentPath, targetPath string) string {
@@ -236,7 +250,7 @@ func (rr *Renderer) templFunctions() template.FuncMap {
 			return fmt.Sprintf("%dh %dm", hours, mins)
 		},
 		"formatDate": func(date time.Time) string {
-			return date.Format("January 2006")
+			return date.In(displayZone).Format("January 2006")
 		},
 		"isInvalidClass": func(invalid *bool) string {
 			if invalid == nil {
@@ -326,15 +340,10 @@ func (rr *Renderer) templFunctions() template.FuncMap {
 			}
 		},
 		"formatFullDate": func(date time.Time) string {
-			est, err := time.LoadLocation("America/New_York")
-			if err != nil {
-				fmt.Printf("Error loading timezone: %v\n", err)
-				return ""
-			}
-
-			// Convert to EST and format date only
-			dateOnly := date.In(est).Format("Jan 02, 2006")
-			return dateOnly
+			return date.In(displayZone).Format("Jan 02, 2006")
+		},
+		"formatDateTime": func(date time.Time) string {
+			return date.In(displayZone).Format("Jan 2, 2006 3:04 PM MST")
 		},
 		// formatStringDate formats a YYYY-MM-DD calendar date. It has no time zone, so it must not be converted to one.
 		"formatStringDate": func(in string) string {
@@ -344,7 +353,7 @@ func (rr *Renderer) templFunctions() template.FuncMap {
 
 			date, err := time.Parse(time.DateOnly, in)
 			if err != nil {
-				fmt.Printf("Error parsing date: %v\n", err)
+				rr.logger.Error("failed to parse date", slog.Any("error", err))
 				return ""
 			}
 

@@ -3,9 +3,11 @@ package web
 import (
 	"errors"
 	"io/fs"
+	"log/slog"
 	"strings"
 	"testing"
 	"testing/fstest"
+	"time"
 
 	"github.com/jm96441n/movieswithfriends/ui"
 )
@@ -113,7 +115,7 @@ func TestCountNoun(t *testing.T) {
 func TestFormatStringDate(t *testing.T) {
 	t.Parallel()
 
-	formatStringDate, ok := (&Renderer{}).templFunctions()["formatStringDate"].(func(string) string)
+	formatStringDate, ok := (&Renderer{logger: slog.New(slog.DiscardHandler)}).templFunctions()["formatStringDate"].(func(string) string)
 	if !ok {
 		t.Fatal("expected formatStringDate to take and return a string")
 	}
@@ -133,6 +135,37 @@ func TestFormatStringDate(t *testing.T) {
 			t.Parallel()
 
 			if got := formatStringDate(tc.in); got != tc.want {
+				t.Errorf("expected %q, got %q", tc.want, got)
+			}
+		})
+	}
+}
+
+func TestFormatTimesInDisplayZone(t *testing.T) {
+	t.Parallel()
+
+	tests := map[string]struct {
+		function string
+		in       time.Time
+		want     string
+	}{
+		"month, last evening of the month":    {"formatDate", time.Date(2026, time.July, 1, 3, 30, 0, 0, time.UTC), "June 2026"},
+		"month, first moment of the month":    {"formatDate", time.Date(2026, time.July, 1, 4, 0, 0, 0, time.UTC), "July 2026"},
+		"date, evening":                       {"formatFullDate", time.Date(2026, time.January, 1, 4, 30, 0, 0, time.UTC), "Dec 31, 2025"},
+		"time, winter":                        {"formatDateTime", time.Date(2026, time.January, 1, 4, 30, 0, 0, time.UTC), "Dec 31, 2025 11:30 PM EST"},
+		"time, summer":                        {"formatDateTime", time.Date(2026, time.July, 4, 16, 5, 0, 0, time.UTC), "Jul 4, 2026 12:05 PM EDT"},
+		"time, server zone ahead of New York": {"formatDateTime", time.Date(2026, time.July, 5, 1, 5, 0, 0, time.FixedZone("JST", 9*60*60)), "Jul 4, 2026 12:05 PM EDT"},
+	}
+
+	for name, tc := range tests {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+
+			format, ok := (&Renderer{}).templFunctions()[tc.function].(func(time.Time) string)
+			if !ok {
+				t.Fatalf("expected %s to take a time and return a string", tc.function)
+			}
+			if got := format(tc.in); got != tc.want {
 				t.Errorf("expected %q, got %q", tc.want, got)
 			}
 		})

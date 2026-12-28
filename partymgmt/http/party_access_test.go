@@ -475,11 +475,12 @@ func newPartyAppWithTMDB(t *testing.T, conn *pgxpool.Pool, tmdb http.HandlerFunc
 					data.IsAuthenticated = true
 					return data
 				},
-				MoviesService:      partymgmt.NewMovieService(tmdbClient, store.NewMoviesRepository(conn)),
-				PartyService:       partymgmt.NewPartyService(logger, partyRepo),
-				WatcherService:     partymgmt.NewWatcherService(store.NewWatcherRepository(conn)),
-				InvitationsService: partymgmt.NewInvitationsService(store.NewInvitationsRepository(conn)),
-				PartiesRepository:  partyRepo,
+				MoviesService:        partymgmt.NewMovieService(tmdbClient, store.NewMoviesRepository(conn)),
+				NotificationsService: partymgmt.NewNotificationsService(store.NewNotificationsRepository(conn)),
+				PartyService:         partymgmt.NewPartyService(logger, partyRepo),
+				WatcherService:       partymgmt.NewWatcherService(store.NewWatcherRepository(conn)),
+				InvitationsService:   partymgmt.NewInvitationsService(store.NewInvitationsRepository(conn)),
+				PartiesRepository:    partyRepo,
 			})
 			return web.Routes(logger, fstest.MapFS{}, passthroughMiddlewares{}, handlers)
 		},

@@ -2,7 +2,7 @@
   <li>
     <div class="dropdown-item-text">
       <div class="small">{{ .Message }}</div>
-      <div class="text-muted small">{{ .CreatedAt }}</div>
+      <div class="text-muted small">{{ formatDateTime .CreatedAt }}</div>
     </div>
   </li>
 {{ else }}
