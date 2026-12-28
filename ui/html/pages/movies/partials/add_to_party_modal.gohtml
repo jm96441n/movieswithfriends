@@ -59,8 +59,8 @@
       </a>
 
       <!-- Done Button -->
-      <!-- TODO: make this submit the form -->
-      <button class="btn btn-primary" hx-post="/party_movies">
+      <!-- hx-swap: without it the empty response replaces the label while the dialog fades out -->
+      <button class="btn btn-primary" hx-post="/party_movies" hx-swap="none">
         Done
       </button>
     </div>

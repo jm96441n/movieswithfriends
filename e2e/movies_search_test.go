@@ -293,8 +293,16 @@ func testAddMovieToPartiesShowsErrors(ctx context.Context, testConn *pgxpool.Poo
 		expectOneErrorInDialog()
 		helpers.Ok(t, page.Unroute("**/party_movies"), "could not unblock requests")
 
-		helpers.Ok(t, done.Click(), "could not click Done")
+		// The user still sees the button while the dialog fades out. htmx sends this event right after it has handled the
+		// response, so the label is read then, however long the fade takes.
+		_, err = done.Evaluate(`(button) => document.body.addEventListener('htmx:afterRequest', () => {
+			document.body.setAttribute('data-label-after-response', button.textContent.trim())
+		}, { once: true })`, nil)
+		helpers.Ok(t, err, "could not listen for the response")
+		// Enter in the form does the same as a click on Done.
+		helpers.Ok(t, party(secondName).Press("Enter"), "could not press Enter")
 		helpers.Ok(t, asserter.Locator(modal).ToBeHidden(), "expected the dialog to close")
+		helpers.Ok(t, asserter.Locator(page.Locator("body")).ToHaveAttribute("data-label-after-response", "Done"), "expected the button to keep its label")
 		helpers.Ok(t, asserter.Locator(failure).ToHaveCount(0), "expected the error to be gone")
 		var idParties []int
 		err = testConn.QueryRow(ctx, `SELECT array_agg(id_party ORDER BY id_party) FROM party_movies WHERE id_movie = $1`, movieID).Scan(&idParties)
