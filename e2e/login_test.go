@@ -3,9 +3,13 @@ package e2e
 import (
 	"context"
 	"fmt"
+	"net/http"
 	"regexp"
 	"strings"
+	"sync"
+	"sync/atomic"
 	"testing"
+	"time"
 
 	"github.com/jackc/pgx/v5/pgxpool"
 	"github.com/jm96441n/movieswithfriends/e2e/internal/helpers"
@@ -239,6 +243,132 @@ func testLogoutEndsCopiesOfTheSession(ctx context.Context, testConn *pgxpool.Poo
 	}
 }
 
+var (
+	loginURL         = regexp.MustCompile(`/login$`)
+	notificationsURL = regexp.MustCompile(`/notifications$`)
+)
+
+const endedMessage = "htmx request ended"
+
+// sendNotificationRequests sends htmx requests at the same time. The page logs endedMessage when one of them ends. With
+// removed, the elements that sent them leave the page before the answers arrive.
+func sendNotificationRequests(t *testing.T, page playwright.Page, n int, removed bool) {
+	t.Helper()
+	// Elements of their own, because htmx queues the requests of one element
+	sent, err := page.Evaluate(`([n, removed, endedMessage]) => {
+		let sent = 0
+		const onSend = (evt) => {
+			sent++
+			evt.detail.xhr.addEventListener('loadend', () => console.log(endedMessage))
+		}
+		document.body.addEventListener('htmx:beforeSend', onSend)
+		for (let i = 0; i < n; i++) {
+			const source = document.body.appendChild(document.createElement('div'))
+			htmx.ajax('GET', '/notifications', { source, target: '#notifications-list' })
+			if (removed) {
+				source.remove()
+			}
+		}
+		document.body.removeEventListener('htmx:beforeSend', onSend)
+		return sent
+	}`, []any{n, removed, endedMessage})
+	helpers.Ok(t, err, "could not send the requests")
+	helpers.Assert(t, sent == n, "expected %d requests, got %v", n, sent)
+}
+
+// routePage handles requests of the page until the test ends. The handler must not call t.FailNow, because it runs in a
+// goroutine of its own.
+func routePage(t *testing.T, page playwright.Page, url *regexp.Regexp, handler func(playwright.Route)) {
+	t.Helper()
+	var running sync.WaitGroup
+	err := page.Route(url, func(route playwright.Route) {
+		running.Add(1)
+		defer running.Done()
+		handler(route)
+	})
+	helpers.Ok(t, err, "could not route %s", url)
+	t.Cleanup(func() {
+		// The handlers report to t, so they must not outlive the test
+		defer running.Wait()
+		helpers.Ok(t, page.Unroute(url), "could not stop routing %s", url)
+	})
+}
+
+// redirectTwice sends two requests, and lets the second one redirect after the server has sent the login page. With late,
+// the server also answers it only then, so that its cookie contains a message that the login page has already shown. For
+// removed, see sendNotificationRequests.
+func redirectTwice(page playwright.Page, late, removed bool) func(*testing.T) {
+	return func(t *testing.T) {
+		secondReady, loginSent, bothEnded := make(chan struct{}), make(chan struct{}), make(chan struct{})
+		var requests, logins, ended atomic.Int32
+
+		// Not page.WaitForFunction, which waits for the navigation that is held below
+		onConsole := func(msg playwright.ConsoleMessage) {
+			if msg.Text() == endedMessage && ended.Add(1) == 2 {
+				close(bothEnded)
+			}
+		}
+		page.OnConsole(onConsole)
+		t.Cleanup(func() { page.RemoveListener("console", onConsole) })
+
+		routePage(t, page, notificationsURL, func(route playwright.Route) {
+			if requests.Add(1) == 1 {
+				waitFor(t, secondReady, "the second request")
+				if err := route.Continue(); err != nil {
+					t.Errorf("could not continue the first request: %s", err)
+				}
+				return
+			}
+			if late {
+				close(secondReady)
+				waitFor(t, loginSent, "the login page")
+				_ = route.Continue() // fails if the page has stopped the request
+				return
+			}
+			answer := fetchStoringCookies(t, route)
+			close(secondReady)
+			waitFor(t, loginSent, "the login page")
+			_ = route.Fulfill(answer) // fails if the page has stopped the request
+		})
+		routePage(t, page, loginURL, func(route playwright.Route) {
+			if logins.Add(1) > 1 {
+				_ = route.Continue()
+				return
+			}
+			// The server has used up the message once it has sent the page
+			answer := fetchStoringCookies(t, route)
+			close(loginSent)
+			waitFor(t, bothEnded, "both requests to end")
+			_ = route.Fulfill(answer) // fails if another redirect has cancelled this load
+		})
+
+		sendNotificationRequests(t, page, 2, removed)
+		waitFor(t, loginSent, "the login page")
+	}
+}
+
+// fetchStoringCookies gets the server's answer. The browser stores its cookies now, and not again when it gets the answer.
+func fetchStoringCookies(t *testing.T, route playwright.Route) playwright.RouteFulfillOptions {
+	t.Helper()
+	resp, err := route.Fetch()
+	if err != nil {
+		t.Errorf("could not fetch %s: %s", route.Request().URL(), err)
+		return playwright.RouteFulfillOptions{}
+	}
+	headers := resp.Headers()
+	delete(headers, "set-cookie")
+	return playwright.RouteFulfillOptions{Response: resp, Headers: headers}
+}
+
+func waitFor(t *testing.T, done <-chan struct{}, what string) {
+	t.Helper()
+	select {
+	case <-done:
+	case <-time.After(20 * time.Second):
+		t.Errorf("timed out waiting for %s", what)
+	}
+}
+
 func testHtmxRequestsWithExpiredLoginOpenLoginPage(ctx context.Context, testConn *pgxpool.Pool, page playwright.Page, appPort string) func(*testing.T) {
 	return func(t *testing.T) {
 		actions := map[string]func(t *testing.T){
@@ -246,18 +376,48 @@ func testHtmxRequestsWithExpiredLoginOpenLoginPage(ctx context.Context, testConn
 				helpers.Ok(t, page.Locator("#notification-bell-btn").Click(), "could not click the bell")
 			},
 			"several requests at once": func(t *testing.T) {
-				// Elements of their own, because htmx queues the requests of one element
-				sent, err := page.Evaluate(`() => {
-					let sent = 0
-					document.body.addEventListener('htmx:beforeSend', () => sent++)
-					for (let i = 0; i < 5; i++) {
-						const source = document.body.appendChild(document.createElement('div'))
+				sendNotificationRequests(t, page, 5, false)
+			},
+			"a second redirect while the login page loads":          redirectTwice(page, false, false),
+			"a second redirect after its element has left the page": redirectTwice(page, false, true),
+			"a second answer after the login page has been sent":    redirectTwice(page, true, false),
+			"a queued request of the same element": func(t *testing.T) {
+				var requests atomic.Int32
+				routePage(t, page, notificationsURL, func(route playwright.Route) {
+					requests.Add(1)
+					_ = route.Continue()
+				})
+				_, err := page.Evaluate(`() => {
+					const source = document.body.appendChild(document.createElement('div'))
+					for (let i = 0; i < 2; i++) {
 						htmx.ajax('GET', '/notifications', { source, target: '#notifications-list' })
 					}
-					return sent
 				}`)
 				helpers.Ok(t, err, "could not send the requests")
-				helpers.Assert(t, sent == 5, "expected 5 requests, got %v", sent)
+				helpers.Ok(t, playwright.NewPlaywrightAssertions().Page(page).ToHaveURL(loginURL), "expected to be on login page")
+				helpers.Equals(t, int32(1), requests.Load())
+			},
+			"a request after a redirect that was cancelled": func(t *testing.T) {
+				var logins atomic.Int32
+				routePage(t, page, loginURL, func(route playwright.Route) {
+					if logins.Add(1) > 1 {
+						_ = route.Continue()
+						return
+					}
+					// The browser stays on the current page
+					if err := route.Fulfill(playwright.RouteFulfillOptions{Status: playwright.Int(http.StatusNoContent)}); err != nil {
+						t.Errorf("could not cancel the redirect: %s", err)
+					}
+				})
+
+				_, err := page.ExpectRequestFinished(func() error {
+					sendNotificationRequests(t, page, 1, false)
+					return nil
+				}, playwright.PageExpectRequestFinishedOptions{Predicate: func(r playwright.Request) bool { return loginURL.MatchString(r.URL()) }})
+				helpers.Ok(t, err, "expected a redirect to the login page")
+				helpers.Assert(t, strings.HasSuffix(page.URL(), "/profile"), "expected to stay on the profile page, got %s", page.URL())
+
+				sendNotificationRequests(t, page, 1, false)
 			},
 		}
 
@@ -274,7 +434,7 @@ func testHtmxRequestsWithExpiredLoginOpenLoginPage(ctx context.Context, testConn
 				act(t)
 
 				pageAssertions := playwright.NewPlaywrightAssertions()
-				helpers.Ok(t, pageAssertions.Page(page).ToHaveURL(regexp.MustCompile(`/login$`)), "expected to be on login page")
+				helpers.Ok(t, pageAssertions.Page(page).ToHaveURL(loginURL), "expected to be on login page")
 				helpers.Ok(t, pageAssertions.Locator(page.Locator("nav.sticky-top")).ToHaveCount(1), "expected one page, not one inside another")
 				helpers.Ok(t, pageAssertions.Locator(page.GetByLabel("Email Address")).ToBeVisible(), "expected the login form")
 				helpers.Ok(t, pageAssertions.Locator(page.Locator(".alert-danger")).ToHaveCount(1), "expected one flash message")

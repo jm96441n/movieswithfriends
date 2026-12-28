@@ -3,6 +3,7 @@ document.addEventListener('DOMContentLoaded', () => {
   addEventListenerForPasswordVisibilityToggle()
   addAddPartyModalAfterSwapListener()
   addListenerForMovieAddedToPartiesEvent()
+  addHtmxRedirectListener()
   addHtmxErrorAlertListener()
   addNotificationMenuListeners()
 })
@@ -29,6 +30,47 @@ function addListenerForMovieAddedToPartiesEvent() {
     if (modal) {
       modal.hide()
     }
+  })
+}
+
+// When a response opens another page, stops the requests that are still running. Otherwise a second redirect would load
+// that page again, without the message that the first load has used up, or a late cookie would bring the message back.
+// Later requests are sent as usual, because the user can cancel the redirect and stay on the page
+function addHtmxRedirectListener() {
+  const running = new Set()
+  let redirecting = null
+
+  // htmx sends the next queued request of the element as soon as it has followed the redirect
+  document.body.addEventListener('htmx:beforeRequest', function (evt) {
+    if (redirecting) {
+      evt.preventDefault()
+    }
+  })
+
+  document.body.addEventListener('htmx:beforeSend', function (evt) {
+    const { xhr } = evt.detail
+    running.add(xhr)
+
+    // Not htmx:beforeOnLoad, which does not get here if another response has replaced the element. This event is also
+    // before htmx follows the redirect
+    xhr.addEventListener('readystatechange', () => {
+      if (
+        xhr.readyState !== XMLHttpRequest.DONE ||
+        xhr.getResponseHeader('HX-Redirect') === null
+      ) {
+        return
+      }
+      redirecting = xhr
+      running.delete(xhr)
+      running.forEach((other) => other.abort())
+    })
+
+    xhr.addEventListener('loadend', () => {
+      running.delete(xhr)
+      if (redirecting === xhr) {
+        redirecting = null
+      }
+    })
   })
 }
 
