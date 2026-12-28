@@ -94,7 +94,8 @@ import (
   }
   ```
 - Use testhelpers for common setup (database, user creation)
-- Clean up with `testhelpers.CleanupAndResetDB(t, db)`
+- `testhelpers.SetupConnPool(ctx, t, schemaName)` creates the schema and removes it (and closes the pool) when the test ends; each test needs its own schema name of at most 63 bytes
+- Subtests that share a pool can empty its tables with `testhelpers.CleanupAndResetDB(ctx, t, connPool, schemaName)`
 - E2E tests use Playwright with page object pattern
 
 ### Database Patterns

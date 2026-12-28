@@ -14,7 +14,7 @@ import (
 	"github.com/jm96441n/movieswithfriends/testhelpers"
 )
 
-const baseSchemaName = "profile_repository_test"
+const baseSchemaName = "profile_repository"
 
 func TestGetProfileByID(t *testing.T) {
 	ctx := context.Background()
@@ -140,7 +140,7 @@ func TestCreateProfile(t *testing.T) {
 	for name, testCase := range testCases {
 		t.Run(name, func(tt *testing.T) {
 			tt.Parallel()
-			schemaName := fmt.Sprintf("%s_create_profile_schema_%s", baseSchemaName, name)
+			schemaName := fmt.Sprintf("%s_create_%s", baseSchemaName, name)
 			connPool := testhelpers.SetupConnPool(ctx, tt, schemaName)
 			tt.Cleanup(func() { testhelpers.CleanupAndResetDB(ctx, tt, connPool, schemaName) })
 
@@ -320,7 +320,7 @@ func TestUpdateProfile(t *testing.T) {
 	for name, testCase := range testCases {
 		t.Run(name, func(tt *testing.T) {
 			tt.Parallel()
-			schemaName := fmt.Sprintf("%s_update_profile_schema_%s", baseSchemaName, name)
+			schemaName := fmt.Sprintf("%s_update_%s", baseSchemaName, name)
 			connPool := testhelpers.SetupConnPool(ctx, tt, schemaName)
 			tt.Cleanup(func() {
 				testhelpers.CleanupAndResetDB(ctx, tt, connPool, schemaName)

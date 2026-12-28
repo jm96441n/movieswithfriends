@@ -30,3 +30,49 @@ func TestSetupConnPool_MigratesOwnSchema(t *testing.T) {
 		})
 	}
 }
+
+// Running the tests with -count sets up the same schema name again.
+func TestSetupConnPool_StartsEmptyWhenRepeated(t *testing.T) {
+	t.Parallel()
+
+	const schema = "testhelpers_db_repeated_schema"
+
+	for _, run := range []string{"first", "second"} {
+		t.Run(run, func(t *testing.T) {
+			ctx := t.Context()
+			connPool := testhelpers.SetupConnPool(ctx, t, schema)
+
+			var parties int
+			err := connPool.QueryRow(ctx, "SELECT count(*) FROM parties").Scan(&parties)
+			testhelpers.Ok(t, err, "failed to count parties")
+			testhelpers.Equals(t, 0, parties)
+
+			_, err = connPool.Exec(ctx, "INSERT INTO parties (name, short_id) VALUES ('Party', 'abcdef')")
+			testhelpers.Ok(t, err, "failed to insert party")
+		})
+	}
+
+	connPool := testhelpers.SetupConnPool(t.Context(), t, "testhelpers_db_after_repeated_schema")
+	var exists bool
+	err := connPool.QueryRow(t.Context(), "SELECT to_regnamespace($1) IS NOT NULL", schema).Scan(&exists)
+	testhelpers.Ok(t, err, "failed to look up schema")
+	testhelpers.Assert(t, !exists, "expected schema %s to be dropped", schema)
+}
+
+func TestCleanupAndResetDB_MixedCaseSchemaName(t *testing.T) {
+	t.Parallel()
+
+	const schema = "testhelpers_db_mixedCase_schema"
+
+	ctx := t.Context()
+	connPool := testhelpers.SetupConnPool(ctx, t, schema)
+	_, err := connPool.Exec(ctx, "INSERT INTO parties (name, short_id) VALUES ('Party', 'abcdef')")
+	testhelpers.Ok(t, err, "failed to insert party")
+
+	testhelpers.CleanupAndResetDB(ctx, t, connPool, schema)
+
+	var parties int
+	err = connPool.QueryRow(ctx, "SELECT count(*) FROM parties").Scan(&parties)
+	testhelpers.Ok(t, err, "failed to count parties")
+	testhelpers.Equals(t, 0, parties)
+}
