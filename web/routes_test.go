@@ -2,6 +2,7 @@ package web_test
 
 import (
 	"bytes"
+	"context"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -163,7 +164,7 @@ func TestRoutes_QueryIsNotRecorded(t *testing.T) {
 		testhelpers.Assert(t, !strings.Contains(recorded, "1Secret"), "expected span %q not to contain the query, got %s", span.Name, recorded)
 	}
 	// Both otelhttp handlers name their span after the route.
-	testhelpers.Equals(t, []string{"serverError", "POST /login", "POST /login"}, names)
+	testhelpers.Equals(t, []string{"isAuthenticated", "serverError", "POST /login", "POST /login"}, names)
 }
 
 // failingAuthentication rejects every request that needs to look up the user.
@@ -269,6 +270,46 @@ func TestRoutes_AssetCaching(t *testing.T) {
 			if got := rec.Header().Get("Cache-Control"); got != tc.wantCache {
 				t.Errorf("expected Cache-Control %q, got %q", tc.wantCache, got)
 			}
+		})
+	}
+}
+
+type loggedInMiddlewares struct{ passthroughMiddlewares }
+
+func (loggedInMiddlewares) AuthenticateMiddleware() func(http.HandlerFunc) http.HandlerFunc {
+	return func(next http.HandlerFunc) http.HandlerFunc {
+		return func(w http.ResponseWriter, r *http.Request) {
+			next(w, r.WithContext(context.WithValue(r.Context(), web.IsAuthenticatedContextKey, true)))
+		}
+	}
+}
+
+func TestRoutes_PrivatePagesAreNotStored(t *testing.T) {
+	t.Parallel()
+
+	assets := fstest.MapFS{"js/main-7b066d7c.js": {Data: []byte("app()")}}
+
+	tests := map[string]struct {
+		middlewares web.AuthMiddlewares
+		path        string
+		want        string
+	}{
+		"logged in":                         {loggedInMiddlewares{}, "/default", "no-store"},
+		"logged out":                        {passthroughMiddlewares{}, "/default", ""},
+		"route that does not look up users": {loggedInMiddlewares{}, "/skipped", ""},
+		"asset":                             {loggedInMiddlewares{}, "/dist/js/main-7b066d7c.js", "public, max-age=31536000, immutable"},
+	}
+
+	for name, tc := range tests {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+
+			handler := web.Routes(slog.New(slog.DiscardHandler), assets, tc.middlewares, skipAuthenticationRoutes{})
+			rec := httptest.NewRecorder()
+			handler.ServeHTTP(rec, httptest.NewRequest(http.MethodGet, tc.path, nil))
+
+			testhelpers.Equals(t, http.StatusOK, rec.Code)
+			testhelpers.Equals(t, tc.want, rec.Header().Get("Cache-Control"))
 		})
 	}
 }

@@ -47,7 +47,7 @@ func Routes(logger *slog.Logger, assets fs.FS, authMiddlewares AuthMiddlewares, 
 		routes := resisterer.RegisterRoutes()
 		for _, r := range routes {
 			// Runs after authentication, so that logged out users are still sent to the login page.
-			handlerFunc := rejectInvalidForm(logger, r.Handler)
+			handlerFunc := keepPrivatePagesOutOfCaches(rejectInvalidForm(logger, r.Handler))
 			if r.AuthenticatedRoute {
 				handlerFunc = requireAuthMW(handlerFunc)
 			}
@@ -65,6 +65,18 @@ func Routes(logger *slog.Logger, assets fs.FS, authMiddlewares AuthMiddlewares, 
 
 	// Compresses outside the handlers of the routes, so their telemetry records sizes before compression.
 	return compress(handler)
+}
+
+// keepPrivatePagesOutOfCaches stops browsers from storing responses to logged in users, because going back would show them
+// after logging out. It has to run after authentication. No-cache is not enough: browsers do not check a stored page again
+// when they go back to it. Clear-Site-Data on logout is not either, because Chromium still restores pages it kept in memory.
+func keepPrivatePagesOutOfCaches(next http.HandlerFunc) http.HandlerFunc {
+	return func(w http.ResponseWriter, r *http.Request) {
+		if IsAuthenticated(r.Context()) {
+			w.Header().Set("Cache-Control", "no-store")
+		}
+		next(w, r)
+	}
 }
 
 // WithoutQueryInSpan blanks the query that otelhttp records on the span of a request, because a hand-built request can put

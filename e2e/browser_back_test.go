@@ -14,7 +14,7 @@ import (
 // starting and stopping at the same time, because routing requests through playwright turns off the browser's cache.
 func TestBrowserBack(t *testing.T) {
 	ctx := context.Background()
-	_, routedPage, port := helpers.SetupSuite(ctx, t)
+	connPool, routedPage, port := helpers.SetupSuite(ctx, t)
 	baseURL := "http://localhost:" + port
 
 	asserter := playwright.NewPlaywrightAssertions()
@@ -100,4 +100,87 @@ func TestBrowserBack(t *testing.T) {
 			helpers.ExpectPasswordShown(t, page, !shown)
 		})
 	}
+
+	logIn := func(t *testing.T, page playwright.Page) {
+		t.Helper()
+		helpers.Setup(ctx, t, connPool, page)
+		account := helpers.SeedAccountWithProfile(ctx, t, connPool, helpers.TestAccountInfo{Email: "buddy@santa.com", Password: "anotherpassword", FirstName: "Buddy", LastName: "TheElf"})
+		helpers.LoginAs(t, page, account)
+	}
+	logOut := func(t *testing.T, page playwright.Page) {
+		t.Helper()
+		helpers.Ok(t, page.Locator("#user-nav-dropdown-btn").Click(), "could not open the user menu")
+		helpers.Ok(t, page.Locator("button:has-text('Sign Out')").Click(), "could not sign out")
+		helpers.Ok(t, asserter.Page(page).ToHaveURL(regexp.MustCompile(`/login$`)), "expected the login page")
+	}
+	expectName := func(t *testing.T, page playwright.Page) {
+		t.Helper()
+		helpers.Ok(t, asserter.Locator(page.Locator("body")).ToContainText("Buddy"), "expected the name of the user")
+	}
+	expectNoName := func(t *testing.T, page playwright.Page) {
+		t.Helper()
+		helpers.Ok(t, asserter.Locator(page.Locator("body")).Not().ToContainText("Buddy"), "expected no name of the user")
+	}
+
+	// These cover the HTTP cache only, because playwright turns off the cache that keeps whole pages in memory (bfcache).
+	// The search page works without a login, but shows the name of a logged in user.
+	for path, wantPath := range map[string]string{"/profile": "/login", "/parties/": "/login", "/movies": "/movies"} {
+		t.Run("to "+path+" after logging out", func(t *testing.T) {
+			page := newPage(t)
+			logIn(t, page)
+			_, err := page.Goto(baseURL + path)
+			helpers.Ok(t, err, "could not go to %s", path)
+			expectName(t, page)
+			logOut(t, page)
+
+			_, err = page.GoBack(backOptions)
+			helpers.Ok(t, err, "could not go back")
+			helpers.Ok(t, asserter.Page(page).ToHaveURL(baseURL+wantPath), "expected to be on %s", wantPath)
+			expectNoName(t, page)
+		})
+	}
+
+	// Going back between searches does not load the page again: htmx restores the copy that it saved, if it still has one.
+	t.Run("to an earlier search after logging out", func(t *testing.T) {
+		page := newPage(t)
+		logIn(t, page)
+		_, err := page.Goto(baseURL + "/movies")
+		helpers.Ok(t, err, "could not go to the search page")
+		search(t, page, "matrix")
+		search(t, page, "heat")
+		logOut(t, page)
+
+		_, err = page.GoBack(backOptions)
+		helpers.Ok(t, err, "could not go back to the last search")
+		expectSearchPage(t, page, "heat")
+		expectNoName(t, page)
+
+		_, err = page.GoBack()
+		helpers.Ok(t, err, "could not go back to the first search")
+		expectSearchPage(t, page, "matrix")
+		expectNoName(t, page)
+	})
+
+	t.Run("to a search while logged in", func(t *testing.T) {
+		page := newPage(t)
+		logIn(t, page)
+		_, err := page.Goto(baseURL + "/movies")
+		helpers.Ok(t, err, "could not go to the search page")
+		search(t, page, "matrix")
+		search(t, page, "heat")
+
+		_, err = page.Goto(baseURL + "/profile")
+		helpers.Ok(t, err, "could not leave the search page")
+		_, err = page.GoBack(backOptions)
+		helpers.Ok(t, err, "could not go back to the last search")
+		expectSearchPage(t, page, "heat")
+		expectName(t, page)
+
+		_, err = page.GoBack()
+		helpers.Ok(t, err, "could not go back to the first search")
+		// Not expectSearchPage: the copy that htmx saved does not have the term in the search box.
+		helpers.Ok(t, asserter.Page(page).ToHaveURL(regexp.MustCompile(`/movies\?search=matrix$`)), "expected to be back on the first search")
+		helpers.Ok(t, asserter.Locator(page.Locator("#search-results")).ToContainText("Matrix"), "expected the results of the first search")
+		expectName(t, page)
+	})
 }

@@ -1,4 +1,5 @@
 document.addEventListener('DOMContentLoaded', () => {
+  forgetPagesOfLoggedInUser()
   addFormValidationEventListener()
   addEditedFieldListener()
   addEventListenerForPasswordVisibilityToggle()
@@ -9,6 +10,19 @@ document.addEventListener('DOMContentLoaded', () => {
   addNotificationMenuListeners()
   openInviteDialogFromLink()
 })
+
+// htmx keeps copies of pages in localStorage, and going back would show them after the user has logged out or their login
+// has expired. Without a copy, htmx requests the page again
+function forgetPagesOfLoggedInUser() {
+  if (document.querySelector('form[action="/logout"]')) {
+    return
+  }
+  try {
+    localStorage.removeItem('htmx-history-cache')
+  } catch {
+    // The browser blocks storage, so htmx has not saved anything either
+  }
+}
 
 // The party cards link to the dialog on the party page, which only the owner's page has
 function openInviteDialogFromLink() {
