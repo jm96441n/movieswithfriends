@@ -9,12 +9,16 @@ import (
 	"net/http/httptest"
 	"net/url"
 	"regexp"
+	"slices"
 	"strings"
 	"sync/atomic"
 	"testing"
 	"testing/fstest"
 
 	"github.com/jackc/pgx/v5/pgxpool"
+	sdktrace "go.opentelemetry.io/otel/sdk/trace"
+	"go.opentelemetry.io/otel/sdk/trace/tracetest"
+	"go.opentelemetry.io/otel/trace"
 
 	"github.com/jm96441n/movieswithfriends/partymgmt"
 	partymgmthttp "github.com/jm96441n/movieswithfriends/partymgmt/http"
@@ -266,6 +270,74 @@ func TestPartyRoutes_Access(t *testing.T) {
 		testhelpers.Equals(t, before, databaseState(ctx, t, connPool))
 		testhelpers.Equals(t, lookups, app.tmdbMovieLookups.Load())
 	})
+}
+
+func TestPartyRoutes_RepeatedPartyIDs(t *testing.T) {
+	t.Parallel()
+
+	ctx := context.Background()
+	connPool := testhelpers.SetupConnPool(ctx, t, "partymgmt_http_repeated_party_ids_schema")
+	t.Cleanup(connPool.Close)
+	app := newPartyApp(t, connPool)
+	f, second, foreign := seedPartyFixture(ctx, t, connPool), seedPartyFixture(ctx, t, connPool), seedPartyFixture(ctx, t, connPool)
+	testhelpers.Ok(t, store.NewPartyRepository(connPool).CreatePartyMember(ctx, f.idMember, second.idParty), "failed to add member")
+
+	// send returns the spans of the request in the order in which they ended.
+	send := func(idParties ...string) (*httptest.ResponseRecorder, tracetest.SpanStubs, trace.SpanID) {
+		exporter := tracetest.NewInMemoryExporter()
+		provider := sdktrace.NewTracerProvider(sdktrace.WithSyncer(exporter))
+		traceCtx, root := provider.Tracer("test").Start(ctx, "request")
+		defer root.End()
+
+		form := url.Values{"movie_id": {fmt.Sprint(f.idOtherMovie)}, "party_ids[]": idParties}
+		req := httptest.NewRequestWithContext(traceCtx, http.MethodPost, "/party_movies", strings.NewReader(form.Encode()))
+		req.Header.Set("Content-Type", "application/x-www-form-urlencoded")
+		rec := httptest.NewRecorder()
+		app.handlerFor(f.idMember).ServeHTTP(rec, req)
+		return rec, exporter.GetSpans(), root.SpanContext().SpanID()
+	}
+	countSpans := func(spans tracetest.SpanStubs, name string) int {
+		count := 0
+		for _, span := range spans {
+			if span.Name == name {
+				count++
+			}
+		}
+		return count
+	}
+	first, padded := fmt.Sprint(f.idParty), fmt.Sprintf("0%d", f.idParty)
+
+	// Runs first, because the accepted request changes the parties.
+	before := databaseState(ctx, t, connPool)
+	rec, spans, _ := send(first, first, padded, fmt.Sprint(foreign.idParty))
+	testhelpers.Equals(t, http.StatusNotFound, rec.Code)
+	testhelpers.Equals(t, before, databaseState(ctx, t, connPool))
+	testhelpers.Equals(t, 2, countSpans(spans, "PartyService.RequireMember"))
+	testhelpers.Equals(t, 1, countSpans(spans, "Handlers.authorizeParties"))
+
+	rec, spans, idRoot := send(first, fmt.Sprint(second.idParty), first, padded)
+	testhelpers.Equals(t, http.StatusOK, rec.Code)
+	wantLog := fmt.Sprintf(`party_ids="[%d %d]"`, f.idParty, second.idParty)
+	testhelpers.Assert(t, strings.Contains(app.infoLog.String(), wantLog), "expected the handler to get each party once, got: %s", app.infoLog)
+	for _, idParty := range []int{f.idParty, second.idParty} {
+		testhelpers.Equals(t, 3, countRows(ctx, t, connPool, "party_movies", idParty))
+	}
+	testhelpers.Equals(t, 2, countSpans(spans, "PartyService.RequireMember"))
+
+	named := func(name string) func(tracetest.SpanStub) bool {
+		return func(span tracetest.SpanStub) bool { return span.Name == name }
+	}
+	authorized := slices.IndexFunc(spans, named("Handlers.authorizeParties"))
+	testhelpers.Assert(t, authorized >= 0, "expected a span for the access check")
+	testhelpers.Assert(t, slices.IndexFunc(spans[authorized+1:], named("PartyRepository.AddMovieToParties")) >= 0, "expected the access check to end before the handler runs")
+	// Everything after the access check belongs to the handler.
+	idHandlerSpans := map[trace.SpanID]bool{idRoot: true}
+	for _, span := range spans[authorized+1:] {
+		idHandlerSpans[span.SpanContext.SpanID()] = true
+	}
+	for _, span := range spans[authorized+1:] {
+		testhelpers.Assert(t, idHandlerSpans[span.Parent.SpanID()], "expected %s not to be part of the access check", span.Name)
+	}
 }
 
 func TestPartyRoutes_DatabaseFailureIsNotReportedAsNotFound(t *testing.T) {
