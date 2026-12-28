@@ -129,6 +129,12 @@ func testLengthLimits(ctx context.Context, testConn *pgxpool.Pool, page playwrig
 			helpers.Ok(t, asserter.Locator(field).ToHaveAttribute("aria-invalid", "true"), "expected the field to be marked")
 			helpers.Ok(t, asserter.Locator(field).ToHaveValue(value), "expected the submitted value")
 		}
+		// expectNoError checks that editing the field has removed the server's error.
+		expectNoError := func(field playwright.Locator) {
+			t.Helper()
+			helpers.Ok(t, asserter.Locator(page.Locator(".invalid-feedback:visible")).ToHaveCount(0), "expected the message to be removed")
+			helpers.Ok(t, asserter.Locator(field).ToHaveAttribute("aria-invalid", "false"), "expected the field not to be marked")
+		}
 
 		_, err := page.Goto(fmt.Sprintf("http://localhost:%s/parties/new", appPort))
 		helpers.Ok(t, err, "could not goto new party page")
@@ -142,6 +148,7 @@ func testLengthLimits(ctx context.Context, testConn *pgxpool.Pool, page playwrig
 		helpers.Ok(t, create.Click(), "could not submit a long name")
 		expectError(nameField, "Party Name must be 100 characters or fewer", longName)
 		helpers.Ok(t, nameField.Fill("Friday Film Club"), "could not enter the name")
+		expectNoError(nameField)
 		helpers.Ok(t, create.Click(), "could not submit a valid name")
 		helpers.Ok(t, asserter.Page(page).ToHaveURL(partyPathRegex), "expected the party page")
 
@@ -165,6 +172,7 @@ func testLengthLimits(ctx context.Context, testConn *pgxpool.Pool, page playwrig
 			expectError(emailField, invalid.message, invalid.email)
 		}
 		helpers.Ok(t, emailField.Fill("buddy@santa.com"), "could not enter the email")
+		expectNoError(emailField)
 		helpers.Ok(t, send.Click(), "could not send the invite")
 		helpers.Ok(t, asserter.Locator(page.Locator("#invite-modal-body").GetByText("buddy@santa.com")).ToBeVisible(), "expected the pending invite")
 		helpers.Ok(t, asserter.Locator(emailField).ToHaveValue(""), "expected an empty form")

@@ -491,6 +491,17 @@ func testProfileEditErrors(ctx context.Context, testConn *pgxpool.Pool, page pla
 				helpers.Ok(t, pageAssertions.Locator(page.Locator("#email")).ToHaveValue(email), "expected the email to be kept")
 			}
 		}
+
+		// editing another field keeps the message, and editing the rejected one removes it
+		email := page.Locator("#email")
+		helpers.Ok(t, page.Locator("#lastName").Fill("Elf"), "could not fill in the last name")
+		helpers.Ok(t, pageAssertions.Locator(page.Locator("#emailFeedback")).ToBeVisible(), "expected the message to stay")
+		helpers.Ok(t, pageAssertions.Locator(email).ToHaveAttribute("aria-invalid", "true"), "expected the email to stay invalid")
+		helpers.Ok(t, pageAssertions.Locator(email).ToHaveAttribute("aria-describedby", "emailFeedback"), "expected the message to stay linked")
+		helpers.Ok(t, email.Fill(""), "could not empty the email")
+		helpers.Ok(t, pageAssertions.Locator(page.Locator(".invalid-feedback:visible")).ToHaveCount(0), "expected the message to be removed")
+		helpers.Ok(t, pageAssertions.Locator(email).ToHaveAttribute("aria-invalid", "false"), "expected the email not to be marked before saving")
+		helpers.Ok(t, pageAssertions.Locator(page.Locator("#email[aria-describedby]")).ToHaveCount(0), "expected the message to be unlinked")
 	}
 }
 

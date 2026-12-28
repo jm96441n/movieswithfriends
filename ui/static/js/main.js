@@ -1,5 +1,6 @@
 document.addEventListener('DOMContentLoaded', () => {
   addFormValidationEventListener()
+  addEditedFieldListener()
   addEventListenerForPasswordVisibilityToggle()
   addAddPartyModalAfterSwapListener()
   addListenerForMovieAddedToPartiesEvent()
@@ -264,18 +265,49 @@ function addFormValidationEventListener() {
       },
       false
     )
-
-    form.addEventListener('input', function () {
-      if (form.classList.contains('was-validated')) {
-        linkErrorMessages(form)
-      }
-    })
   })
+}
+
+// The server's verdict is about the value it received, so it is removed when the user edits the field.
+// On the document, because htmx replaces the invite form
+function addEditedFieldListener() {
+  document.addEventListener('input', function (evt) {
+    if (evt.target.form) {
+      removeServerVerdict(evt.target)
+      linkErrorMessages(evt.target.form)
+    }
+  })
+
+  // After Back or a reload, the browser may put the edited values into the page as the server sent it.
+  // It does not do that with passwords, but a password manager may have filled them in
+  window.addEventListener('pageshow', function () {
+    for (const input of document.querySelectorAll('.is-invalid, .is-valid')) {
+      if (input.type !== 'password' && input.value !== input.defaultValue) {
+        removeServerVerdict(input)
+        linkErrorMessages(input.form)
+      }
+    }
+  })
+}
+
+function removeServerVerdict(input) {
+  // The server's message still fits while the browser also finds the value too long
+  if (input.validity.tooLong) {
+    return
+  }
+  input.classList.remove('is-invalid', 'is-valid')
+  const feedback = document.getElementById(`${input.id}Feedback`)
+  if (feedback?.dataset.browserMessage) {
+    feedback.textContent = feedback.dataset.browserMessage
+  }
 }
 
 // Tells screen readers which fields are invalid and links their error messages.
 // Only visible messages are linked, because linked text is read even when hidden
 function linkErrorMessages(form) {
+  // Until then, only the errors from the server are visible
+  const validated = form.classList.contains('was-validated')
+
   for (const input of form.querySelectorAll('input')) {
     const feedbackID = `${input.id}Feedback`
     if (!document.getElementById(feedbackID)) {
@@ -283,7 +315,8 @@ function linkErrorMessages(form) {
     }
 
     const invalid =
-      !input.validity.valid || input.classList.contains('is-invalid')
+      (validated && !input.validity.valid) ||
+      input.classList.contains('is-invalid')
     const describedBy = (input.getAttribute('aria-describedby') ?? '')
       .split(' ')
       .filter((id) => id && id !== feedbackID)

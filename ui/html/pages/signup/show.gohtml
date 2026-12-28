@@ -23,6 +23,7 @@
               class="needs-validation"
               novalidate
             >
+              {{/* main.js replaces the server's message with data-browser-message when the field is edited. */}}
               <!-- Name Fields -->
               <div class="row g-3 mb-3">
                 <div class="col-md-6">
@@ -37,7 +38,11 @@
                     maxlength="{{ .MaxNameLength }}"
                     required
                   />
-                  <div id="firstNameFeedback" class="invalid-feedback">
+                  <div
+                    id="firstNameFeedback"
+                    class="invalid-feedback"
+                    data-browser-message="First Name is required"
+                  >
                     {{ if .FirstNameTooLong }}
                       First Name must be {{ .MaxNameLength }} characters or fewer
                     {{ else }}
@@ -57,7 +62,11 @@
                     maxlength="{{ .MaxNameLength }}"
                     required
                   />
-                  <div id="lastNameFeedback" class="invalid-feedback">
+                  <div
+                    id="lastNameFeedback"
+                    class="invalid-feedback"
+                    data-browser-message="Last Name is required"
+                  >
                     {{ if .LastNameTooLong }}
                       Last Name must be {{ .MaxNameLength }} characters or fewer
                     {{ else }}
@@ -79,14 +88,19 @@
                   value="{{ .Email }}"
                   required
                 />
-                <div id="emailFeedback" class="invalid-feedback">
+                {{/* The browser also shows this one, for both an empty and a malformed email. */}}
+                {{ $enterValidEmail := "Enter a valid email address, like name@example.com" }}
+                <div
+                  id="emailFeedback"
+                  class="invalid-feedback"
+                  data-browser-message="{{ $enterValidEmail }}"
+                >
                   {{ if .EmailTooLong }}
                     Email must be {{ .MaxEmailLength }} characters or fewer
                   {{ else if .EmailInUse }}
                     This email address is already in use
                   {{ else }}
-                    {{/* The browser also shows this one, for both an empty and a malformed email. */}}
-                    Enter a valid email address, like name@example.com
+                    {{ $enterValidEmail }}
                   {{ end }}
                 </div>
               </div>

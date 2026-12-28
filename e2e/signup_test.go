@@ -113,6 +113,32 @@ func testSignupFailsIfEmailIsInUse(ctx context.Context, testConn *pgxpool.Pool, 
 		}
 		helpers.Ok(t, locatorChecker.Locator(page.Locator("#emailFeedback")).ToBeVisible(), "expected the email to be marked as in use")
 
+		// the message is about the old email, so it goes away when the email is edited, and does not come back when the
+		// browser finds another error
+		email := page.Locator("#email")
+		visibleErrors := page.Locator(".invalid-feedback:visible")
+		linkedFeedback := regexp.MustCompile(`\bemailFeedback\b`)
+		helpers.Ok(t, locatorChecker.Locator(email).ToHaveAttribute("aria-invalid", "true"), "expected the email to be invalid")
+		helpers.FillInField(t, helpers.FormField{Label: "Email", Value: "buddy4@santa.com"}, page)
+		helpers.Ok(t, locatorChecker.Locator(visibleErrors).ToHaveCount(0), "expected the message to be removed")
+		helpers.Ok(t, locatorChecker.Locator(email).ToHaveAttribute("aria-invalid", "false"), "expected the email to be valid")
+		helpers.Ok(t, locatorChecker.Locator(email).Not().ToHaveAttribute("aria-describedby", linkedFeedback), "expected the message to be unlinked")
+
+		// Back restores the edited email into the page with the error
+		_, err = page.Goto(fmt.Sprintf("http://localhost:%s/login", appPort))
+		helpers.Ok(t, err, "could not leave the signup page")
+		_, err = page.GoBack()
+		helpers.Ok(t, err, "could not go back")
+		helpers.Ok(t, locatorChecker.Locator(email).ToHaveValue("buddy4@santa.com"), "expected the edited email")
+		helpers.Ok(t, locatorChecker.Locator(visibleErrors).ToHaveCount(0), "expected no message about the old email")
+		helpers.Ok(t, locatorChecker.Locator(email).ToHaveAttribute("aria-invalid", "false"), "expected the email to be valid")
+
+		helpers.Ok(t, page.Locator("button:has-text('Create Account')").Click(), "could not click create account button")
+		helpers.Ok(t, locatorChecker.Locator(visibleErrors).ToHaveText("Password does not meet the requirements below"), "expected only the password to be rejected")
+		helpers.FillInField(t, helpers.FormField{Label: "Email", Value: ""}, page)
+		helpers.Ok(t, locatorChecker.Locator(visibleErrors.First()).ToHaveText("Enter a valid email address, like name@example.com"), "expected a message that fits an empty email")
+		helpers.Ok(t, locatorChecker.Locator(email).ToHaveAttribute("aria-describedby", linkedFeedback), "expected the message to be linked")
+
 		helpers.FillInField(t, helpers.FormField{Label: "Email", Value: "buddy4@santa.com"}, page)
 		helpers.FillInField(t, helpers.FormField{Label: "Password", Value: "1Password"}, page)
 		helpers.Ok(t, page.Locator("button:has-text('Create Account')").Click(), "could not click create account button")

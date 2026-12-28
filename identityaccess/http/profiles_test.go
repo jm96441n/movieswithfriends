@@ -577,7 +577,7 @@ func assertNewPasswordCleared(t *testing.T, body string, want bool) {
 func elementText(t *testing.T, body, id string) string {
 	t.Helper()
 
-	m := regexp.MustCompile(`<div id="` + id + `"[^>]*>([^<]*)</div>`).FindStringSubmatch(body)
+	m := regexp.MustCompile(`<div\s+id="` + id + `"[^>]*>([^<]*)</div>`).FindStringSubmatch(body)
 	if m == nil {
 		t.Fatalf("expected a div with ID %q", id)
 	}
