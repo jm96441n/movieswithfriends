@@ -24,7 +24,7 @@ func (h *Handlers) createInvite(w http.ResponseWriter, r *http.Request, party pa
 
 	templateData := InviteModalTemplateData{
 		PartyID:   partyID,
-		ShowModal: true,
+		Submitted: true,
 	}
 	err := h.invitationsService.CreateInvite(ctx, partyID, email)
 	switch {
@@ -39,6 +39,7 @@ func (h *Handlers) createInvite(w http.ResponseWriter, r *http.Request, party pa
 		templateData.CreateErrorMsg = "There was an error inviting this member, try again."
 	default:
 		logger.InfoContext(ctx, "successfully invited user")
+		templateData.InvitedEmail = identityaccess.NormalizeEmail(email)
 	}
 
 	invited, err := h.invitationsService.GetInvitationsForParty(ctx, partyID)

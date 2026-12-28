@@ -1,6 +1,12 @@
 {{ define "invite_modal" }}
   <!-- Invite Modal -->
   <div id="invite-modal-body" class="modal-body">
+    {{ if .Submitted }}
+      <!-- Only the text goes into the status, because screen readers may miss a new element with role="status" -->
+      <div hx-swap-oob="innerHTML:#inviteStatus">
+        {{- with .InvitedEmail }}Invited {{ . }}{{ end -}}
+      </div>
+    {{ end }}
     {{ if gt (len .CreateErrorMsg) 0 }}
       <div class="flex-grow-1">
         <div
@@ -33,6 +39,8 @@
             placeholder="Enter email address"
             maxlength="{{ .MaxEmailLength }}"
             required
+            {{/* htmx focuses this field after the swap. Not when the page loads: Bootstrap focuses the dialog. */}}
+            {{ if .Submitted }}autofocus{{ end }}
           />
           <button
             class="btn btn-primary"

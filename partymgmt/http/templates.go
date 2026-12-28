@@ -32,7 +32,10 @@ type InviteModalTemplateData struct {
 	FetchErrorMsg  string
 	PendingInvites []partymgmt.Invite
 	PartyID        int
-	ShowModal      bool
+	// Submitted is set in the response to the form, which replaces the form and the focused button.
+	Submitted bool
+	// InvitedEmail is the email that was just invited, if any.
+	InvitedEmail string
 	// Email is the text in the form, which may be invalid.
 	Email string
 	// HasEmailError is only set on an error, so that the form never marks the email valid.

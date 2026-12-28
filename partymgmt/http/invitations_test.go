@@ -362,7 +362,7 @@ func TestCreateInviteHandler(t *testing.T) {
 	unregisteredBody, idProfile := invite(t, "party2", "sam@example.com")
 	testhelpers.Equals(t, (*int)(nil), idProfile)
 
-	testhelpers.Assert(t, strings.Contains(registeredBody, "EMAIL"), "expected the pending invitation in the response")
+	testhelpers.Assert(t, strings.Contains(registeredBody, ">EMAIL</div>"), "expected the pending invitation in the response")
 	testhelpers.Equals(t, registeredBody, unregisteredBody)
 }
 

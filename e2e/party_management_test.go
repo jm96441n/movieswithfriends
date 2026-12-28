@@ -34,6 +34,7 @@ func TestCreateParty(t *testing.T) {
 		"testAcceptInvitation":                    testAcceptInvitation(ctx, connPool, page, port),
 		"testInviteThenSignUp":                    testInviteThenSignUp(ctx, connPool, page, port),
 		"testInviteLink":                          testInviteLink(ctx, connPool, page, port),
+		"testFocusAfterInvite":                    testFocusAfterInvite(ctx, connPool, page, port),
 		"testOverlappingAnswers":                  testOverlappingAnswers(ctx, connPool, page, port),
 		"testDoubleClickAfterFailure":             testDoubleClickAfterFailure(ctx, connPool, page, port),
 		"testErrorOutlivesOlderRequests":          testErrorOutlivesOlderRequests(ctx, connPool, page, port),
@@ -340,7 +341,7 @@ func testInviteLink(ctx context.Context, testConn *pgxpool.Pool, page playwright
 			return dialog.GetByRole("button", playwright.LocatorGetByRoleOptions{Name: name})
 		}
 		address := dialog.GetByLabel("Invite Link", playwright.LocatorGetByLabelOptions{Exact: playwright.Bool(true)})
-		status := dialog.GetByRole("status")
+		status := dialog.Locator("#inviteLinkStatus")
 		linkRegex := regexp.MustCompile(fmt.Sprintf(`^http://localhost:%s/join\?token=\w{26}$`, appPort))
 
 		helpers.Ok(t, button("Create Invite Link").Click(), "could not create the link")
@@ -352,13 +353,14 @@ func testInviteLink(ctx context.Context, testConn *pgxpool.Pool, page playwright
 		// Inviting someone by email replaces the other part of the dialog.
 		helpers.FillInField(t, helpers.FormField{Label: "Email Address", Value: "rudolph@santa.com"}, page)
 		helpers.Ok(t, button("Send Invite").Click(), "could not send the invite")
-		helpers.Ok(t, asserter.Locator(dialog.GetByText("rudolph@santa.com")).ToBeVisible(), "expected the pending invite")
+		helpers.Ok(t, asserter.Locator(dialog.Locator("#invite-modal-body").GetByText("rudolph@santa.com")).ToBeVisible(), "expected the pending invite")
 		helpers.Ok(t, asserter.Locator(address).ToHaveValue(oldLink), "expected the link to stay")
 
 		page.Once("dialog", func(confirm playwright.Dialog) { _ = confirm.Accept() })
 		helpers.Ok(t, button("Reset Link").Click(), "could not reset the link")
 		helpers.Ok(t, asserter.Locator(status).ToHaveText("This is the new link. The old one no longer works."), "expected a confirmation")
 		helpers.Ok(t, asserter.Locator(address).ToHaveValue(linkRegex), "expected the whole new link")
+		helpers.Ok(t, asserter.Locator(address).ToBeFocused(), "expected the focus to move to the new link")
 		link, err := address.InputValue()
 		helpers.Ok(t, err, "could not read the new link")
 		helpers.Assert(t, link != oldLink, "expected a new link")
@@ -409,6 +411,84 @@ func testInviteLink(ctx context.Context, testConn *pgxpool.Pool, page playwright
 		helpers.Ok(t, asserter.Page(buddy).ToHaveURL(partyURL), "expected the party page")
 		helpers.InfoFlashMessageShouldBe(t, buddy, asserter, fmt.Sprintf("You joined %s!", partyName))
 		helpers.Ok(t, asserter.Locator(buddy.GetByRole("heading", playwright.PageGetByRoleOptions{Name: "Buddy TheElf"})).ToBeVisible(), "expected to be a member")
+	}
+}
+
+// testFocusAfterInvite checks that the keyboard focus is in the email field after each answer, which replaces the form, and
+// that screen readers are told about a sent invite.
+func testFocusAfterInvite(ctx context.Context, testConn *pgxpool.Pool, page playwright.Page, appPort string) func(*testing.T) {
+	return func(t *testing.T) {
+		helpers.Setup(ctx, t, testConn, page)
+		owner := helpers.SeedAccountWithProfile(ctx, t, testConn, helpers.TestAccountInfo{Email: "santa@santa.com", Password: "anotherpassword", FirstName: "Santa", LastName: "Claus"})
+		_, partyID := helpers.SeedPartyWithUsersAndMovies(ctx, t, testConn, helpers.PartyConfig{NumMovies: 1, CurrentAccount: owner, CurrentUserOwns: true})
+		helpers.LoginAs(t, page, owner)
+
+		// The database refuses this email, which is an error that the server does not expect.
+		_, err := testConn.Exec(ctx, `ALTER TABLE invitations ADD CONSTRAINT refuse_grinch CHECK (email <> 'grinch@santa.com')`)
+		helpers.Ok(t, err, "could not add the constraint")
+		t.Cleanup(func() {
+			_, err := testConn.Exec(ctx, `ALTER TABLE invitations DROP CONSTRAINT refuse_grinch`)
+			helpers.Ok(t, err, "could not remove the constraint")
+		})
+
+		asserter := playwright.NewPlaywrightAssertions()
+		_, err = page.Goto(fmt.Sprintf("http://localhost:%s/parties/%d", appPort, partyID))
+		helpers.Ok(t, err, "could not goto party page")
+		openInvite := page.GetByRole("button", playwright.PageGetByRoleOptions{Name: "Invite", Exact: playwright.Bool(true)})
+		dialog := page.Locator("#inviteModal")
+		body := dialog.Locator("#invite-modal-body")
+		email := dialog.GetByLabel("Email Address")
+		send := dialog.GetByRole("button", playwright.LocatorGetByRoleOptions{Name: "Send Invite"})
+		helpers.Ok(t, openInvite.Click(), "could not open the invite modal")
+		helpers.Ok(t, asserter.Locator(dialog).ToBeFocused(), "expected the focus on the dialog")
+
+		// Screen readers only announce the text reliably if it is put into an element that was already there.
+		status := dialog.Locator("#inviteStatus")
+		helpers.Ok(t, asserter.Locator(status).ToHaveRole(*playwright.AriaRoleStatus), "expected a live region")
+		_, err = status.Evaluate("status => status.dataset.original = 'true'", nil)
+		helpers.Ok(t, err, "could not mark the status")
+
+		submit := map[string]func() error{
+			"button": func() error {
+				if err := send.Focus(); err != nil {
+					return err
+				}
+				return page.Keyboard().Press("Space")
+			},
+			"enter": func() error { return email.Press("Enter") },
+		}
+		for _, tc := range []struct{ name, email, message, status string }{
+			{"success", "buddy@santa.com", "buddy@santa.com", "Invited buddy@santa.com"},
+			{"empty", "", "Email is required", ""},
+			{"malformed", "buddy", "Enter a valid email address, like name@example.com", ""},
+			{"general error", "grinch@santa.com", "There was an error inviting this member, try again.", ""},
+		} {
+			for key, submitForm := range submit {
+				t.Run(tc.name+" with "+key, func(t *testing.T) {
+					_, err := body.Evaluate("body => body.dataset.old = 'true'", nil)
+					helpers.Ok(t, err, "could not mark the old form")
+					helpers.Ok(t, email.Fill(tc.email), "could not enter the email")
+					helpers.Ok(t, submitForm(), "could not send the invite")
+					helpers.Ok(t, asserter.Locator(dialog.Locator("[data-old]")).ToHaveCount(0), "expected a new form")
+					helpers.Ok(t, asserter.Locator(body.GetByText(tc.message).First()).ToBeVisible(), "expected %q", tc.message)
+					// htmx removes this class just before it focuses the field and makes the new button work.
+					helpers.Ok(t, asserter.Locator(dialog.Locator("#invite-modal-body.htmx-added")).ToHaveCount(0), "expected htmx to finish")
+					helpers.Ok(t, asserter.Locator(email).ToBeFocused(), "expected the focus in the email field")
+					helpers.Ok(t, asserter.Locator(status).ToHaveText(tc.status), "expected the status %q", tc.status)
+					helpers.Ok(t, asserter.Locator(status).ToHaveAttribute("data-original", "true"), "expected the same live region")
+				})
+			}
+		}
+
+		// The dialog still keeps the focus inside.
+		helpers.Ok(t, dialog.Locator(".modal-header .btn-close").Press("Shift+Tab"), "could not move the focus")
+		helpers.Ok(t, asserter.Locator(dialog.GetByRole("button", playwright.LocatorGetByRoleOptions{Name: "Create Invite Link"})).ToBeFocused(), "expected the focus to go from the first to the last button")
+
+		// Opening the dialog again focuses the dialog, like the first time.
+		helpers.Ok(t, page.Keyboard().Press("Escape"), "could not close the invite modal")
+		helpers.Ok(t, asserter.Locator(openInvite).ToBeFocused(), "expected the focus on the button that opens the dialog")
+		helpers.Ok(t, openInvite.Click(), "could not open the invite modal again")
+		helpers.Ok(t, asserter.Locator(dialog).ToBeFocused(), "expected the focus on the dialog")
 	}
 }
 

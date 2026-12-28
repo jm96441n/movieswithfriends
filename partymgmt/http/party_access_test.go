@@ -219,7 +219,7 @@ func TestPartyRoutes_Access(t *testing.T) {
 		f := seedPartyFixture(ctx, t, connPool)
 		rec := app.send(f.idOwner, http.MethodPost, "/invitations", url.Values{"email": {"new@example.com"}, "partyID": {fmt.Sprint(f.idParty)}}, true)
 		testhelpers.Equals(t, http.StatusOK, rec.Code)
-		testhelpers.Assert(t, strings.Contains(rec.Body.String(), "new@example.com"), "expected the new invitation in the modal")
+		testhelpers.Assert(t, strings.Contains(rec.Body.String(), ">new@example.com</div>"), "expected the new invitation in the modal")
 		testhelpers.Equals(t, 2, countRows(ctx, t, connPool, "invitations", f.idParty))
 	})
 

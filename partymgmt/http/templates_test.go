@@ -16,7 +16,7 @@ func TestLogValueOmitsPersonalData(t *testing.T) {
 
 	base := web.BaseTemplateData{CurrentPagePath: "/page", FullName: "Jane Doe", UserEmail: "jane@example.com"}
 	invite := partymgmt.Invite{Email: "john@example.com", InviteDate: time.Date(2026, time.March, 4, 0, 0, 0, 0, time.UTC)}
-	modal := InviteModalTemplateData{PartyID: 5, Email: "jane@example.com", PendingInvites: []partymgmt.Invite{invite}}
+	modal := InviteModalTemplateData{PartyID: 5, Email: "jane@example.com", InvitedEmail: "john@example.com", PendingInvites: []partymgmt.Invite{invite}}
 	link := inviteLinkTemplateData{PartyID: 5, Token: "link-secret"}
 	join := joinTemplateData{Token: "link-secret", BaseTemplateData: base}
 	party := PartiesTemplateData{ModalData: modal, InviteLink: link, BaseTemplateData: base}
