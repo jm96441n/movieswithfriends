@@ -14,9 +14,8 @@ type WatcherService struct {
 }
 
 type Watcher struct {
-	ID    int
-	Email string
-	db    *store.WatcherRepository
+	ID int
+	db *store.WatcherRepository
 }
 
 func NewWatcherService(db *store.WatcherRepository) WatcherService {

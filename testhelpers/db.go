@@ -179,7 +179,8 @@ func InsertInvitation(ctx context.Context, t *testing.T, conn *pgxpool.Pool, idP
 }
 
 // WaitForBlockedBy waits until a connection waits for a lock that the connection with the given process ID holds, and
-// returns the process ID of the waiting one. If none does in time, the test fails but goes on.
+// returns the process ID of the waiting one. If none does in time, the test fails but goes on. Advisory locks are shared by
+// all schemas, so the waiting connection can belong to another test if that uses the same lock.
 func WaitForBlockedBy(ctx context.Context, t *testing.T, conn *pgxpool.Pool, holder uint32) uint32 {
 	t.Helper()
 

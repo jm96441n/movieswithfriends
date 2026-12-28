@@ -113,15 +113,16 @@ func TestInvitedEmailLock(t *testing.T) {
 		return txn.Commit(ctx)
 	}
 
-	// This holds the lock on ingrid's email during all subtests.
+	// This holds the lock on the email during all subtests. Advisory locks apply to the whole database rather than one
+	// schema, so no other test here may use the emails of this one.
 	holder, err := connPool.Begin(ctx)
 	testhelpers.Ok(t, err, "failed to begin transaction")
 	defer holder.Rollback(ctx)
-	testhelpers.Ok(t, repo.LinkInvitations(ctx, holder, idIngrid, "ingrid@example.com"), "failed to link invitations")
+	testhelpers.Ok(t, repo.LinkInvitations(ctx, holder, idIngrid, "locked@example.com"), "failed to link invitations")
 
 	waiting := map[string]func(ctx context.Context) error{
-		"inviting": func(ctx context.Context) error { return repo.CreateInvite(ctx, idParty, "ingrid@example.com") },
-		"linking":  func(ctx context.Context) error { return link(ctx, idSam, "ingrid@example.com") },
+		"inviting": func(ctx context.Context) error { return repo.CreateInvite(ctx, idParty, "locked@example.com") },
+		"linking":  func(ctx context.Context) error { return link(ctx, idSam, "locked@example.com") },
 	}
 	for name, wait := range waiting {
 		t.Run(name+" stops waiting when canceled", func(t *testing.T) {
@@ -135,15 +136,15 @@ func TestInvitedEmailLock(t *testing.T) {
 			err := <-done
 			testhelpers.Assert(t, errors.Is(err, context.Canceled), "expected %v, got %v", context.Canceled, err)
 			var invitations int
-			testhelpers.Ok(t, connPool.QueryRow(ctx, "select count(*) from invitations where email = 'ingrid@example.com'").Scan(&invitations), "failed to count invitations")
+			testhelpers.Ok(t, connPool.QueryRow(ctx, "select count(*) from invitations where email = 'locked@example.com'").Scan(&invitations), "failed to count invitations")
 			testhelpers.Equals(t, 0, invitations)
 		})
 	}
 
 	// These would wait until the context times out if they needed the same lock.
 	t.Run("other emails do not wait", func(t *testing.T) {
-		testhelpers.Ok(t, repo.CreateInvite(ctx, idParty, "sam@example.com"), "failed to invite")
-		testhelpers.Ok(t, link(ctx, idSam, "sam@example.com"), "failed to link invitations")
+		testhelpers.Ok(t, repo.CreateInvite(ctx, idParty, "not-locked@example.com"), "failed to invite")
+		testhelpers.Ok(t, link(ctx, idSam, "not-locked@example.com"), "failed to link invitations")
 	})
 }
 

@@ -89,7 +89,7 @@ func (i InvitationsRepository) CreateInvite(ctx context.Context, idParty int, em
 	defer span.End()
 	txn, err := i.db.BeginTx(ctx, pgx.TxOptions{IsoLevel: pgx.ReadCommitted})
 	if err != nil {
-		return err
+		return fmt.Errorf("failed to begin transaction: %w", err)
 	}
 
 	defer txn.Rollback(ctx)
@@ -101,10 +101,14 @@ func (i InvitationsRepository) CreateInvite(ctx context.Context, idParty int, em
 
 	_, err = txn.Exec(ctx, createInviteQuery, idParty, email)
 	if err != nil {
-		return err
+		return fmt.Errorf("failed to insert invitation: %w", err)
 	}
 
-	return txn.Commit(ctx)
+	err = txn.Commit(ctx)
+	if err != nil {
+		return fmt.Errorf("failed to commit invitation: %w", err)
+	}
+	return nil
 }
 
 const linkInvitationsQuery = `
