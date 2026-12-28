@@ -180,7 +180,6 @@ func setupTelemetry(ctx context.Context, logger *slog.Logger, level slog.Level) 
 	telemetry, err := metrics.NewTelemetry(ctx, metrics.Config{
 		ServiceName:       "movieswithfriends",
 		ServiceVersion:    version,
-		Enabled:           true,
 		CollectorEndpoint: collectorEndpoint,
 		LogLevel:          level,
 	})

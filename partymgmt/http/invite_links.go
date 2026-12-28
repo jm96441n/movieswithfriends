@@ -108,7 +108,7 @@ func (h *Handlers) JoinByInviteLinkHandler(w http.ResponseWriter, r *http.Reques
 	}
 
 	if joined {
-		h.telemetry.IncreseInvitationAcceptedCounter(ctx, logger)
+		h.telemetry.IncreaseInvitationAcceptedCounter(ctx, logger)
 		h.notifyPartyOwner(ctx, r, logger, party.ID, "used your invite link to join")
 		h.flashMessager.SetInfoFlashMessage(w, r, "You joined "+party.Name+"!")
 	}

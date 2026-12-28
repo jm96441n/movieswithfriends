@@ -59,7 +59,7 @@ func (t *telemetry) IncreaseUserRegisteredCounter(ctx context.Context, logger *s
 	userRegisteredCounter.Add(ctx, 1)
 }
 
-func (t *telemetry) IncreseInvitationAcceptedCounter(ctx context.Context, logger *slog.Logger) {
+func (t *telemetry) IncreaseInvitationAcceptedCounter(ctx context.Context, logger *slog.Logger) {
 	err := invitationAcceptedOnce.Do(func() error {
 		var err error
 		invitationAcceptedCounter, err = t.MeterInt64Counter(MetricInvitationAcceptedCounter)

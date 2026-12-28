@@ -28,7 +28,7 @@ type countingTelemetry struct {
 	accepted, declined atomic.Int64
 }
 
-func (c *countingTelemetry) IncreseInvitationAcceptedCounter(context.Context, *slog.Logger) {
+func (c *countingTelemetry) IncreaseInvitationAcceptedCounter(context.Context, *slog.Logger) {
 	c.accepted.Add(1)
 }
 

@@ -30,14 +30,13 @@ type Metric struct {
 type Config struct {
 	ServiceName       string
 	ServiceVersion    string
-	Enabled           bool
 	CollectorEndpoint string
 	LogLevel          slog.Level
 }
 
 type TelemetryProvider interface {
 	IncreaseUserRegisteredCounter(context.Context, *slog.Logger)
-	IncreseInvitationAcceptedCounter(context.Context, *slog.Logger)
+	IncreaseInvitationAcceptedCounter(context.Context, *slog.Logger)
 	IncreaseInvitationDeclinedCounter(context.Context, *slog.Logger)
 	MeterInt64Counter(metric Metric) (otelmetric.Int64Counter, error)
 	Shutdown(ctx context.Context) error
@@ -107,7 +106,7 @@ func newLogger(w io.Writer, lp *log.LoggerProvider, level slog.Level) *slog.Logg
 		))
 }
 
-// MeterInt64UpDownCounter creates a new int64 up down counter metric.
+// MeterInt64Counter creates a new int64 counter metric, which can only go up.
 func (t *telemetry) MeterInt64Counter(metric Metric) (otelmetric.Int64Counter, error) { //nolint:ireturn
 	counter, err := t.meter.Int64Counter(
 		metric.Name,

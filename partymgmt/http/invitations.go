@@ -89,7 +89,7 @@ func (h *Handlers) AcceptInviteHandler(w http.ResponseWriter, r *http.Request) {
 
 	// Accepting again as a member is harmless, but there is nothing new to report.
 	if joined {
-		h.telemetry.IncreseInvitationAcceptedCounter(ctx, logger)
+		h.telemetry.IncreaseInvitationAcceptedCounter(ctx, logger)
 		h.notifyPartyOwner(ctx, r, logger, partyID, "accepted your invitation to")
 	}
 
