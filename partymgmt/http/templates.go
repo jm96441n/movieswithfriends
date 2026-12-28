@@ -75,7 +75,6 @@ type joinTemplateData struct {
 type PartiesTemplateData struct {
 	Party                 partymgmt.Party
 	CurrentWatcherIsOwner bool
-	Members               []partymgmt.PartyMember
 	ModalData             InviteModalTemplateData
 	InviteLink            inviteLinkTemplateData
 	web.BaseTemplateData

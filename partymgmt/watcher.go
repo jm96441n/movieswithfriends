@@ -29,22 +29,6 @@ func (s WatcherService) NewWatcher(ctx context.Context, memberID int) (Watcher, 
 	}, nil
 }
 
-func (s WatcherService) GetWatchHistory(ctx context.Context, logger *slog.Logger, memberID, offset int) ([]store.WatchedMoviesForWatcherResult, int, error) {
-	ctx, span, _ := metrics.SpanFromContext(ctx, "Watcher.GetWatchHistory")
-	defer span.End()
-	watchedMovies, err := s.db.GetWatchedMoviesForWatcher(ctx, memberID, offset)
-	if err != nil {
-		return nil, 0, err
-	}
-
-	numRecords, err := s.db.GetWatchedMoviesCountForMember(ctx, logger, memberID)
-	if err != nil {
-		return nil, 0, err
-	}
-
-	return watchedMovies, numRecords, nil
-}
-
 // GetWatchHistory returns a page of the movies that the watcher's parties have watched, newest first, after skipping
 // offset movies.
 func (w Watcher) GetWatchHistory(ctx context.Context, offset int) ([]store.WatchedMoviesForWatcherResult, error) {

@@ -67,7 +67,6 @@ type TMDBMovie struct {
 	PosterURL   string `json:"poster_path"`
 	TrailerURL  string `json:"trailer_url"`
 	URL         string
-	ID          int
 	Runtime     int     `json:"runtime"`
 	Rating      float64 `json:"vote_average"`
 	Genres      []Genre `json:"genres"`

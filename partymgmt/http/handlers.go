@@ -2,7 +2,6 @@ package http
 
 import (
 	"context"
-	"errors"
 	"fmt"
 	"log/slog"
 	"net/http"
@@ -13,8 +12,6 @@ import (
 	"github.com/jm96441n/movieswithfriends/partymgmt/store"
 	"github.com/jm96441n/movieswithfriends/web"
 )
-
-var ErrFailedToGetProfileIDFromSession = errors.New("failed to get profile id from session")
 
 // Handlers holds all HTTP handlers for the partymgmt domain.
 // It holds references to domain-specific services and dependencies.

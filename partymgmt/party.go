@@ -17,8 +17,7 @@ import (
 )
 
 var (
-	ErrMemberExistsInParty = errors.New("member already exists in party")
-	ErrInvitationNotFound  = errors.New("invitation not found")
+	ErrInvitationNotFound = errors.New("invitation not found")
 	// ErrPartyNotFound also covers parties the watcher is not a member of, so that callers cannot tell them apart.
 	ErrPartyNotFound = errors.New("party not found")
 	ErrNotPartyOwner = errors.New("not the owner of the party")
@@ -273,23 +272,6 @@ func (s PartyService) GetPartyWithMovies(ctx context.Context, logger *slog.Logge
 	return party, nil
 }
 
-func (s PartyService) GetPartyByShortID(ctx context.Context, shortID string) (Party, error) {
-	ctx, span, _ := metrics.SpanFromContext(ctx, "PartyService.GetPartyByShortID")
-	defer span.End()
-
-	res, err := s.db.GetPartyByShortID(ctx, shortID)
-	if err != nil {
-		return Party{}, err
-	}
-
-	return Party{
-		ID:      res.ID,
-		Name:    res.Name,
-		ShortID: res.ShortID,
-		db:      s.db,
-	}, nil
-}
-
 // AcceptInvite uses up the watcher's invitation to the party and makes them a member. It reports false when they
 // already were one, and returns ErrInvitationNotFound when they are neither invited nor a member.
 func (p Party) AcceptInvite(ctx context.Context, logger *slog.Logger, watcherID int) (bool, error) {
@@ -397,17 +379,6 @@ func (p Party) GetMoviesByStatus(ctx context.Context) (MoviesByStatus, error) {
 	}
 
 	return moviesByStatus, nil
-}
-
-func (p Party) HasMovieAdded(ctx context.Context, movieID int) (bool, error) {
-	ctx, span, _ := metrics.SpanFromContext(ctx, "Party.HasMovieAdded")
-	defer span.End()
-
-	exists, err := p.db.MovieAddedToParty(ctx, p.ID, movieID)
-	if err != nil {
-		return false, err
-	}
-	return exists, nil
 }
 
 func (p *Party) GetPartyMembers(ctx context.Context) error {

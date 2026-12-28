@@ -19,11 +19,6 @@ func NewMoviesRepository(db *pgxpool.Pool) *MoviesRepository {
 	return &MoviesRepository{db: db}
 }
 
-type FullName struct {
-	FirstName string `json:"first_name"`
-	LastName  string `json:"last_name"`
-}
-
 // GetMovieResult has zero values for details of the movie that are not known.
 type GetMovieResult struct {
 	ID    int
@@ -121,11 +116,9 @@ type CreateMovieParams struct {
 	Tagline     string
 	PosterURL   string
 	TrailerURL  string
-	URL         string
 	Runtime     int
 	Rating      float64
 	Genres      []string
-	GenreIDs    []int
 	TMDBID      int
 	Budget      int
 }
@@ -195,33 +188,4 @@ func (p *MoviesRepository) SaveMissingTrailer(ctx context.Context, id int, trail
 
 	_, err := p.db.Exec(ctx, saveMissingTrailerQuery, id, trailerURL)
 	return err
-}
-
-const getMovieTMDBIDsFromPartyQuery = `select movies.tmdb_id from movies
-join party_movies on movies.id_movie = party_movies.id_movie
-where party_movies.id_party = $1 AND movies.tmdb_id = any($2);`
-
-func (p *MoviesRepository) GetMovieTMDBIDsFromParty(ctx context.Context, partyID int, tmdbIDs []int, assignFn func(int)) error {
-	ctx, span, _ := metrics.SpanFromContext(ctx, "MoviesRepository.GetMovieTMDBIDsFromParty")
-	defer span.End()
-	rows, err := p.db.Query(ctx, getMovieTMDBIDsFromPartyQuery, partyID, tmdbIDs)
-	if err != nil {
-		return err
-	}
-
-	var id int
-
-	for rows.Next() {
-		err := rows.Scan(&id)
-		if err != nil {
-			return err
-		}
-		assignFn(id)
-	}
-
-	if err := rows.Err(); err != nil {
-		return err
-	}
-
-	return nil
 }

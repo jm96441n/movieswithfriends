@@ -8,7 +8,6 @@ import (
 
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgconn"
-	"github.com/jackc/pgx/v5/pgtype"
 	"github.com/jackc/pgx/v5/pgxpool"
 	"github.com/jm96441n/movieswithfriends/metrics"
 )
@@ -94,13 +93,6 @@ func (p PartyRepository) getQuerier(ctx context.Context) querier {
 	return p.db
 }
 
-type PartyMovie struct {
-	ID          pgtype.Int8
-	Title       pgtype.Text
-	PosterURL   pgtype.Text
-	WatchStatus pgtype.Text
-}
-
 const getPartyByIDQuery = `select id_party, name, short_id from parties where id_party = $1`
 
 type GetPartyResult struct {
@@ -121,30 +113,6 @@ func (p PartyRepository) GetPartyByID(ctx context.Context, id int) (GetPartyResu
 		return GetPartyResult{}, err
 	}
 	return res, nil
-}
-
-const getPartyByShortIDQuery = `select id_party, name, short_id from parties where short_id = $1`
-
-func (p PartyRepository) GetPartyByShortID(ctx context.Context, shortID string) (GetPartyResult, error) {
-	ctx, span, _ := metrics.SpanFromContext(ctx, "PartyRepository.GetPartyByShortID")
-	defer span.End()
-	party := GetPartyResult{}
-
-	err := p.db.QueryRow(ctx, getPartyByShortIDQuery, shortID).Scan(&party.ID, &party.Name, &party.ShortID)
-	if err != nil {
-		return GetPartyResult{}, err
-	}
-
-	return party, nil
-}
-
-type GetPartyByIDWithStatsResult struct {
-	ID           int
-	Name         string
-	ShortID      string
-	MemberCount  int
-	MovieCount   int
-	WatchedCount int
 }
 
 const getPartyByIDWithStatsQuery = `
@@ -493,21 +461,6 @@ func (p PartyRepository) AddMovieToParties(ctx context.Context, idParties []int,
 		return ErrNoRecord
 	}
 	return err
-}
-
-const movieInPartyQuery = `SELECT EXISTS(select 1 from party_movies where id_movie = $1 and id_party = $2)`
-
-func (p PartyRepository) MovieAddedToParty(ctx context.Context, idParty, idMovie int) (bool, error) {
-	ctx, span, _ := metrics.SpanFromContext(ctx, "PartyRepository.MovieAddedToParty")
-	defer span.End()
-	var exists bool
-
-	err := p.db.QueryRow(ctx, movieInPartyQuery, idMovie, idParty).Scan(&exists)
-	if err != nil {
-		return false, err
-	}
-
-	return exists, nil
 }
 
 const getPartiesByMembersQuery = `
