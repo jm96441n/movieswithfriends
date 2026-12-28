@@ -75,6 +75,7 @@ func SetupAppContainer(ctx context.Context, t *testing.T, pgCtr *postgres.Postgr
 		ContainerRequest: req,
 		Started:          true,
 	})
+	testcontainers.CleanupContainer(t, appCtr)
 	if err != nil {
 		t.Fatalf("Failed to bring up app container: %v", err)
 	}
