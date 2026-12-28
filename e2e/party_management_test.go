@@ -259,14 +259,15 @@ func testInviteThenSignUp(ctx context.Context, testConn *pgxpool.Pool, page play
 		helpers.Ok(t, asserter.Locator(page.Locator("#htmx-error")).ToHaveCount(0), "expected the error to be gone")
 		helpers.Ok(t, page.Unroute("**/invitations"), "could not unblock requests")
 
-		for _, partyID := range []int{acceptedID, declinedID} {
+		for partyID, partyName := range map[int]string{acceptedID: acceptedName, declinedID: declinedName} {
 			_, err := page.Goto(fmt.Sprintf("http://localhost:%s/parties/%d", appPort, partyID))
 			helpers.Ok(t, err, "could not goto party page")
 			helpers.Ok(t, openInvite.Click(), "could not open the invite modal")
 			helpers.Ok(t, asserter.Locator(page.GetByText("They'll see the invitation when they log in or sign up with this address.")).ToBeVisible(), "expected an explanation")
 			helpers.FillInField(t, helpers.FormField{Label: "Email Address", Value: "Buddy@Santa.com"}, page)
 			helpers.Ok(t, sendInvite.Click(), "could not send the invite")
-			helpers.Ok(t, asserter.Locator(page.Locator("#invite-modal-body").GetByText("Buddy@Santa.com")).ToBeVisible(), "expected the pending invite")
+			dialog := page.GetByRole("dialog", playwright.PageGetByRoleOptions{Name: "Invite to " + partyName, Exact: playwright.Bool(true)})
+			helpers.Ok(t, asserter.Locator(dialog.Locator("#invite-modal-body").GetByText("Buddy@Santa.com")).ToBeVisible(), "expected the pending invite in the dialog, which still has its name")
 		}
 
 		buddy := helpers.NewIsolatedPage(t, page)
@@ -689,7 +690,7 @@ func testPartyMenu(ctx context.Context, testConn *pgxpool.Pool, page playwright.
 		card := func(name string) playwright.Locator {
 			return page.Locator(".party-card").Filter(playwright.LocatorFilterOptions{HasText: name})
 		}
-		dialog := page.Locator("#inviteModal")
+		dialog := page.GetByRole("dialog", playwright.PageGetByRoleOptions{Name: "Invite to " + ownedName, Exact: playwright.Bool(true)})
 		invite := page.GetByRole("button", playwright.PageGetByRoleOptions{Name: "Invite", Exact: playwright.Bool(true)})
 
 		_, err := page.Goto(fmt.Sprintf("http://localhost:%s/parties", appPort))
@@ -705,7 +706,7 @@ func testPartyMenu(ctx context.Context, testConn *pgxpool.Pool, page playwright.
 		helpers.Ok(t, asserter.Page(page).ToHaveURL(partyURL(ownedID)), "expected the party page, without the fragment")
 		// Bootstrap ignores the close button until the dialog has finished opening, which is when it has the focus.
 		helpers.Ok(t, asserter.Locator(dialog).ToBeFocused(), "expected the focus in the dialog")
-		helpers.Ok(t, dialog.Locator(".modal-header .btn-close").Click(), "could not close the dialog")
+		helpers.Ok(t, dialog.GetByRole("button", playwright.LocatorGetByRoleOptions{Name: "Close", Exact: playwright.Bool(true)}).Click(), "could not close the dialog")
 		helpers.Ok(t, asserter.Locator(dialog).ToBeHidden(), "expected the dialog to close")
 		helpers.Ok(t, asserter.Locator(invite).ToBeFocused(), "expected the focus on the button that opens the dialog")
 

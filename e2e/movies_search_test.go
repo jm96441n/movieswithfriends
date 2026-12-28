@@ -167,6 +167,18 @@ func testSearchSuccessfulSearchAndAddMovieToPartyWhenLoggedIn(ctx context.Contex
 			"The Matrix Reloaded":    matrixTwo,
 			"The Matrix Revolutions": matrixThree,
 		}
+
+		// Each click on Add to Party replaces the dialog, which keeps its name.
+		dialog := page.GetByRole("dialog", playwright.PageGetByRoleOptions{Name: "Add to Party", Exact: playwright.Bool(true)})
+		for _, movie := range []playwright.Locator{matrixOne, matrixOne, matrixTwo} {
+			helpers.Ok(t, movie.Locator("button:has-text('Add to Party')").Click(), "could not open the dialog")
+			// Bootstrap ignores the close button until the dialog has finished opening, which is when it has the focus.
+			helpers.Ok(t, asserter.Locator(dialog).ToBeFocused(), "expected the focus in a dialog with a name")
+			helpers.Ok(t, asserter.Locator(page.Locator("[id=addToPartiesModalTitle]")).ToHaveCount(1), "expected a single dialog title")
+			helpers.Ok(t, dialog.GetByRole("button", playwright.LocatorGetByRoleOptions{Name: "Close", Exact: playwright.Bool(true)}).Click(), "could not close the dialog")
+			helpers.Ok(t, asserter.Locator(page.Locator("#addToPartiesModal")).ToBeHidden(), "expected the dialog to close")
+		}
+
 		unwatchedCount := partyCfg.NumMovies - partyCfg.NumWatchedMovies
 		for title, locator := range cases {
 			err = locator.Locator("button:has-text('Add to Party')").Click()
