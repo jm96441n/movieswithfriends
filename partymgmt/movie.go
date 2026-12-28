@@ -25,7 +25,6 @@ type Movie struct {
 	PosterURL   string
 	TrailerURL  string
 	Runtime     int
-	Rating      float64
 	Genres      []string
 	TMDBID      int
 	Budget      int
@@ -65,7 +64,6 @@ func (m *MovieService) SearchMovies(ctx context.Context, logger *slog.Logger, se
 	logger.InfoContext(ctx, "tmdb search returned", slog.String("term", searchTerm), slog.Int("count", len(result.Movies)))
 
 	for idx := range result.Movies {
-		result.Movies[idx].URL = fmt.Sprintf("/movies/%d", result.Movies[idx].TMDBID)
 		if result.Movies[idx].PosterURL != "" {
 			result.Movies[idx].PosterURL = fmt.Sprintf("https://image.tmdb.org/t/p/w500/%s", result.Movies[idx].PosterURL)
 		} else {
@@ -234,7 +232,6 @@ func convertGetResultToMovie(ctx context.Context, movie *Movie) store.GetAssignF
 		movie.PosterURL = res.PosterURL
 		movie.TrailerURL = res.TrailerURL
 		movie.Runtime = res.Runtime
-		movie.Rating = res.Rating
 		movie.Genres = res.Genres
 		movie.TMDBID = res.TMDBID
 		movie.Budget = budget

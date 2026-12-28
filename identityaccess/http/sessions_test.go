@@ -429,7 +429,7 @@ func newProfileHandlers(connPool *pgxpool.Pool) (map[string]http.HandlerFunc, *w
 		services.NewProfileAggregatorService(
 			profileRepo,
 			watcherRepo,
-			partymgmt.NewPartyService(logger, partymgmtstore.NewPartyRepository(connPool)),
+			partymgmt.NewPartyService(partymgmtstore.NewPartyRepository(connPool)),
 			partymgmt.NewWatcherService(watcherRepo),
 		),
 		nil,

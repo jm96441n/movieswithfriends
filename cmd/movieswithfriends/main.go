@@ -394,7 +394,7 @@ func newServer(ctx context.Context, telemetry metrics.TelemetryProvider) (*http.
 	invitationsRepo := partymgmtstore.NewInvitationsRepository(connPool)
 	notificationsRepo := partymgmtstore.NewNotificationsRepository(connPool)
 
-	partySvc := partymgmt.NewPartyService(logger, partyRepo)
+	partySvc := partymgmt.NewPartyService(partyRepo)
 	watcherSvc := partymgmt.NewWatcherService(watcherRepo)
 	moviesSvc := partymgmt.NewMovieService(tmdbClient, moviesRepo)
 	invitationsSvc := partymgmt.NewInvitationsService(invitationsRepo)

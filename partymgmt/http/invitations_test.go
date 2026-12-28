@@ -285,7 +285,7 @@ func newInvitationHandlers(conn *pgxpool.Pool, idProfile int, renderer *recordin
 		NewBaseTemplateData: func(*http.Request, http.ResponseWriter, string) web.BaseTemplateData {
 			return web.BaseTemplateData{}
 		},
-		PartyService:         partymgmt.NewPartyService(logger, partyRepo),
+		PartyService:         partymgmt.NewPartyService(partyRepo),
 		WatcherService:       partymgmt.NewWatcherService(store.NewWatcherRepository(conn)),
 		NotificationsService: partymgmt.NewNotificationsService(store.NewNotificationsRepository(conn)),
 		PartiesRepository:    partyRepo,

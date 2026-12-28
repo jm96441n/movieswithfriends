@@ -111,7 +111,7 @@ func newFullApp(t *testing.T, schema string) *fullApp {
 			FlashMessager:        flash,
 			SessionStore:         sessionStore,
 			NewBaseTemplateData:  baseData,
-			PartyService:         partymgmt.NewPartyService(logger, partyRepo),
+			PartyService:         partymgmt.NewPartyService(partyRepo),
 			WatcherService:       partymgmt.NewWatcherService(store.NewWatcherRepository(connPool)),
 			InvitationsService:   partymgmt.NewInvitationsService(invitationsRepo),
 			NotificationsService: partymgmt.NewNotificationsService(store.NewNotificationsRepository(connPool)),

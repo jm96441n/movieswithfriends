@@ -32,8 +32,7 @@ const MaxPartyNameLength = 100
 const charset = "abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789"
 
 type PartyService struct {
-	logger *slog.Logger
-	db     store.PartyRepository
+	db store.PartyRepository
 }
 
 // PartyMovie has zero values for details of the movie that are not known.
@@ -98,10 +97,9 @@ type Party struct {
 	db             store.PartyRepository
 }
 
-func NewPartyService(logger *slog.Logger, db store.PartyRepository) PartyService {
+func NewPartyService(db store.PartyRepository) PartyService {
 	return PartyService{
-		logger: logger,
-		db:     db,
+		db: db,
 	}
 }
 

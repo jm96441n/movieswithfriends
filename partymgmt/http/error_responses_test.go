@@ -57,7 +57,7 @@ func assertErrorResponse(t *testing.T, conn *pgxpool.Pool, session partymgmthttp
 				return web.BaseTemplateData{}
 			},
 			MoviesService:        partymgmt.NewMovieService(nil, store.NewMoviesRepository(conn)),
-			PartyService:         partymgmt.NewPartyService(logger, partyRepo),
+			PartyService:         partymgmt.NewPartyService(partyRepo),
 			WatcherService:       partymgmt.NewWatcherService(store.NewWatcherRepository(conn)),
 			InvitationsService:   partymgmt.NewInvitationsService(store.NewInvitationsRepository(conn)),
 			NotificationsService: partymgmt.NewNotificationsService(store.NewNotificationsRepository(conn)),

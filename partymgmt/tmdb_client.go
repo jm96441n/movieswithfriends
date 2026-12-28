@@ -60,13 +60,12 @@ type SearchResults struct {
 }
 
 type TMDBMovie struct {
-	Title       string `json:"title"`
-	ReleaseDate string `json:"release_date"`
-	Overview    string `json:"overview"`
-	Tagline     string `json:"tagline"`
-	PosterURL   string `json:"poster_path"`
-	TrailerURL  string `json:"trailer_url"`
-	URL         string
+	Title       string  `json:"title"`
+	ReleaseDate string  `json:"release_date"`
+	Overview    string  `json:"overview"`
+	Tagline     string  `json:"tagline"`
+	PosterURL   string  `json:"poster_path"`
+	TrailerURL  string  `json:"trailer_url"`
 	Runtime     int     `json:"runtime"`
 	Rating      float64 `json:"vote_average"`
 	Genres      []Genre `json:"genres"`

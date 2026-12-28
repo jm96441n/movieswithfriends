@@ -30,7 +30,6 @@ type GetMovieResult struct {
 	PosterURL   string
 	TrailerURL  string
 	Runtime     int
-	Rating      float64
 	Genres      []string
 	TMDBID      int
 	Budget      *int

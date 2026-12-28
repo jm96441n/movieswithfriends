@@ -106,7 +106,7 @@ func (e *profileEditEnv) newHandlers(t *testing.T, logger *slog.Logger) *identit
 	aggregator := services.NewProfileAggregatorService(
 		profileRepo,
 		watcherRepo,
-		partymgmt.NewPartyService(logger, partymgmtstore.NewPartyRepository(e.connPool)),
+		partymgmt.NewPartyService(partymgmtstore.NewPartyRepository(e.connPool)),
 		partymgmt.NewWatcherService(watcherRepo),
 	)
 
@@ -518,7 +518,7 @@ func TestProfileEditHandler_PendingInvitations(t *testing.T) {
 	logger := slog.New(slog.DiscardHandler)
 	env := newProfileEditEnv(t, "identityaccess_http_profile_edit_invitations_schema")
 	partyRepo := partymgmtstore.NewPartyRepository(env.connPool)
-	partySvc := partymgmt.NewPartyService(logger, partyRepo)
+	partySvc := partymgmt.NewPartyService(partyRepo)
 	watcherSvc := partymgmt.NewWatcherService(partymgmtstore.NewWatcherRepository(env.connPool))
 	invitationsSvc := partymgmt.NewInvitationsService(partymgmtstore.NewInvitationsRepository(env.connPool))
 

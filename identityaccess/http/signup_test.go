@@ -53,7 +53,7 @@ func TestSignUpHandler_PendingInvitations(t *testing.T) {
 
 	logger := slog.New(slog.NewTextHandler(t.Output(), nil))
 	partyRepo := partymgmtstore.NewPartyRepository(connPool)
-	partySvc := partymgmt.NewPartyService(logger, partyRepo)
+	partySvc := partymgmt.NewPartyService(partyRepo)
 	watcherSvc := partymgmt.NewWatcherService(partymgmtstore.NewWatcherRepository(connPool))
 	invitationsRepo := partymgmtstore.NewInvitationsRepository(connPool)
 	invitationsSvc := partymgmt.NewInvitationsService(invitationsRepo)

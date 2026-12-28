@@ -2,7 +2,6 @@ package partymgmt_test
 
 import (
 	"errors"
-	"log/slog"
 	"strings"
 	"testing"
 
@@ -17,7 +16,7 @@ func TestPartyService_RenameParty(t *testing.T) {
 	ctx := t.Context()
 	connPool := testhelpers.SetupConnPool(ctx, t, "partymgmt_rename_party_schema")
 	t.Cleanup(connPool.Close)
-	svc := partymgmt.NewPartyService(slog.New(slog.DiscardHandler), store.NewPartyRepository(connPool))
+	svc := partymgmt.NewPartyService(store.NewPartyRepository(connPool))
 
 	var idParty int
 	err := connPool.QueryRow(ctx, "insert into parties (name, short_id) values ('Old Name', 'abcdef') returning id_party").Scan(&idParty)

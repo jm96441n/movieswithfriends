@@ -3,7 +3,6 @@ package partymgmt_test
 import (
 	"context"
 	"errors"
-	"log/slog"
 	"sync"
 	"sync/atomic"
 	"testing"
@@ -18,7 +17,7 @@ func TestPartyService_InviteLink(t *testing.T) {
 
 	ctx := t.Context()
 	connPool := testhelpers.SetupConnPool(ctx, t, "partymgmt_invite_link_schema")
-	svc := partymgmt.NewPartyService(slog.New(slog.DiscardHandler), store.NewPartyRepository(connPool))
+	svc := partymgmt.NewPartyService(store.NewPartyRepository(connPool))
 
 	insertProfile := func(t *testing.T) int {
 		t.Helper()

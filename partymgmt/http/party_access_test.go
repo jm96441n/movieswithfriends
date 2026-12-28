@@ -477,7 +477,7 @@ func newPartyAppWithTMDB(t *testing.T, conn *pgxpool.Pool, tmdb http.HandlerFunc
 				},
 				MoviesService:        partymgmt.NewMovieService(tmdbClient, store.NewMoviesRepository(conn)),
 				NotificationsService: partymgmt.NewNotificationsService(store.NewNotificationsRepository(conn)),
-				PartyService:         partymgmt.NewPartyService(logger, partyRepo),
+				PartyService:         partymgmt.NewPartyService(partyRepo),
 				WatcherService:       partymgmt.NewWatcherService(store.NewWatcherRepository(conn)),
 				InvitationsService:   partymgmt.NewInvitationsService(store.NewInvitationsRepository(conn)),
 				PartiesRepository:    partyRepo,

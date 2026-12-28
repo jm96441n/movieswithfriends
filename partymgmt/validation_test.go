@@ -2,7 +2,6 @@ package partymgmt_test
 
 import (
 	"errors"
-	"log/slog"
 	"strings"
 	"testing"
 
@@ -16,7 +15,7 @@ import (
 func TestPartyService_CreateParty_InvalidName(t *testing.T) {
 	t.Parallel()
 
-	svc := partymgmt.NewPartyService(slog.New(slog.DiscardHandler), store.NewPartyRepository(nil))
+	svc := partymgmt.NewPartyService(store.NewPartyRepository(nil))
 	tests := map[string]struct {
 		name    string
 		wantErr error
