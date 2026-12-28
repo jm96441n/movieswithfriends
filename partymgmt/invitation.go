@@ -3,7 +3,6 @@ package partymgmt
 import (
 	"context"
 	"time"
-	"unicode/utf8"
 
 	"github.com/jm96441n/movieswithfriends/identityaccess"
 	"github.com/jm96441n/movieswithfriends/partymgmt/store"
@@ -37,13 +36,13 @@ func (i InvitationsService) GetInvitationsForParty(ctx context.Context, idParty 
 	return invites, nil
 }
 
-// CreateInvite invites the email to the party, whether or not it has an account. It returns identityaccess.ErrEmailTooLong
-// for an email that no account can have, because such an invitation could never be accepted.
+// CreateInvite invites the email to the party, whether or not it has an account. It returns the errors of
+// identityaccess.ValidateEmail for an email that no new account may use, because nobody could sign up to accept it.
 func (i InvitationsService) CreateInvite(ctx context.Context, idParty int, email string) error {
 	email = identityaccess.NormalizeEmail(email)
-	// Like Postgres, this counts characters rather than bytes.
-	if utf8.RuneCountInString(email) > identityaccess.MaxEmailLength {
-		return identityaccess.ErrEmailTooLong
+	err := identityaccess.ValidateEmail(email)
+	if err != nil {
+		return err
 	}
 
 	return i.db.CreateInvite(ctx, idParty, email)

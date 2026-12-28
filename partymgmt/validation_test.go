@@ -36,12 +36,25 @@ func TestPartyService_CreateParty_InvalidName(t *testing.T) {
 	}
 }
 
-func TestInvitationsService_CreateInvite_EmailTooLong(t *testing.T) {
+func TestInvitationsService_CreateInvite_InvalidEmail(t *testing.T) {
 	t.Parallel()
 
 	svc := partymgmt.NewInvitationsService(store.NewInvitationsRepository(nil))
-	email := strings.Repeat("a", identityaccess.MaxEmailLength+1)
-	if err := svc.CreateInvite(t.Context(), 1, email); !errors.Is(err, identityaccess.ErrEmailTooLong) {
-		t.Errorf("expected %v, got %v", identityaccess.ErrEmailTooLong, err)
+	tests := map[string]struct {
+		email   string
+		wantErr error
+	}{
+		"empty":           {"", identityaccess.ErrEmptyEmail},
+		"only whitespace": {" \t\n", identityaccess.ErrEmptyEmail},
+		"too long":        {strings.Repeat("a", identityaccess.MaxEmailLength+1), identityaccess.ErrEmailTooLong},
+		"malformed":       {"jane", identityaccess.ErrEmailMalformed},
+	}
+	for name, tc := range tests {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			if err := svc.CreateInvite(t.Context(), 1, tc.email); !errors.Is(err, tc.wantErr) {
+				t.Errorf("expected %v, got %v", tc.wantErr, err)
+			}
+		})
 	}
 }

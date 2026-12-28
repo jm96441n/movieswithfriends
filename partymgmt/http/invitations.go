@@ -28,9 +28,11 @@ func (h *Handlers) createInvite(w http.ResponseWriter, r *http.Request, party pa
 	}
 	err := h.invitationsService.CreateInvite(ctx, partyID, email)
 	switch {
-	case errors.Is(err, identityaccess.ErrEmailTooLong):
+	case errors.Is(err, identityaccess.ErrEmptyEmail), errors.Is(err, identityaccess.ErrEmailTooLong), errors.Is(err, identityaccess.ErrEmailMalformed):
 		templateData.Email = email
 		templateData.HasEmailError = new(true)
+		templateData.EmailTooLong = errors.Is(err, identityaccess.ErrEmailTooLong)
+		templateData.EmailMalformed = errors.Is(err, identityaccess.ErrEmailMalformed)
 	case err != nil:
 		logger.ErrorContext(ctx, "Failed to create invite", slog.Any("error", err))
 		templateData.Email = email

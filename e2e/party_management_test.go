@@ -155,6 +155,15 @@ func testLengthLimits(ctx context.Context, testConn *pgxpool.Pool, page playwrig
 		helpers.Ok(t, emailField.Fill(longEmail), "could not enter the email")
 		helpers.Ok(t, send.Click(), "could not send a long email")
 		expectError(emailField, "Email must be 100 characters or fewer", longEmail)
+		for _, invalid := range []struct{ email, message string }{
+			{"", "Email is required"},
+			{"buddy", "Enter a valid email address, like name@example.com"},
+		} {
+			// htmx sends the form without the browser's own checks, because hx-post is on the button.
+			helpers.Ok(t, emailField.Fill(invalid.email), "could not enter the email")
+			helpers.Ok(t, send.Click(), "could not send an invalid email")
+			expectError(emailField, invalid.message, invalid.email)
+		}
 		helpers.Ok(t, emailField.Fill("buddy@santa.com"), "could not enter the email")
 		helpers.Ok(t, send.Click(), "could not send the invite")
 		helpers.Ok(t, asserter.Locator(page.Locator("#invite-modal-body").GetByText("buddy@santa.com")).ToBeVisible(), "expected the pending invite")

@@ -34,8 +34,11 @@ type InviteModalTemplateData struct {
 	ShowModal      bool
 	// Email is the text in the form, which may be invalid.
 	Email string
-	// HasEmailError is only set when the email is too long, so that the form never marks the email valid.
+	// HasEmailError is only set on an error, so that the form never marks the email valid.
 	HasEmailError *bool
+	// EmailTooLong and EmailMalformed choose the message shown for the email. If neither is set, the email is missing.
+	EmailTooLong   bool
+	EmailMalformed bool
 }
 
 func (InviteModalTemplateData) MaxEmailLength() int { return identityaccess.MaxEmailLength }

@@ -45,7 +45,13 @@
           </button>
           {{ if .HasEmailError }}
             <div id="inviteEmailFeedback" class="invalid-feedback" role="alert">
-              Email must be {{ .MaxEmailLength }} characters or fewer
+              {{ if .EmailTooLong }}
+                Email must be {{ .MaxEmailLength }} characters or fewer
+              {{ else if .EmailMalformed }}
+                Enter a valid email address, like name@example.com
+              {{ else }}
+                Email is required
+              {{ end }}
             </div>
           {{ end }}
         </div>
