@@ -88,24 +88,51 @@ function addHtmxErrorAlertListener() {
     )
   }
 
-  document.body.addEventListener('htmx:afterRequest', function (evt) {
+  // The newest request of each element and of each action, until it ends. An older one then finds another or none
+  const newest = new Map()
+  let failure = { shownAt: 0, keys: [] }
+
+  // Not htmx:afterRequest, htmx:sendError and htmx:timeout, which do not get here if another response has replaced the
+  // element. An aborted request shows no alert, because another response is opening a new page
+  document.body.addEventListener('htmx:beforeSend', function (evt) {
     if (!isUserAction(evt)) {
       return
     }
-    document.getElementById('htmx-error')?.remove()
-    if (evt.detail.xhr.status >= 400) {
-      showHtmxErrorAlert(evt.detail.elt)
-    }
-  })
+    const { elt, xhr, requestConfig } = evt.detail
+    const { verb, path, parameters, triggeringEvent } = requestConfig
+    const dialog = elt.closest('.modal')
+    const keys = [elt, JSON.stringify([verb, path, parameters])]
+    keys.forEach((key) => newest.set(key, xhr))
 
-  // No response arrived. htmx sends these after htmx:afterRequest
-  for (const name of ['htmx:sendError', 'htmx:timeout']) {
-    document.body.addEventListener(name, function (evt) {
-      if (isUserAction(evt)) {
-        showHtmxErrorAlert(evt.detail.elt)
+    // Only an action after the alert, or the next request of what failed, removes it. A success could belong to another
+    // request, and htmx sends queued and delayed requests some time after the action
+    if (
+      triggeringEvent.timeStamp > failure.shownAt ||
+      keys.some((key) => failure.keys.includes(key))
+    ) {
+      document.getElementById('htmx-error')?.remove()
+    }
+
+    for (const name of ['load', 'error', 'timeout']) {
+      xhr.addEventListener(name, () => {
+        // If the user has tried again, only the result of the newer request counts. After a double click, htmx has
+        // already sent the second request here
+        const replaced = keys.some((key) => newest.get(key) !== xhr)
+        // The status is 0 when no response arrived
+        if (!replaced && (xhr.status === 0 || xhr.status >= 400)) {
+          showHtmxErrorAlert(dialog)
+          failure = { shownAt: performance.now(), keys }
+        }
+      })
+    }
+    xhr.addEventListener('loadend', () => {
+      for (const key of keys) {
+        if (newest.get(key) === xhr) {
+          newest.delete(key)
+        }
       }
     })
-  }
+  })
 }
 
 function isNotificationListRequest(evt) {
@@ -150,8 +177,10 @@ function addNotificationMenuListeners() {
   )
 }
 
-// Shows the alert in the open dialog that contains the element, if there is one: screen readers ignore the page behind it
-function showHtmxErrorAlert(elt) {
+// Shows the alert in the dialog that the request came from, if it is still open: screen readers ignore the page behind it
+function showHtmxErrorAlert(dialog) {
+  document.getElementById('htmx-error')?.remove()
+
   const alert = document.createElement('div')
   alert.id = 'htmx-error'
   alert.className = 'alert alert-danger alert-dismissible'
@@ -159,8 +188,7 @@ function showHtmxErrorAlert(elt) {
   alert.innerHTML =
     'Something went wrong, please try again. <button type="button" class="btn-close" data-bs-dismiss="alert" aria-label="Close"></button>'
 
-  const dialog = elt.closest('.modal.show')
-  if (dialog) {
+  if (dialog?.isConnected && dialog.classList.contains('show')) {
     alert.classList.add('m-3')
     dialog.querySelector('.modal-body').after(alert)
     alert.scrollIntoView({ block: 'nearest' })

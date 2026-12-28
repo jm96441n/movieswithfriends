@@ -6,6 +6,7 @@ import (
 	"regexp"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/jackc/pgx/v5/pgxpool"
 	"github.com/jm96441n/movieswithfriends/e2e/internal/helpers"
@@ -21,16 +22,21 @@ func TestCreateParty(t *testing.T) {
 	connPool, page, port := helpers.SetupSuite(ctx, t)
 
 	tests := map[string]func(t *testing.T){
-		"testCreatePartyIsSuccessful": testCreatePartyIsSuccessful(ctx, connPool, page, port),
-		"testLengthLimits":            testLengthLimits(ctx, connPool, page, port),
-		"testPartyPageShowsActivity":  testPartyPageShowsActivity(ctx, connPool, page, port),
-		"testPartyPageAccess":         testPartyPageAccess(ctx, connPool, page, port),
-		"testPickMovie":               testPickMovie(ctx, connPool, page, port),
-		"testSelectedMovieDetails":    testSelectedMovieDetails(ctx, connPool, page, port),
-		"testRenameParty":             testRenameParty(ctx, connPool, page, port),
-		"testAcceptInvitation":        testAcceptInvitation(ctx, connPool, page, port),
-		"testInviteThenSignUp":        testInviteThenSignUp(ctx, connPool, page, port),
-		"testDeclineInvitation":       testDeclineInvitation(ctx, connPool, page, port),
+		"testCreatePartyIsSuccessful":             testCreatePartyIsSuccessful(ctx, connPool, page, port),
+		"testLengthLimits":                        testLengthLimits(ctx, connPool, page, port),
+		"testPartyPageShowsActivity":              testPartyPageShowsActivity(ctx, connPool, page, port),
+		"testPartyPageAccess":                     testPartyPageAccess(ctx, connPool, page, port),
+		"testPickMovie":                           testPickMovie(ctx, connPool, page, port),
+		"testSelectedMovieDetails":                testSelectedMovieDetails(ctx, connPool, page, port),
+		"testRenameParty":                         testRenameParty(ctx, connPool, page, port),
+		"testAcceptInvitation":                    testAcceptInvitation(ctx, connPool, page, port),
+		"testInviteThenSignUp":                    testInviteThenSignUp(ctx, connPool, page, port),
+		"testOverlappingAnswers":                  testOverlappingAnswers(ctx, connPool, page, port),
+		"testDoubleClickAfterFailure":             testDoubleClickAfterFailure(ctx, connPool, page, port),
+		"testErrorOutlivesOlderRequests":          testErrorOutlivesOlderRequests(ctx, connPool, page, port),
+		"testNoErrorAfterSameAnswerSucceeded":     testNoErrorAfterSameAnswerSucceeded(ctx, connPool, page, port),
+		"testNoErrorForRequestsStoppedByRedirect": testNoErrorForRequestsStoppedByRedirect(ctx, connPool, page, port),
+		"testDeclineInvitation":                   testDeclineInvitation(ctx, connPool, page, port),
 	}
 
 	for name, testFn := range tests {
@@ -327,6 +333,241 @@ func testDeclineInvitation(ctx context.Context, testConn *pgxpool.Pool, page pla
 			helpers.Ok(t, err, "failed to get notifications")
 			helpers.Equals(t, []string{fmt.Sprintf("Buddy TheElf declined your invitation to %s", partyName)}, messages)
 		}
+	}
+}
+
+// invitationsPage is the page with the user's parties, on which the requests that answer invitations wait for the test.
+type invitationsPage struct {
+	page     playwright.Page
+	names    []string
+	requests chan playwright.Route
+}
+
+// openInvitations logs in as a user with the given number of invitations and opens the page that lists them.
+func openInvitations(ctx context.Context, t *testing.T, testConn *pgxpool.Pool, page playwright.Page, appPort string, count int) *invitationsPage {
+	t.Helper()
+	helpers.Setup(ctx, t, testConn, page)
+	invited := helpers.SeedAccountWithProfile(ctx, t, testConn, helpers.TestAccountInfo{Email: "buddy@santa.com", Password: "anotherpassword", FirstName: "Buddy", LastName: "TheElf"})
+	p := &invitationsPage{page: page, requests: make(chan playwright.Route, 10)}
+	for range count {
+		name, partyID := helpers.SeedPartyWithUsersAndMovies(ctx, t, testConn, helpers.PartyConfig{NumMembers: 2})
+		_, err := testConn.Exec(ctx, `INSERT INTO invitations (id_party, id_profile, email) VALUES ($1, $2, $3)`, partyID, invited.ProfileID, invited.Email)
+		helpers.Ok(t, err, "failed to seed invitation")
+		p.names = append(p.names, name)
+	}
+
+	helpers.LoginAs(t, page, invited)
+	_, err := page.Goto(fmt.Sprintf("http://localhost:%s/parties", appPort))
+	helpers.Ok(t, err, "could not goto parties page")
+
+	answers := regexp.MustCompile(`/party_members$|/invitations\?`)
+	helpers.Ok(t, page.Route(answers, func(route playwright.Route) { p.requests <- route }), "could not hold requests")
+	t.Cleanup(func() { _ = page.Unroute(answers) })
+	return p
+}
+
+func (p *invitationsPage) card(i int) playwright.Locator {
+	title := p.page.GetByRole("heading", playwright.PageGetByRoleOptions{Name: p.names[i], Exact: playwright.Bool(true)})
+	return p.page.Locator("#party-list > .party-card").Filter(playwright.LocatorFilterOptions{Has: title})
+}
+
+func (p *invitationsPage) acceptButton(i int) playwright.Locator {
+	return p.card(i).GetByRole("button", playwright.LocatorGetByRoleOptions{Name: "Accept"})
+}
+
+// failure finds the error message by its role, so that it only matches one that screen readers get.
+func (p *invitationsPage) failure() playwright.Locator {
+	return p.page.GetByRole("alert").Filter(playwright.LocatorFilterOptions{HasText: "Something went wrong, please try again."})
+}
+
+// accept returns the request, which waits for an answer.
+func (p *invitationsPage) accept(t *testing.T, i int) playwright.Route {
+	t.Helper()
+	helpers.Ok(t, p.acceptButton(i).Click(), "could not click Accept")
+	return p.nextRequest(t)
+}
+
+// decline returns the request, which waits for an answer.
+func (p *invitationsPage) decline(t *testing.T, i int) playwright.Route {
+	t.Helper()
+	p.page.Once("dialog", func(dialog playwright.Dialog) { _ = dialog.Accept() })
+	helpers.Ok(t, p.card(i).GetByRole("button", playwright.LocatorGetByRoleOptions{Name: "Decline"}).Click(), "could not click Decline")
+	return p.nextRequest(t)
+}
+
+func (p *invitationsPage) nextRequest(t *testing.T) playwright.Route {
+	t.Helper()
+	select {
+	case route := <-p.requests:
+		return route
+	case <-time.After(10 * time.Second):
+		t.Fatal("expected a request to answer the invitation")
+		return nil
+	}
+}
+
+func (p *invitationsPage) expectAccepted(t *testing.T, i int) {
+	t.Helper()
+	viewParty := p.card(i).GetByRole("link", playwright.LocatorGetByRoleOptions{Name: "View Party"})
+	helpers.Ok(t, playwright.NewPlaywrightAssertions().Locator(viewParty).ToBeVisible(), "expected to be in the party")
+}
+
+func (p *invitationsPage) expectDeclined(t *testing.T, i int) {
+	t.Helper()
+	helpers.Ok(t, playwright.NewPlaywrightAssertions().Locator(p.card(i)).ToHaveCount(0), "expected the declined invitation to be gone")
+}
+
+func (p *invitationsPage) expectFailures(t *testing.T, count int) {
+	t.Helper()
+	asserter := playwright.NewPlaywrightAssertions()
+	helpers.Ok(t, asserter.Locator(p.failure()).ToHaveCount(count), "unexpected number of error messages")
+	if count > 0 {
+		helpers.Ok(t, asserter.Locator(p.failure()).ToBeInViewport(), "expected the error message to be on the screen")
+	}
+}
+
+func succeed(route playwright.Route) error { return route.Continue() }
+
+func serverError(route playwright.Route) error {
+	return route.Fulfill(playwright.RouteFulfillOptions{Status: playwright.Int(500)})
+}
+
+func noResponse(route playwright.Route) error { return route.Abort() }
+
+// Answers a second invitation before the first answer has arrived. A successful answer replaces the whole list, so the
+// second request can end after its button is gone.
+func testOverlappingAnswers(ctx context.Context, testConn *pgxpool.Pool, page playwright.Page, appPort string) func(*testing.T) {
+	tests := map[string]struct {
+		firstAnswer, secondAnswer func(playwright.Route) error
+		firstFails, secondFails   bool
+	}{
+		"both succeed":                      {firstAnswer: succeed, secondAnswer: succeed},
+		"second gets a server error":        {firstAnswer: succeed, secondAnswer: serverError, secondFails: true},
+		"second gets no response":           {firstAnswer: succeed, secondAnswer: noResponse, secondFails: true},
+		"first fails, then second succeeds": {firstAnswer: serverError, secondAnswer: succeed, firstFails: true},
+		"both fail":                         {firstAnswer: serverError, secondAnswer: noResponse, firstFails: true, secondFails: true},
+	}
+
+	return func(t *testing.T) {
+		for name, tc := range tests {
+			t.Run(name, func(t *testing.T) {
+				p := openInvitations(ctx, t, testConn, page, appPort, 2)
+				first := p.accept(t, 0)
+				second := p.decline(t, 1)
+
+				helpers.Ok(t, tc.firstAnswer(first), "could not answer the first request")
+				if tc.firstFails {
+					p.expectFailures(t, 1)
+				} else {
+					p.expectAccepted(t, 0)
+					p.expectFailures(t, 0)
+				}
+				if tc.firstFails && tc.secondFails {
+					// So that the message after the second answer is a new one.
+					helpers.Ok(t, p.failure().GetByRole("button").Click(), "could not close the error message")
+					p.expectFailures(t, 0)
+				}
+
+				helpers.Ok(t, tc.secondAnswer(second), "could not answer the second request")
+				if !tc.secondFails {
+					p.expectDeclined(t, 1)
+				}
+				if tc.firstFails || tc.secondFails {
+					p.expectFailures(t, 1)
+				} else {
+					p.expectFailures(t, 0)
+				}
+
+				// What failed is still listed, and the message goes away when trying again.
+				if tc.firstFails {
+					helpers.Ok(t, succeed(p.accept(t, 0)), "could not answer the request")
+					p.expectAccepted(t, 0)
+				}
+				if tc.secondFails {
+					helpers.Ok(t, succeed(p.decline(t, 1)), "could not answer the request")
+					p.expectDeclined(t, 1)
+				}
+				p.expectFailures(t, 0)
+			})
+		}
+	}
+}
+
+// htmx sends the second click's request as soon as the first one has failed. When it succeeds, nothing is left to retry.
+func testDoubleClickAfterFailure(ctx context.Context, testConn *pgxpool.Pool, page playwright.Page, appPort string) func(*testing.T) {
+	return func(t *testing.T) {
+		for name, fail := range map[string]func(playwright.Route) error{"server error": serverError, "no response": noResponse} {
+			t.Run(name, func(t *testing.T) {
+				p := openInvitations(ctx, t, testConn, page, appPort, 1)
+				helpers.Ok(t, p.acceptButton(0).Dblclick(), "could not double-click Accept")
+				helpers.Ok(t, fail(p.nextRequest(t)), "could not fail the first request")
+				helpers.Ok(t, succeed(p.nextRequest(t)), "could not answer the second request")
+				p.expectAccepted(t, 0)
+				p.expectFailures(t, 0)
+			})
+		}
+	}
+}
+
+// htmx sends the second request of a double click later. The user clicked before the message appeared, so it must stay.
+func testErrorOutlivesOlderRequests(ctx context.Context, testConn *pgxpool.Pool, page playwright.Page, appPort string) func(*testing.T) {
+	return func(t *testing.T) {
+		p := openInvitations(ctx, t, testConn, page, appPort, 2)
+		helpers.Ok(t, p.acceptButton(0).Dblclick(), "could not double-click Accept")
+		accept := p.nextRequest(t)
+		helpers.Ok(t, serverError(p.decline(t, 1)), "could not fail the decline")
+		p.expectFailures(t, 1)
+
+		helpers.Ok(t, serverError(accept), "could not fail the first accept")
+		helpers.Ok(t, succeed(p.nextRequest(t)), "could not answer the second accept")
+		p.expectAccepted(t, 0)
+		p.expectFailures(t, 1)
+	}
+}
+
+// Declining replaces the list, so the user can accept again with a new button while the first request still waits.
+func testNoErrorAfterSameAnswerSucceeded(ctx context.Context, testConn *pgxpool.Pool, page playwright.Page, appPort string) func(*testing.T) {
+	return func(t *testing.T) {
+		p := openInvitations(ctx, t, testConn, page, appPort, 2)
+		slow := p.accept(t, 0)
+		helpers.Ok(t, succeed(p.decline(t, 1)), "could not answer the decline")
+		p.expectDeclined(t, 1)
+		helpers.Ok(t, succeed(p.accept(t, 0)), "could not answer the second accept")
+		p.expectAccepted(t, 0)
+
+		_, err := page.ExpectEvent("requestfailed", func() error { return noResponse(slow) })
+		helpers.Ok(t, err, "could not fail the first accept")
+		// The page handles the failure after the browser has reported it.
+		_, err = page.Evaluate(`() => new Promise((resolve) => setTimeout(resolve, 200))`)
+		helpers.Ok(t, err, "could not wait")
+		p.expectFailures(t, 0)
+	}
+}
+
+// A response that opens another page stops the other requests, which is not a failure.
+func testNoErrorForRequestsStoppedByRedirect(ctx context.Context, testConn *pgxpool.Pool, page playwright.Page, appPort string) func(*testing.T) {
+	return func(t *testing.T) {
+		p := openInvitations(ctx, t, testConn, page, appPort, 2)
+		// The browser stays on the current page, so that an error message would be seen.
+		helpers.Ok(t, page.Route("**/elsewhere", func(route playwright.Route) {
+			_ = route.Fulfill(playwright.RouteFulfillOptions{Status: playwright.Int(204)})
+		}), "could not cancel the redirect")
+		t.Cleanup(func() { _ = page.Unroute("**/elsewhere") })
+
+		first := p.accept(t, 0)
+		p.accept(t, 1)
+		_, err := page.ExpectEvent("requestfailed", func() error {
+			_, err := page.ExpectRequestFinished(func() error {
+				return first.Fulfill(playwright.RouteFulfillOptions{Headers: map[string]string{"HX-Redirect": "/elsewhere"}})
+			}, playwright.PageExpectRequestFinishedOptions{Predicate: func(r playwright.Request) bool { return strings.HasSuffix(r.URL(), "/elsewhere") }})
+			return err
+		}, playwright.PageExpectEventOptions{Predicate: func(r playwright.Request) bool { return strings.HasSuffix(r.URL(), "/party_members") }})
+		helpers.Ok(t, err, "expected the redirect to stop the second request")
+
+		// Not a locator assertion, which waits for the cancelled navigation to finish.
+		shown, err := page.Evaluate(`() => document.getElementById('htmx-error') !== null`)
+		helpers.Ok(t, err, "could not look for an error message")
+		helpers.Equals(t, false, shown)
 	}
 }
 

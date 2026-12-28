@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/jackc/pgx/v5/pgxpool"
 	"github.com/jm96441n/movieswithfriends/e2e/internal/helpers"
@@ -19,6 +20,7 @@ func TestMovieSearch(t *testing.T) {
 	tests := map[string]func(*testing.T){
 		"testSearchSuccessfulSearchFromSearchPage":                 testSearchSuccessfulSearchFromSearchPage(ctx, connPool, page, port),
 		"testSearchSuccessfulSearchAndAddMovieToPartyWhenLoggedIn": testSearchSuccessfulSearchAndAddMovieToPartyWhenLoggedIn(ctx, connPool, page, port),
+		"testSearchErrorGoesAwayWithNextSearch":                    testSearchErrorGoesAwayWithNextSearch(ctx, connPool, page, port),
 		"testAddMovieToPartiesShowsErrors":                         testAddMovieToPartiesShowsErrors(ctx, connPool, page, port),
 	}
 
@@ -75,6 +77,51 @@ func testSearchSuccessfulSearchFromSearchPage(ctx context.Context, testConn *pgx
 			curURL = page.URL()
 			helpers.Assert(t, strings.Contains(curURL, "/movies"), "expected to be on movie search page, got %s", curURL)
 		}
+	}
+}
+
+// The next search is sent some time after typing, so the last one can fail in between.
+func testSearchErrorGoesAwayWithNextSearch(ctx context.Context, testConn *pgxpool.Pool, page playwright.Page, appPort string) func(t *testing.T) {
+	return func(t *testing.T) {
+		helpers.Setup(ctx, t, testConn, page)
+		_, err := page.Goto(fmt.Sprintf("http://localhost:%s/movies", appPort))
+		helpers.Ok(t, err, "could not go to the search page")
+
+		search := page.GetByLabel("Search", playwright.PageGetByLabelOptions{Exact: playwright.Bool(true)})
+		// The usual delay can end before a slow machine has shown the error message.
+		_, err = search.Evaluate(`(input) => {
+			input.setAttribute('hx-trigger', 'input changed delay:3s')
+			htmx.process(input)
+		}`, nil)
+		helpers.Ok(t, err, "could not lengthen the delay")
+
+		requests := make(chan playwright.Route, 10)
+		helpers.Ok(t, page.Route("**/movies?**", func(route playwright.Route) { requests <- route }), "could not hold requests")
+		t.Cleanup(func() { _ = page.Unroute("**/movies?**") })
+		typeLetter := func() {
+			t.Helper()
+			helpers.Ok(t, search.PressSequentially("a"), "could not type")
+		}
+		nextRequest := func() playwright.Route {
+			t.Helper()
+			select {
+			case route := <-requests:
+				return route
+			case <-time.After(10 * time.Second):
+				t.Fatal("expected a search request")
+				return nil
+			}
+		}
+
+		asserter := playwright.NewPlaywrightAssertions()
+		typeLetter()
+		first := nextRequest()
+		typeLetter()
+		helpers.Ok(t, first.Fulfill(playwright.RouteFulfillOptions{Status: playwright.Int(500)}), "could not fail the first search")
+		helpers.Ok(t, asserter.Locator(page.GetByRole("alert")).ToHaveCount(1), "expected an error message")
+		helpers.Ok(t, nextRequest().Fulfill(playwright.RouteFulfillOptions{Body: "Results"}), "could not answer the second search")
+		helpers.Ok(t, asserter.Locator(page.Locator("#search-results")).ToHaveText("Results"), "expected the results of the second search")
+		helpers.Ok(t, asserter.Locator(page.GetByRole("alert")).ToHaveCount(0), "expected no error message")
 	}
 }
 
