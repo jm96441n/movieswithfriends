@@ -251,4 +251,154 @@ func TestBrowserBack(t *testing.T) {
 		helpers.Ok(t, asserter.Locator(page.Locator("#search-results")).ToContainText("Matrix"), "expected the results of the first search")
 		expectName(t, page)
 	})
+
+	// The copies that htmx saves can have open menus and dialogs, but Bootstrap does not know the restored elements.
+	openSearches := func(t *testing.T) playwright.Page {
+		t.Helper()
+		page := newPage(t)
+		logIn(t, page)
+		// The results do not matter here, so do not ask TMDB
+		for pattern, body := range map[string]string{
+			"**/movies?search=*": `<button hx-get="/movies/1/modal" hx-target="#addToPartyModalContainer">Add to Party</button>`,
+			"**/movies/1/modal":  `<div class="modal-body">Choose a party</div>`,
+		} {
+			helpers.Ok(t, page.Route(pattern, func(route playwright.Route) {
+				_ = route.Fulfill(playwright.RouteFulfillOptions{ContentType: playwright.String("text/html"), Body: body})
+			}), "could not answer %s", pattern)
+		}
+		_, err := page.Goto(baseURL + "/movies")
+		helpers.Ok(t, err, "could not go to the search page")
+		search(t, page, "matrix")
+		search(t, page, "heat")
+		return page
+	}
+	goBack := func(t *testing.T, page playwright.Page) {
+		t.Helper()
+		_, err := page.GoBack()
+		helpers.Ok(t, err, "could not go back")
+		helpers.Ok(t, asserter.Page(page).ToHaveURL(regexp.MustCompile(`search=matrix$`)), "expected the first search")
+	}
+	goForward := func(t *testing.T, page playwright.Page) {
+		t.Helper()
+		_, err := page.GoForward()
+		helpers.Ok(t, err, "could not go forward")
+		helpers.Ok(t, asserter.Page(page).ToHaveURL(regexp.MustCompile(`search=heat$`)), "expected the second search")
+	}
+
+	for name, toggleSelector := range map[string]string{
+		"notification": "#notification-bell-btn",
+		"user":         "#user-nav-dropdown-btn",
+		"parties":      "#navbarContent .dropdown-toggle",
+	} {
+		t.Run("with the "+name+" menu open", func(t *testing.T) {
+			page := openSearches(t)
+			toggle := page.Locator(toggleSelector)
+			menu := page.Locator(toggleSelector + " + .dropdown-menu")
+			expectOpen := func(open bool) {
+				t.Helper()
+				helpers.Ok(t, asserter.Locator(menu).ToBeVisible(playwright.LocatorAssertionsToBeVisibleOptions{Visible: playwright.Bool(open)}), "expected the menu to be open: %t", open)
+				expanded := asserter.Locator(toggle)
+				if !open {
+					// The parties menu has no such attribute until it is opened
+					expanded = expanded.Not()
+				}
+				helpers.Ok(t, expanded.ToHaveAttribute("aria-expanded", "true"), "expected the button to say that the menu is open: %t", open)
+			}
+			expectUsable := func() {
+				t.Helper()
+				expectOpen(false)
+				for _, closeMenu := range []func() error{
+					func() error { return page.Locator("h1").Click() },
+					func() error { return page.Keyboard().Press("Escape") },
+				} {
+					helpers.Ok(t, toggle.Click(), "could not open the menu")
+					expectOpen(true)
+					if name == "notification" {
+						helpers.Ok(t, asserter.Locator(menu).ToContainText("No notifications"), "expected the list to be loaded")
+					}
+					helpers.Ok(t, closeMenu(), "could not close the menu")
+					expectOpen(false)
+				}
+			}
+
+			if name == "notification" {
+				nextRequest := holdNotifications(t, page)
+				helpers.Ok(t, toggle.Click(), "could not open the menu")
+				nextRequest()
+				helpers.Ok(t, asserter.Locator(menu).ToHaveText("Loading..."), "expected the loading text")
+				helpers.Ok(t, page.Unroute("**/notifications"), "could not stop holding requests")
+			} else {
+				helpers.Ok(t, toggle.Click(), "could not open the menu")
+			}
+			expectOpen(true)
+			goBack(t, page)
+			expectOpen(false)
+			goForward(t, page)
+			expectUsable()
+
+			// htmx also saves the page when a search changes the URL, which must not disturb the user
+			goBack(t, page)
+			helpers.Ok(t, toggle.Click(), "could not open the menu")
+			search(t, page, "heat")
+			expectOpen(true)
+			helpers.Ok(t, asserter.Locator(page.GetByLabel("Search", playwright.PageGetByLabelOptions{Exact: playwright.Bool(true)})).ToBeFocused(), "expected the search box to keep the focus")
+			goBack(t, page)
+			expectUsable()
+		})
+	}
+
+	t.Run("with the add-to-party dialog open", func(t *testing.T) {
+		page := openSearches(t)
+		dialog := page.Locator("#addToPartiesModal")
+		open := func() {
+			t.Helper()
+			helpers.Ok(t, page.Locator("#search-results button").Click(), "could not click Add to Party")
+			helpers.Ok(t, asserter.Locator(dialog).ToBeVisible(), "expected the dialog")
+			// Bootstrap ignores the close button until the dialog has finished opening
+			_, err := page.WaitForFunction(`() => getComputedStyle(document.getElementById('addToPartiesModal')).opacity === '1' &&
+				document.getAnimations().length === 0`, nil)
+			helpers.Ok(t, err, "expected the dialog to finish opening")
+		}
+		expectClosed := func() {
+			t.Helper()
+			helpers.Ok(t, asserter.Locator(dialog).ToBeHidden(), "expected the dialog to be closed")
+			helpers.Ok(t, asserter.Locator(page.Locator(".modal-backdrop")).ToHaveCount(0), "expected no backdrop")
+			got, err := page.Evaluate(`() => {
+				const { classList, style } = document.body
+				const moved = [...document.querySelectorAll('body, .sticky-top, .fixed-bottom')].filter((e) => e.style.paddingRight || e.style.marginRight)
+				return [classList.contains('modal-open'), style.overflow, moved.length].join()
+			}`)
+			helpers.Ok(t, err, "could not read the state of the page")
+			helpers.Equals(t, "false,,0", got)
+		}
+		expectUsable := func() {
+			t.Helper()
+			expectClosed()
+			open()
+			helpers.Ok(t, dialog.GetByLabel("Close").Click(), "could not close the dialog")
+			expectClosed()
+		}
+
+		open()
+		goBack(t, page)
+		expectClosed()
+		goForward(t, page)
+		expectUsable()
+
+		// A late answer to a search changes the URL while the dialog is open
+		goBack(t, page)
+		open()
+		_, err := page.Evaluate(`() => {
+			const input = document.querySelector('input[name=search]')
+			input.value = 'heat'
+			input.dispatchEvent(new Event('search'))
+		}`)
+		helpers.Ok(t, err, "could not search")
+		helpers.Ok(t, asserter.Page(page).ToHaveURL(regexp.MustCompile(`search=heat$`)), "expected the second search")
+		helpers.Ok(t, asserter.Locator(dialog).ToBeVisible(), "expected the dialog to stay open")
+		helpers.Ok(t, dialog.GetByLabel("Close").Click(), "could not close the dialog")
+		expectClosed()
+		goBack(t, page)
+		expectUsable()
+	})
 }

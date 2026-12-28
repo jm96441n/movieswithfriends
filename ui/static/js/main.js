@@ -1,5 +1,6 @@
 document.addEventListener('DOMContentLoaded', () => {
   addForgetPagesListener()
+  addCloseRestoredOverlaysListener()
   reopenRejectedFormOnBack()
   addFormValidationEventListener()
   addEditedFieldListener()
@@ -33,6 +34,39 @@ function forgetPagesOfLoggedInUser() {
   } catch {
     // The browser blocks storage, so htmx has not saved anything either
   }
+}
+
+// The copies that htmx saves can have an open menu or dialog, which Bootstrap does not close, because it does not know the
+// restored elements. Closing them before htmx saves would also close them for a user who is still on the page, because a
+// late search response saves it too
+function addCloseRestoredOverlaysListener() {
+  document.body.addEventListener('htmx:historyRestore', function () {
+    document
+      .querySelectorAll('[data-bs-toggle="dropdown"].show')
+      .forEach((toggle) =>
+        bootstrap.Dropdown.getOrCreateInstance(toggle).hide()
+      )
+
+    // Bootstrap can only close a dialog that it has opened itself, so this undoes what opening one has changed
+    for (const dialog of document.querySelectorAll('.modal')) {
+      dialog.classList.remove('show')
+      dialog.style.removeProperty('display')
+      dialog.removeAttribute('aria-modal')
+      dialog.removeAttribute('role')
+    }
+    document
+      .querySelectorAll('.modal-backdrop')
+      .forEach((backdrop) => backdrop.remove())
+    // htmx only replaces what is in the body, so the page that was left can have locked it
+    document.body.classList.remove('modal-open')
+    document.body.style.removeProperty('overflow')
+    for (const element of document.querySelectorAll(
+      'body, .sticky-top, .fixed-bottom'
+    )) {
+      element.style.removeProperty('padding-right')
+      element.style.removeProperty('margin-right')
+    }
+  })
 }
 
 // A form with errors is the response to a POST, which the browser may not store. Going back to it would show an error of the
