@@ -1011,7 +1011,7 @@ func expectContentInside(t *testing.T, page playwright.Page, selector string, co
 func expectSettingsBelowNameOnPhones(t *testing.T, page playwright.Page) {
 	t.Helper()
 
-	desktop := page.ViewportSize()
+	desktop := *page.ViewportSize() // A copy, because resizing may change the original
 	defer func() {
 		helpers.Ok(t, page.SetViewportSize(desktop.Width, desktop.Height), "could not restore the page size")
 	}()
@@ -1035,7 +1035,7 @@ func expectSettingsBelowNameOnPhones(t *testing.T, page playwright.Page) {
 func expectActionsStackedOnPhones(t *testing.T, page playwright.Page, labels ...string) {
 	t.Helper()
 
-	desktop := page.ViewportSize()
+	desktop := *page.ViewportSize() // A copy, because resizing may change the original
 	defer func() {
 		helpers.Ok(t, page.SetViewportSize(desktop.Width, desktop.Height), "could not restore the page size")
 	}()
