@@ -8,7 +8,6 @@ import (
 	"strconv"
 
 	"github.com/jm96441n/movieswithfriends/identityaccess"
-	"github.com/jm96441n/movieswithfriends/identityaccess/services"
 	"github.com/jm96441n/movieswithfriends/identityaccess/store"
 	"github.com/jm96441n/movieswithfriends/metrics"
 	"github.com/jm96441n/movieswithfriends/web"
@@ -169,7 +168,7 @@ func (h *Handlers) GetPaginatedWatchHistoryHandler(w http.ResponseWriter, r *htt
 		return
 	}
 
-	movieData, err := h.profileAggregatorService.GetWatchPaginatedHistory(ctx, logger, profileID, services.PageInfo{PageNum: pageNum})
+	movieData, err := h.profileAggregatorService.GetWatchPaginatedHistory(ctx, logger, profileID, pageNum)
 	if err != nil {
 		h.renderer.ServerError(w, r, err)
 		return

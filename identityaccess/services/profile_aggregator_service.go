@@ -97,7 +97,7 @@ func (p *ProfileAggregatorService) GetProfilePageData(ctx context.Context, logge
 	}()
 
 	go func() {
-		movieData, err := p.GetWatchPaginatedHistory(ctx, logger, profileID, PageInfo{PageNum: 1})
+		movieData, err := p.GetWatchPaginatedHistory(ctx, logger, profileID, 1)
 		watchHistoryResultCh <- watchHistoryResult{movieData: movieData, err: err}
 	}()
 
@@ -186,20 +186,14 @@ func (p *ProfileAggregatorService) getParties(ctx context.Context, profileID int
 	return parties, invites, nil
 }
 
-type PageInfo struct {
-	PageNum  int
-	PageSize int
-}
+// watchHistoryPageSize must match the LIMIT of the query in WatcherRepository.GetWatchedMoviesForWatcher.
+const watchHistoryPageSize = 5
 
-const defaultPageSize = 5
-
-func (p *ProfileAggregatorService) GetWatchPaginatedHistory(ctx context.Context, logger *slog.Logger, profileID int, pageInfo PageInfo) (MovieData, error) {
+func (p *ProfileAggregatorService) GetWatchPaginatedHistory(ctx context.Context, logger *slog.Logger, profileID, pageNum int) (MovieData, error) {
 	ctx, span, _ := metrics.SpanFromContext(ctx, "profileAggregatorService.GetWatchPaginatedHistory")
 	defer span.End()
-	pageNum := pageInfo.PageNum
-	pageSize := max(defaultPageSize, pageInfo.PageSize)
 
-	offset := pageSize * (pageNum - 1)
+	offset := watchHistoryPageSize * (pageNum - 1)
 
 	watcher, err := p.watcherService.NewWatcher(ctx, profileID)
 	if err != nil {
@@ -211,8 +205,8 @@ func (p *ProfileAggregatorService) GetWatchPaginatedHistory(ctx context.Context,
 		return MovieData{}, err
 	}
 
-	numPages := numMovies / pageSize
-	if numMovies > numPages*pageSize {
+	numPages := numMovies / watchHistoryPageSize
+	if numMovies > numPages*watchHistoryPageSize {
 		numPages++
 	}
 

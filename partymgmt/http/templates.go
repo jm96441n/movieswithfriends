@@ -85,13 +85,6 @@ type PartiesIndexTemplateData struct {
 	web.BaseTemplateData
 }
 
-type WatchListTemplateData struct {
-	WatchedMovies []partymgmt.PartyMovie
-	NumPages      int
-	CurPage       int
-	web.BaseTemplateData
-}
-
 func (h *Handlers) NewMoviesTemplateData(r *http.Request, w http.ResponseWriter, path string) MoviesTemplateData {
 	return MoviesTemplateData{
 		BaseTemplateData: h.newBaseTemplateData(r, w, path),
@@ -125,11 +118,5 @@ func (h *Handlers) newPartyEditTemplateData(r *http.Request, w http.ResponseWrit
 		PartyID:          idParty,
 		partyNameField:   partyNameField{Name: name},
 		BaseTemplateData: h.newBaseTemplateData(r, w, "/parties"),
-	}
-}
-
-func (h *Handlers) NewWatchListTemplateData(r *http.Request, w http.ResponseWriter, path string) WatchListTemplateData {
-	return WatchListTemplateData{
-		BaseTemplateData: h.newBaseTemplateData(r, w, path),
 	}
 }

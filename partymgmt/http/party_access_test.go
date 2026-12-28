@@ -47,7 +47,6 @@ var noPartyRoutes = map[string]string{
 	"POST /party_members":      "for invited people, tested in TestAcceptInviteHandler",
 	"GET /notifications":       "the user's own notifications",
 	"GET /notifications/count": "the user's own notifications",
-	"GET /watched_movies":      "the user's own history",
 }
 
 // partyFixture is a party with one selected and one unwatched movie, and a movie that is in no party.

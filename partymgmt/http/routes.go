@@ -3,7 +3,7 @@ package http
 import "github.com/jm96441n/movieswithfriends/web"
 
 // RegisterRoutes registers all party management routes.
-// This includes movies, parties, party movies, invitations, party members, and watchers.
+// This includes movies, parties, party movies, invitations, and party members.
 // Routes that take a party ID must check access to it with membersOnly or ownerOnly, unless they are for invited people.
 func (h *Handlers) RegisterRoutes() []web.Route {
 	return []web.Route{
@@ -101,12 +101,6 @@ func (h *Handlers) RegisterRoutes() []web.Route {
 		{
 			Path:               "POST /party_members",
 			Handler:            h.AcceptInviteHandler,
-			AuthenticatedRoute: true,
-		},
-		// Watcher routes
-		{
-			Path:               "GET /watched_movies",
-			Handler:            h.WatchedMoviesHandler,
 			AuthenticatedRoute: true,
 		},
 	}

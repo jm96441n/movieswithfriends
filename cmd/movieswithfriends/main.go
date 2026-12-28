@@ -415,19 +415,18 @@ func newServer(ctx context.Context, telemetry metrics.TelemetryProvider) (*http.
 
 	// Initialize domain-specific handlers first to pass to app config
 	partyMgmtHandlers := partymgmthttp.NewHandlers(partymgmthttp.Config{
-		Logger:                   logger,
-		Renderer:                 renderer,
-		FlashMessager:            flashMessager,
-		SessionStore:             sessionStore,
-		NewBaseTemplateData:      newBaseTemplateData,
-		MoviesService:            moviesSvc,
-		PartyService:             partySvc,
-		WatcherService:           watcherSvc,
-		InvitationsService:       invitationsSvc,
-		NotificationsService:     notificationsSvc,
-		PartiesRepository:        partyRepo,
-		ProfileAggregatorService: profileAggregatorSvc,
-		Telemetry:                telemetry,
+		Logger:               logger,
+		Renderer:             renderer,
+		FlashMessager:        flashMessager,
+		SessionStore:         sessionStore,
+		NewBaseTemplateData:  newBaseTemplateData,
+		MoviesService:        moviesSvc,
+		PartyService:         partySvc,
+		WatcherService:       watcherSvc,
+		InvitationsService:   invitationsSvc,
+		NotificationsService: notificationsSvc,
+		PartiesRepository:    partyRepo,
+		Telemetry:            telemetry,
 	})
 
 	// Initialize identity access handlers

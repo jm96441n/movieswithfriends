@@ -8,7 +8,6 @@ import (
 	"net/http"
 	"strconv"
 
-	"github.com/jm96441n/movieswithfriends/identityaccess/services"
 	"github.com/jm96441n/movieswithfriends/metrics"
 	"github.com/jm96441n/movieswithfriends/partymgmt"
 	"github.com/jm96441n/movieswithfriends/partymgmt/store"
@@ -21,19 +20,18 @@ var ErrFailedToGetProfileIDFromSession = errors.New("failed to get profile id fr
 // It embeds web.Renderer for template rendering and flash messages,
 // and contains domain-specific services for business logic.
 type Handlers struct {
-	renderer                 renderer
-	logger                   *slog.Logger
-	flashMessager            flashMessager
-	sessionStore             SessionStore
-	newBaseTemplateData      func(*http.Request, http.ResponseWriter, string) web.BaseTemplateData
-	moviesService            *partymgmt.MovieService
-	partyService             partymgmt.PartyService
-	watcherService           partymgmt.WatcherService
-	invitationsService       partymgmt.InvitationsService
-	notificationsService     partymgmt.NotificationsService
-	partiesRepository        store.PartyRepository
-	profileAggregatorService *services.ProfileAggregatorService
-	telemetry                metrics.TelemetryProvider
+	renderer             renderer
+	logger               *slog.Logger
+	flashMessager        flashMessager
+	sessionStore         SessionStore
+	newBaseTemplateData  func(*http.Request, http.ResponseWriter, string) web.BaseTemplateData
+	moviesService        *partymgmt.MovieService
+	partyService         partymgmt.PartyService
+	watcherService       partymgmt.WatcherService
+	invitationsService   partymgmt.InvitationsService
+	notificationsService partymgmt.NotificationsService
+	partiesRepository    store.PartyRepository
+	telemetry            metrics.TelemetryProvider
 }
 
 type renderer interface {
@@ -55,37 +53,35 @@ type flashMessager interface {
 
 // Config contains the dependencies required to create Handlers.
 type Config struct {
-	Renderer                 renderer
-	Logger                   *slog.Logger
-	FlashMessager            flashMessager
-	SessionStore             SessionStore
-	NewBaseTemplateData      func(*http.Request, http.ResponseWriter, string) web.BaseTemplateData
-	MoviesService            *partymgmt.MovieService
-	PartyService             partymgmt.PartyService
-	WatcherService           partymgmt.WatcherService
-	InvitationsService       partymgmt.InvitationsService
-	NotificationsService     partymgmt.NotificationsService
-	PartiesRepository        store.PartyRepository
-	ProfileAggregatorService *services.ProfileAggregatorService
-	Telemetry                metrics.TelemetryProvider
+	Renderer             renderer
+	Logger               *slog.Logger
+	FlashMessager        flashMessager
+	SessionStore         SessionStore
+	NewBaseTemplateData  func(*http.Request, http.ResponseWriter, string) web.BaseTemplateData
+	MoviesService        *partymgmt.MovieService
+	PartyService         partymgmt.PartyService
+	WatcherService       partymgmt.WatcherService
+	InvitationsService   partymgmt.InvitationsService
+	NotificationsService partymgmt.NotificationsService
+	PartiesRepository    store.PartyRepository
+	Telemetry            metrics.TelemetryProvider
 }
 
 // NewHandlers creates a new Handlers instance with the provided dependencies.
 func NewHandlers(cfg Config) *Handlers {
 	return &Handlers{
-		renderer:                 cfg.Renderer,
-		logger:                   cfg.Logger,
-		flashMessager:            cfg.FlashMessager,
-		sessionStore:             cfg.SessionStore,
-		newBaseTemplateData:      cfg.NewBaseTemplateData,
-		moviesService:            cfg.MoviesService,
-		partyService:             cfg.PartyService,
-		watcherService:           cfg.WatcherService,
-		invitationsService:       cfg.InvitationsService,
-		notificationsService:     cfg.NotificationsService,
-		partiesRepository:        cfg.PartiesRepository,
-		profileAggregatorService: cfg.ProfileAggregatorService,
-		telemetry:                cfg.Telemetry,
+		renderer:             cfg.Renderer,
+		logger:               cfg.Logger,
+		flashMessager:        cfg.FlashMessager,
+		sessionStore:         cfg.SessionStore,
+		newBaseTemplateData:  cfg.NewBaseTemplateData,
+		moviesService:        cfg.MoviesService,
+		partyService:         cfg.PartyService,
+		watcherService:       cfg.WatcherService,
+		invitationsService:   cfg.InvitationsService,
+		notificationsService: cfg.NotificationsService,
+		partiesRepository:    cfg.PartiesRepository,
+		telemetry:            cfg.Telemetry,
 	}
 }
 
