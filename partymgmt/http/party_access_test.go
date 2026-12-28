@@ -409,22 +409,8 @@ type partyApp struct {
 func newPartyApp(t *testing.T, conn *pgxpool.Pool) partyApp {
 	t.Helper()
 
-	errorLog, infoLog := &bytes.Buffer{}, &bytes.Buffer{}
-	logger := slog.New(slog.NewMultiHandler(
-		slog.NewTextHandler(errorLog, &slog.HandlerOptions{Level: slog.LevelError}),
-		slog.NewTextHandler(infoLog, &slog.HandlerOptions{Level: slog.LevelInfo}),
-	))
-	loader, err := web.NewLoader(fstest.MapFS{"manifest.json": {Data: []byte("{}")}}, "manifest.json")
-	testhelpers.Ok(t, err, "failed to create asset loader")
-	renderer, err := web.NewRenderer(logger, nil, loader)
-	testhelpers.Ok(t, err, "failed to create renderer")
-
 	lookups := &atomic.Int64{}
-	tmdb := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		if r.URL.Path == "/genre/movie/list" {
-			fmt.Fprint(w, `{"genres":[{"id":80,"name":"Crime"}]}`)
-			return
-		}
+	app := newPartyAppWithTMDB(t, conn, func(w http.ResponseWriter, r *http.Request) {
 		if strings.Contains(r.URL.Path, "424242") {
 			lookups.Add(1)
 		}
@@ -438,9 +424,35 @@ func newPartyApp(t *testing.T, conn *pgxpool.Pool) partyApp {
 			return
 		}
 		fmt.Fprint(w, "{}")
+	})
+	app.tmdbMovieLookups = lookups
+	return app
+}
+
+// newPartyAppWithTMDB returns an app whose requests to TMDB are answered by tmdb, except the one for the genres. It does not
+// count movie lookups.
+func newPartyAppWithTMDB(t *testing.T, conn *pgxpool.Pool, tmdb http.HandlerFunc) partyApp {
+	t.Helper()
+
+	errorLog, infoLog := &bytes.Buffer{}, &bytes.Buffer{}
+	logger := slog.New(slog.NewMultiHandler(
+		slog.NewTextHandler(errorLog, &slog.HandlerOptions{Level: slog.LevelError}),
+		slog.NewTextHandler(infoLog, &slog.HandlerOptions{Level: slog.LevelInfo}),
+	))
+	loader, err := web.NewLoader(fstest.MapFS{"manifest.json": {Data: []byte("{}")}}, "manifest.json")
+	testhelpers.Ok(t, err, "failed to create asset loader")
+	renderer, err := web.NewRenderer(logger, nil, loader)
+	testhelpers.Ok(t, err, "failed to create renderer")
+
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path == "/genre/movie/list" {
+			fmt.Fprint(w, `{"genres":[{"id":80,"name":"Crime"}]}`)
+			return
+		}
+		tmdb(w, r)
 	}))
-	t.Cleanup(tmdb.Close)
-	tmdbClient, err := partymgmt.NewTMDBClient(t.Context(), tmdb.URL, "key", logger)
+	t.Cleanup(server.Close)
+	tmdbClient, err := partymgmt.NewTMDBClient(t.Context(), server.URL, "key", logger)
 	testhelpers.Ok(t, err, "failed to create TMDB client")
 
 	partyRepo := store.NewPartyRepository(conn)
@@ -448,11 +460,10 @@ func newPartyApp(t *testing.T, conn *pgxpool.Pool) partyApp {
 	cookieStore := web.NewCookieStore([]byte("test-key"))
 	newBaseTemplateData := web.NewBaseTemplateDataFactory(web.NewSessionAccessor(cookieStore, logger))
 	return partyApp{
-		flash:            flash,
-		cookieStore:      cookieStore,
-		tmdbMovieLookups: lookups,
-		errorLog:         errorLog,
-		infoLog:          infoLog,
+		flash:       flash,
+		cookieStore: cookieStore,
+		errorLog:    errorLog,
+		infoLog:     infoLog,
 		handlerFor: func(idWatcher int) http.Handler {
 			handlers := partymgmthttp.NewHandlers(partymgmthttp.Config{
 				Renderer:      renderer,

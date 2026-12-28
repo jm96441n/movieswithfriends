@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
+	"time"
 
 	"github.com/jm96441n/movieswithfriends/metrics"
 	"github.com/jm96441n/movieswithfriends/partymgmt/store"
@@ -34,8 +35,13 @@ type Movie struct {
 type movieFetcher interface {
 	Search(ctx context.Context, searchTerm string, page int) (SearchResults, error)
 	GetMovie(ctx context.Context, tmdbID int) (*TMDBMovie, error)
+	GetTrailer(ctx context.Context, tmdbID int) (string, error)
 	GetGenre(int) (Genre, error)
 }
+
+// trailerCheckInterval is how long to wait before asking TMDB again for the trailer of a movie. It is short enough that a
+// trailer missed during an outage appears soon, and long enough that a movie that has none costs few requests.
+const trailerCheckInterval = time.Hour
 
 type MovieService struct {
 	db         *store.MoviesRepository
@@ -145,6 +151,53 @@ func (m *MovieService) GetMovie(ctx context.Context, movieID MovieID) (Movie, er
 	}
 
 	return movie, nil
+}
+
+// FindMissingTrailer returns the trailer URL of a movie from GetMovie. If the movie has none, it asks TMDB, but not more often
+// than every trailerCheckInterval, no matter how many people open the movie. Failures are only logged, because the movie can
+// be shown without its trailer.
+func (m *MovieService) FindMissingTrailer(ctx context.Context, logger *slog.Logger, movie Movie) string {
+	if movie.TrailerURL != "" {
+		return movie.TrailerURL
+	}
+
+	ctx, span, labeler := metrics.SpanFromContext(ctx, "MovieService.FindMissingTrailer")
+	defer span.End()
+	logger = logger.With(slog.Int("movieID", movie.ID), slog.Int("tmdb_id", movie.TMDBID))
+	warn := func(msg string, err error) {
+		labeler.Add(metrics.ErrorOccurredAttribute())
+		logger.WarnContext(ctx, msg, slog.Any("error", err))
+	}
+
+	claimed, err := m.db.ClaimTrailerCheck(ctx, movie.ID, trailerCheckInterval)
+	if err != nil {
+		// Nothing is wrong if the user left the page.
+		if !errors.Is(ctx.Err(), context.Canceled) {
+			warn("failed to claim trailer check", err)
+		}
+		return ""
+	}
+	if !claimed {
+		return ""
+	}
+
+	// Nobody else asks TMDB during the interval, so finish even if the user leaves the page or reloads it.
+	ctx = context.WithoutCancel(ctx)
+
+	trailerURL, err := m.tmdbClient.GetTrailer(ctx, movie.TMDBID)
+	if err != nil {
+		warn("failed to get missing trailer", err)
+		return ""
+	}
+	if trailerURL == "" {
+		return ""
+	}
+
+	err = m.db.SaveMissingTrailer(ctx, movie.ID, trailerURL)
+	if err != nil {
+		warn("failed to save missing trailer", err)
+	}
+	return trailerURL
 }
 
 // GetOrCreateMovie returns the ID of the movie, after saving it if only TMDB knows it. A MovieID that is set is returned

@@ -26,6 +26,9 @@ const (
 	movieTimeout = 5 * time.Second
 	// trailerTimeout leaves time for one retry, unless the movie request used up most of movieTimeout.
 	trailerTimeout = 3 * time.Second
+	// trailerLookupTimeout limits a GetTrailer call. It is too short for a retry, because the page is complete without the
+	// trailer.
+	trailerLookupTimeout = time.Second
 )
 
 // genresTimeout limits the genre request at startup, when no user is waiting. It leaves time for all retries if TMDB
@@ -83,6 +86,16 @@ type Genre struct {
 func NewTMDBClient(ctx context.Context, baseURL, apiKey string, logger *slog.Logger) (*TMDBClient, error) {
 	httpClient := retryablehttp.NewClient()
 	httpClient.Logger = retryLogger{logger}
+	httpClient.CheckRetry = func(ctx context.Context, res *http.Response, err error) (bool, error) {
+		// Without time for a retry, waiting for it would only delay the caller and hide why the request failed. The default
+		// policy handles a deadline that has passed.
+		if deadline, ok := ctx.Deadline(); ok {
+			if left := time.Until(deadline); left > 0 && left <= httpClient.RetryWaitMin {
+				return false, nil
+			}
+		}
+		return retryablehttp.DefaultRetryPolicy(ctx, res, err)
+	}
 	client := &TMDBClient{
 		client:     httpClient,
 		baseURL:    baseURL,
@@ -97,19 +110,10 @@ func NewTMDBClient(ctx context.Context, baseURL, apiKey string, logger *slog.Log
 	return client, nil
 }
 
-// retryLogger keeps requests that were canceled, such as when the user leaves the page, or that ran out of time from being
-// logged as errors. The caller gets the error and decides how to log it.
+// retryLogger logs failed attempts as info. The caller gets an error in the end and decides how to log it.
 type retryLogger struct{ *slog.Logger }
 
-func (l retryLogger) Error(msg string, keysAndValues ...any) {
-	for _, value := range keysAndValues {
-		if err, ok := value.(error); ok && (errors.Is(err, context.Canceled) || errors.Is(err, context.DeadlineExceeded)) {
-			l.Logger.Info(msg, keysAndValues...)
-			return
-		}
-	}
-	l.Logger.Error(msg, keysAndValues...)
-}
+func (l retryLogger) Error(msg string, keysAndValues ...any) { l.Info(msg, keysAndValues...) }
 
 func (t *TMDBClient) GetGenre(genreID int) (Genre, error) {
 	if genre, ok := t.genreCache.genres[genreID]; ok {
@@ -177,27 +181,44 @@ func (t *TMDBClient) GetMovie(ctx context.Context, id int) (*TMDBMovie, error) {
 		result.PosterURL = "https://placehold.co/270x400?text=No+Poster+Available"
 	}
 
-	trailers := trailerResults{}
 	trailerCtx, cancelTrailer := context.WithTimeout(requestCtx, trailerTimeout)
 	defer cancelTrailer()
-	_, err = t.getJSON(trailerCtx, fmt.Sprintf("%s/movie/%d/videos", t.baseURL, id), &trailers)
+	result.TrailerURL, err = t.findTrailer(trailerCtx, id)
 	if err != nil {
 		// Not requestCtx: running out of time costs the trailer, not the movie.
 		if ctx.Err() != nil {
 			return nil, err
 		}
 		t.logger.WarnContext(ctx, "failed to get trailer, continuing without it", slog.Int("tmdb_id", id), slog.Any("error", err))
-		return result, nil
+	}
+
+	return result, nil
+}
+
+// GetTrailer returns the URL of the movie's trailer, or an empty string if TMDB has none.
+func (t *TMDBClient) GetTrailer(ctx context.Context, id int) (string, error) {
+	ctx, span, _ := metrics.SpanFromContext(ctx, "TMDBClient.GetTrailer")
+	defer span.End()
+
+	ctx, cancel := context.WithTimeout(ctx, trailerLookupTimeout)
+	defer cancel()
+	return t.findTrailer(ctx, id)
+}
+
+// findTrailer is GetTrailer without a time limit.
+func (t *TMDBClient) findTrailer(ctx context.Context, id int) (string, error) {
+	trailers := trailerResults{}
+	_, err := t.getJSON(ctx, fmt.Sprintf("%s/movie/%d/videos", t.baseURL, id), &trailers)
+	if err != nil {
+		return "", err
 	}
 
 	for _, trailer := range trailers.Results {
 		if trailer.Type == "Trailer" {
-			result.TrailerURL = fmt.Sprintf("https://www.youtube.com/watch?v=%s", trailer.Key)
-			break
+			return fmt.Sprintf("https://www.youtube.com/watch?v=%s", trailer.Key), nil
 		}
 	}
-
-	return result, nil
+	return "", nil
 }
 
 // getJSON decodes the response into result. Any status other than 200 is an error. The error leaves out the response body,

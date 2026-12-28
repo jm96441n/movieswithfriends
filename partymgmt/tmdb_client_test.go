@@ -29,6 +29,8 @@ const (
 	movieTimeLimit  = 5 * time.Second
 	// The genres are loaded at startup, so the write timeout does not matter.
 	genresTimeLimit = 30 * time.Second
+	// trailerTimeLimit is for the lookup of a missing trailer, which the movie page waits for.
+	trailerTimeLimit = time.Second
 )
 
 // newTMDBTestClient returns a client for a fake TMDB that answers movie 949 with the handlers, and the client's log.
@@ -346,12 +348,48 @@ func TestTMDBClient_GetMovie_Trailer(t *testing.T) {
 	}
 }
 
+func TestTMDBClient_GetTrailer(t *testing.T) {
+	t.Parallel()
+
+	tests := map[string]struct {
+		videos  http.HandlerFunc
+		want    string
+		wantErr string
+	}{
+		"trailer": {
+			videos: respond(http.StatusOK, `{"results":[{"key":"clip","type":"Clip"},{"key":"heat","type":"Trailer"}]}`),
+			want:   "https://www.youtube.com/watch?v=heat",
+		},
+		"only a clip": {videos: respond(http.StatusOK, `{"results":[{"key":"clip","type":"Clip"}]}`)},
+		"no videos":   {videos: respond(http.StatusOK, `{"results":[]}`)},
+		"bad key":     {videos: respond(http.StatusUnauthorized, tmdbErrorBody), wantErr: "status 401"},
+		"not JSON":    {videos: respond(http.StatusOK, "<html>"+tmdbKey+"</html>"), wantErr: "invalid character"},
+	}
+	for name, tc := range tests {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+
+			client, log := newTMDBTestClient(t, http.NotFound, tc.videos)
+			got, err := client.GetTrailer(t.Context(), 949)
+			testhelpers.Equals(t, tc.want, got)
+			if tc.wantErr == "" {
+				testhelpers.Ok(t, err, "failed to get trailer")
+			} else if err == nil || !strings.Contains(err.Error(), tc.wantErr) || strings.Contains(err.Error(), "rejected") {
+				t.Errorf("expected %q and no response body in error %v", tc.wantErr, err)
+			}
+			assertNoTMDBKey(t, err, log)
+		})
+	}
+}
+
 func TestTMDBClient_KeepsFailing(t *testing.T) {
 	t.Parallel()
 
 	calls := map[string]struct {
 		do        func(ctx context.Context, client *partymgmt.TMDBClient) error
 		timeLimit time.Duration
+		// noRetry means that only a request without an answer takes all the time.
+		noRetry bool
 	}{
 		"movie": {
 			do: func(ctx context.Context, client *partymgmt.TMDBClient) error {
@@ -367,10 +405,21 @@ func TestTMDBClient_KeepsFailing(t *testing.T) {
 			},
 			timeLimit: searchTimeLimit,
 		},
+		"trailer": {
+			do: func(ctx context.Context, client *partymgmt.TMDBClient) error {
+				_, err := client.GetTrailer(ctx, 949)
+				return err
+			},
+			timeLimit: trailerTimeLimit,
+			noRetry:   true,
+		},
 	}
 	failures := map[string]roundTripFunc{
 		"unavailable": func(r *http.Request) (*http.Response, error) {
 			return newResponse(http.StatusServiceUnavailable, tmdbErrorBody), nil
+		},
+		"no connection": func(*http.Request) (*http.Response, error) {
+			return nil, errors.New("connection refused")
 		},
 		"never answers": neverAnswer,
 		"rate limited for a minute": func(r *http.Request) (*http.Response, error) {
@@ -378,6 +427,11 @@ func TestTMDBClient_KeepsFailing(t *testing.T) {
 			res.Header.Set("Retry-After", "60")
 			return res, nil
 		},
+	}
+	causes := map[string]string{
+		"unavailable":               "status 503",
+		"no connection":             "connection refused",
+		"rate limited for a minute": "status 429",
 	}
 	for callName, call := range calls {
 		for failureName, failure := range failures {
@@ -389,6 +443,14 @@ func TestTMDBClient_KeepsFailing(t *testing.T) {
 				synctest.Test(t, func(t *testing.T) {
 					start := time.Now()
 					err := call.do(t.Context(), client)
+					if cause := causes[failureName]; call.noRetry && cause != "" {
+						if err == nil || !strings.Contains(err.Error(), cause) {
+							t.Errorf("expected %q in error %v", cause, err)
+						}
+						assertNoTMDBKey(t, err, log)
+						testhelpers.Equals(t, time.Duration(0), time.Since(start))
+						return
+					}
 					if !errors.Is(err, context.DeadlineExceeded) {
 						t.Errorf("expected context.DeadlineExceeded, got %v", err)
 					}
@@ -407,6 +469,9 @@ func TestTMDBClient_KeepsFailing(t *testing.T) {
 func TestTMDBClient_CanceledByUser(t *testing.T) {
 	t.Parallel()
 
+	// Before any of the time limits.
+	const canceledAfter = trailerTimeLimit / 2
+
 	calls := map[string]func(ctx context.Context, client *partymgmt.TMDBClient) error{
 		"movie": func(ctx context.Context, client *partymgmt.TMDBClient) error {
 			_, err := client.GetMovie(ctx, 949)
@@ -414,6 +479,10 @@ func TestTMDBClient_CanceledByUser(t *testing.T) {
 		},
 		"search": func(ctx context.Context, client *partymgmt.TMDBClient) error {
 			_, err := client.Search(ctx, "heat", 1)
+			return err
+		},
+		"trailer": func(ctx context.Context, client *partymgmt.TMDBClient) error {
+			_, err := client.GetTrailer(ctx, 949)
 			return err
 		},
 	}
@@ -425,14 +494,14 @@ func TestTMDBClient_CanceledByUser(t *testing.T) {
 			client.SetTransport(roundTripFunc(neverAnswer))
 			synctest.Test(t, func(t *testing.T) {
 				ctx, cancel := context.WithCancel(t.Context())
-				time.AfterFunc(time.Second, cancel)
+				time.AfterFunc(canceledAfter, cancel)
 
 				start := time.Now()
 				err := call(ctx, client)
 				if !errors.Is(err, context.Canceled) {
 					t.Errorf("expected context.Canceled, got %v", err)
 				}
-				testhelpers.Equals(t, time.Second, time.Since(start))
+				testhelpers.Equals(t, canceledAfter, time.Since(start))
 			})
 			testhelpers.Equals(t, 0, strings.Count(log.String(), "level=ERROR"))
 		})

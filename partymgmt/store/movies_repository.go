@@ -108,8 +108,9 @@ const insertMovieQuery = `INSERT INTO movies(
   rating,
   runtime,
   genres,
-  budget
-  ) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11)
+  budget,
+  trailer_checked_at
+  ) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, now())
   ON CONFLICT (tmdb_id) DO UPDATE SET title = movies.title
   RETURNING id_movie`
 
@@ -129,8 +130,8 @@ type CreateMovieParams struct {
 	Budget      int
 }
 
-// CreateMovie saves the movie and returns its ID. If a movie with the same TMDB ID exists, that one is left as it is and its
-// ID is returned.
+// CreateMovie saves the movie and returns its ID. The trailer counts as checked now, even if there is none. If a movie with
+// the same TMDB ID exists, that one is left as it is and its ID is returned.
 func (p *MoviesRepository) CreateMovie(ctx context.Context, createParams CreateMovieParams) (int, error) {
 	ctx, span, _ := metrics.SpanFromContext(ctx, "MoviesRepository.CreateMovie")
 	defer span.End()
@@ -165,6 +166,35 @@ func (p *MoviesRepository) CreateMovie(ctx context.Context, createParams CreateM
 	}
 
 	return movieID, nil
+}
+
+const claimTrailerCheckQuery = `UPDATE movies SET trailer_checked_at = now()
+WHERE id_movie = $1
+  AND coalesce(trailer_url, '') = ''
+  AND (trailer_checked_at IS NULL OR trailer_checked_at <= now() - $2::interval)`
+
+// ClaimTrailerCheck returns whether the caller should look for the trailer of the movie. That is the case if the movie has no
+// trailer and nobody claimed the check during the interval. Only one of several callers at the same time gets true.
+func (p *MoviesRepository) ClaimTrailerCheck(ctx context.Context, id int, interval time.Duration) (bool, error) {
+	ctx, span, _ := metrics.SpanFromContext(ctx, "MoviesRepository.ClaimTrailerCheck")
+	defer span.End()
+
+	res, err := p.db.Exec(ctx, claimTrailerCheckQuery, id, interval)
+	if err != nil {
+		return false, err
+	}
+	return res.RowsAffected() > 0, nil
+}
+
+const saveMissingTrailerQuery = `UPDATE movies SET trailer_url = $2 WHERE id_movie = $1 AND coalesce(trailer_url, '') = ''`
+
+// SaveMissingTrailer saves the trailer of the movie, unless it already has one.
+func (p *MoviesRepository) SaveMissingTrailer(ctx context.Context, id int, trailerURL string) error {
+	ctx, span, _ := metrics.SpanFromContext(ctx, "MoviesRepository.SaveMissingTrailer")
+	defer span.End()
+
+	_, err := p.db.Exec(ctx, saveMissingTrailerQuery, id, trailerURL)
+	return err
 }
 
 const getMovieTMDBIDsFromPartyQuery = `select movies.tmdb_id from movies

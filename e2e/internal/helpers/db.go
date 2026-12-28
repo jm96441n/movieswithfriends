@@ -107,7 +107,8 @@ func SeedPartyWithUsersAndMovies(ctx context.Context, t *testing.T, conn *pgxpoo
 	return partyName, partyID
 }
 
-const insertMovieQuery = `INSERT INTO movies (title, poster_url, tmdb_id, overview, tagline, runtime) VALUES ($1, $2, $3, $4, $5, $6) RETURNING id_movie`
+// The trailer counts as checked, so that opening the movie does not ask TMDB for the trailer of a made-up ID.
+const insertMovieQuery = `INSERT INTO movies (title, poster_url, tmdb_id, overview, tagline, runtime, trailer_checked_at) VALUES ($1, $2, $3, $4, $5, $6, now()) RETURNING id_movie`
 
 var movieNumber atomic.Int64
 

@@ -109,6 +109,8 @@ func (h *Handlers) MoviesShowHandler(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
+	movie.TrailerURL = h.moviesService.FindMissingTrailer(ctx, logger, movie)
+
 	templateData := h.NewMoviesTemplateData(r, w, "/movie")
 	templateData.Movie = movie
 	h.renderer.Render(w, r, http.StatusOK, "movies/show.gohtml", templateData)
