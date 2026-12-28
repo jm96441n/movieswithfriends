@@ -21,6 +21,7 @@ func TestSignup(t *testing.T) {
 
 	tests := map[string]func(*testing.T){
 		"testSignupShowPasswordButton":       testSignupShowPasswordButton(ctx, connPool, page, port),
+		"testSignupPasswordGroupCorners":     testSignupPasswordGroupCorners(ctx, connPool, page, port),
 		"testSignupIsSuccessful":             testSignupIsSuccessful(ctx, connPool, page, port),
 		"testSignupFailsIfEmailIsInUse":      testSignupFailsIfEmailIsInUse(ctx, connPool, page, port),
 		"testSignupFailsWithFormValidations": testSignupFailsWithFormValidations(ctx, connPool, page, port),
@@ -70,6 +71,41 @@ func testSignupShowPasswordButton(ctx context.Context, testConn *pgxpool.Pool, p
 		helpers.Ok(t, err, "could not goto signup page")
 
 		helpers.CheckShowPasswordButton(t, page)
+	}
+}
+
+func testSignupPasswordGroupCorners(ctx context.Context, testConn *pgxpool.Pool, page playwright.Page, appPort string) func(t *testing.T) {
+	return func(t *testing.T) {
+		visibleFeedback := playwright.NewPlaywrightAssertions().Locator(page.Locator("#passwordFeedback:visible"))
+		tests := map[string]struct {
+			submit   func() error
+			messages int
+		}{
+			"without an error": {submit: func() error { return nil }, messages: 0},
+			"after a submit blocked by the browser": {submit: func() error {
+				return page.Locator("button:has-text('Create Account')").Click()
+			}, messages: 1},
+			"after an error from the server": {submit: func() error {
+				// submit() skips the validation of the browser
+				_, err := page.ExpectNavigation(func() error {
+					_, err := page.Locator("#password").Evaluate("field => field.form.submit()", nil)
+					return err
+				})
+				return err
+			}, messages: 1},
+		}
+
+		for name, tc := range tests {
+			t.Run(name, func(t *testing.T) {
+				helpers.Setup(ctx, t, testConn, page)
+				_, err := page.Goto(fmt.Sprintf("http://localhost:%s/signup", appPort))
+				helpers.Ok(t, err, "could not goto signup page")
+
+				helpers.Ok(t, tc.submit(), "could not submit the form")
+				helpers.Ok(t, visibleFeedback.ToHaveCount(tc.messages), "unexpected number of password messages")
+				helpers.ExpectPasswordGroupCorners(t, page)
+			})
+		}
 	}
 }
 

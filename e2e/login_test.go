@@ -198,14 +198,13 @@ func testLoginFailsWithFormValidations(ctx context.Context, testConn *pgxpool.Po
 		}
 
 		helpers.Ok(t, checker.Locator(visibleErrors).ToHaveCount(0), "expected no messages before the form is submitted")
-		// the hidden message is the last element of the group, but the button keeps its rounded corners
-		helpers.Ok(t, checker.Locator(page.Locator("#togglePassword")).Not().ToHaveCSS("border-top-right-radius", "0px"), "expected the button to be rounded")
-		helpers.Ok(t, checker.Locator(password).ToHaveCSS("border-top-right-radius", "0px"), "expected the password field to join the button")
+		helpers.ExpectPasswordGroupCorners(t, page)
 
 		signIn()
 		helpers.Ok(t, checker.Locator(visibleErrors).ToHaveText([]string{emailMsg, passwordMsg}), "expected a message for each empty field")
 		assertInvalid(email, "emailFeedback")
 		assertInvalid(password, "passwordFeedback")
+		helpers.ExpectPasswordGroupCorners(t, page)
 
 		helpers.FillInField(t, helpers.FormField{Label: "Password", Value: "anotherpassword"}, page)
 		helpers.Ok(t, checker.Locator(visibleErrors).ToHaveText([]string{emailMsg}), "expected only the email to be rejected")
