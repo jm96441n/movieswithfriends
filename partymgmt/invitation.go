@@ -2,6 +2,7 @@ package partymgmt
 
 import (
 	"context"
+	"log/slog"
 	"time"
 
 	"github.com/jm96441n/movieswithfriends/identityaccess"
@@ -19,6 +20,12 @@ func NewInvitationsService(db store.InvitationsRepository) InvitationsService {
 type Invite struct {
 	Email      string
 	InviteDate time.Time
+}
+
+// LogValue implements slog.LogValuer so that logging the invite never exposes the email. That does not cover a slice of
+// invites or a struct that holds one, because slog does not call LogValue on elements and fields.
+func (i Invite) LogValue() slog.Value {
+	return slog.GroupValue(slog.Time("inviteDate", i.InviteDate))
 }
 
 func (i InvitationsService) GetInvitationsForParty(ctx context.Context, idParty int) ([]Invite, error) {

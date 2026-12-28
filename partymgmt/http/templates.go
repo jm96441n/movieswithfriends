@@ -2,6 +2,7 @@ package http
 
 import (
 	"errors"
+	"log/slog"
 	"net/http"
 
 	"github.com/jm96441n/movieswithfriends/identityaccess"
@@ -43,6 +44,12 @@ type InviteModalTemplateData struct {
 
 func (InviteModalTemplateData) MaxEmailLength() int { return identityaccess.MaxEmailLength }
 
+// LogValue implements slog.LogValuer so that logging the data never exposes the submitted email or those of the pending
+// invites.
+func (d InviteModalTemplateData) LogValue() slog.Value {
+	return slog.GroupValue(slog.Int("partyID", d.PartyID))
+}
+
 // inviteLinkTemplateData holds the data for the invite link in the invite dialog.
 type inviteLinkTemplateData struct {
 	PartyID int
@@ -52,6 +59,11 @@ type inviteLinkTemplateData struct {
 }
 
 func (d inviteLinkTemplateData) Path() string { return inviteLinkPath(d.Token) }
+
+// LogValue implements slog.LogValuer so that logging the data never exposes the token, which lets anyone join the party.
+func (d inviteLinkTemplateData) LogValue() slog.Value {
+	return slog.GroupValue(slog.Int("partyID", d.PartyID))
+}
 
 // joinTemplateData holds the data for the page of an invite link.
 type joinTemplateData struct {
