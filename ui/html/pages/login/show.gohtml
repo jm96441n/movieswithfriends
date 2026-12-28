@@ -31,12 +31,16 @@
                   id="email"
                   required
                 />
+                {{/* Only the browser shows these messages: the server does not say which field was wrong. */}}
+                <div id="emailFeedback" class="invalid-feedback">
+                  Enter a valid email address, like name@example.com
+                </div>
               </div>
 
               <!-- Password Field -->
               <div class="mb-3">
                 <label for="password" class="form-label">Password</label>
-                <div class="input-group">
+                <div class="input-group has-validation">
                   <input
                     type="password"
                     name="password"
@@ -53,6 +57,9 @@
                   >
                     <i aria-hidden="true" class="far fa-eye"></i>
                   </button>
+                  <div id="passwordFeedback" class="invalid-feedback">
+                    Enter your password
+                  </div>
                 </div>
               </div>
 

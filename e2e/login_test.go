@@ -26,6 +26,7 @@ func TestLogin(t *testing.T) {
 		"testLoginShowPasswordButton":                     testLoginShowPasswordButton(ctx, connPool, page, port),
 		"testLoginIsSuccessful":                           testLoginIsSuccessful(ctx, connPool, page, port),
 		"testLoginFailsWhenUsernameOrPasswordIsIncorrect": testLoginFailsWhenUsernameOrPasswordIsIncorrect(ctx, connPool, page, port),
+		"testLoginFailsWithFormValidations":               testLoginFailsWithFormValidations(ctx, connPool, page, port),
 		"testLogoutShowsMessageAndEndsSession":            testLogoutShowsMessageAndEndsSession(ctx, connPool, page, port),
 		"testLogoutEndsCopiesOfTheSession":                testLogoutEndsCopiesOfTheSession(ctx, connPool, page, port),
 		"testHtmxRequestsWithExpiredLoginOpenLoginPage":   testHtmxRequestsWithExpiredLoginOpenLoginPage(ctx, connPool, page, port),
@@ -156,8 +157,77 @@ func testLoginFailsWhenUsernameOrPasswordIsIncorrect(ctx context.Context, testCo
 
 					t.Fatalf("expected flash message to be have class \"alert-danger\", it was %s", s)
 				}
+
+				// The page does not say which of the two was wrong
+				markedFields := page.Locator(".was-validated, .is-invalid, [aria-invalid=true], .invalid-feedback:visible")
+				helpers.Ok(t, locatorChecker.Locator(markedFields).ToHaveCount(0), "expected no field to be marked as wrong")
 			})
 		}
+	}
+}
+
+func testLoginFailsWithFormValidations(ctx context.Context, testConn *pgxpool.Pool, page playwright.Page, appPort string) func(*testing.T) {
+	return func(t *testing.T) {
+		helpers.Setup(ctx, t, testConn, page)
+		helpers.SeedAccountWithProfile(ctx, t, testConn, helpers.TestAccountInfo{Email: "buddy@santa.com", Password: "anotherpassword", FirstName: "Buddy", LastName: "TheElf"})
+
+		_, err := page.Goto(fmt.Sprintf("http://localhost:%s/login", appPort))
+		helpers.Ok(t, err, "could not goto login page")
+
+		const (
+			emailMsg    = "Enter a valid email address, like name@example.com"
+			passwordMsg = "Enter your password"
+		)
+		checker := playwright.NewPlaywrightAssertions()
+		email, password := page.Locator("#email"), page.Locator("#password")
+		visibleErrors := page.Locator(".invalid-feedback:visible")
+		signIn := func() {
+			t.Helper()
+			helpers.Ok(t, page.Locator("button:has-text('Sign In')").Click(), "could not click Sign In button")
+		}
+		// the message is linked to the field for screen readers only while the field is invalid
+		assertInvalid := func(field playwright.Locator, feedbackID string) {
+			t.Helper()
+			helpers.Ok(t, checker.Locator(field).ToHaveAttribute("aria-invalid", "true"), "expected the field to be invalid")
+			helpers.Ok(t, checker.Locator(field).ToHaveAttribute("aria-describedby", feedbackID), "expected the message to be linked")
+		}
+		assertValid := func(field playwright.Locator) {
+			t.Helper()
+			helpers.Ok(t, checker.Locator(field).ToHaveAttribute("aria-invalid", "false"), "expected the field to be valid")
+			helpers.Ok(t, checker.Locator(field).Not().ToHaveAttribute("aria-describedby", regexp.MustCompile(`.*`)), "expected the message to be unlinked")
+		}
+
+		helpers.Ok(t, checker.Locator(visibleErrors).ToHaveCount(0), "expected no messages before the form is submitted")
+		// the hidden message is the last element of the group, but the button keeps its rounded corners
+		helpers.Ok(t, checker.Locator(page.Locator("#togglePassword")).Not().ToHaveCSS("border-top-right-radius", "0px"), "expected the button to be rounded")
+		helpers.Ok(t, checker.Locator(password).ToHaveCSS("border-top-right-radius", "0px"), "expected the password field to join the button")
+
+		signIn()
+		helpers.Ok(t, checker.Locator(visibleErrors).ToHaveText([]string{emailMsg, passwordMsg}), "expected a message for each empty field")
+		assertInvalid(email, "emailFeedback")
+		assertInvalid(password, "passwordFeedback")
+
+		helpers.FillInField(t, helpers.FormField{Label: "Password", Value: "anotherpassword"}, page)
+		helpers.Ok(t, checker.Locator(visibleErrors).ToHaveText([]string{emailMsg}), "expected only the email to be rejected")
+		assertValid(password)
+
+		// a fresh form, so that the message can only come from this submit
+		_, err = page.Reload()
+		helpers.Ok(t, err, "could not reload the login page")
+		helpers.FillInField(t, helpers.FormField{Label: "Email Address", Value: "buddy"}, page)
+		helpers.FillInField(t, helpers.FormField{Label: "Password", Value: "anotherpassword"}, page)
+		helpers.Ok(t, checker.Locator(visibleErrors).ToHaveCount(0), "expected no messages before the form is submitted")
+		signIn()
+		helpers.Ok(t, checker.Locator(visibleErrors).ToHaveText([]string{emailMsg}), "expected the malformed email to be rejected")
+		assertInvalid(email, "emailFeedback")
+		helpers.Ok(t, checker.Page(page).ToHaveURL(loginURL), "expected to stay on the login page")
+
+		helpers.FillInField(t, helpers.FormField{Label: "Email Address", Value: "buddy@santa.com"}, page)
+		helpers.Ok(t, checker.Locator(visibleErrors).ToHaveCount(0), "expected the message to be removed")
+		assertValid(email)
+
+		signIn()
+		helpers.Ok(t, checker.Page(page).ToHaveURL(regexp.MustCompile(`/profile$`)), "expected the corrected form to be accepted")
 	}
 }
 
