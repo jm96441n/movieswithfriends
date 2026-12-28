@@ -27,6 +27,10 @@ const (
 	trailerTimeout = 3 * time.Second
 )
 
+// genresTimeout limits the genre request at startup, when no user is waiting. It leaves time for all retries if TMDB
+// fails quickly.
+const genresTimeout = 30 * time.Second
+
 type TMDBClient struct {
 	client     *retryablehttp.Client
 	tmdbKey    string
@@ -73,7 +77,8 @@ type Genre struct {
 	Name string `json:"name"`
 }
 
-// NewTMDBClient loads the movie genres from TMDB before it returns.
+// NewTMDBClient loads the movie genres from TMDB before it returns. It fails if TMDB rejects the request, such as for a wrong
+// API key.
 func NewTMDBClient(ctx context.Context, baseURL, apiKey string, logger *slog.Logger) (*TMDBClient, error) {
 	httpClient := retryablehttp.NewClient()
 	httpClient.Logger = retryLogger{logger}
@@ -86,7 +91,7 @@ func NewTMDBClient(ctx context.Context, baseURL, apiKey string, logger *slog.Log
 	}
 	err := client.fillCache(ctx)
 	if err != nil {
-		return nil, fmt.Errorf("failed to fill cache: %w", err)
+		return nil, fmt.Errorf("failed to load genres from TMDB: %w", err)
 	}
 	return client, nil
 }
@@ -117,23 +122,17 @@ type GenreList struct {
 }
 
 func (t *TMDBClient) fillCache(ctx context.Context) error {
-	req, err := t.newRequest(ctx, http.MethodGet, fmt.Sprintf("%s/genre/movie/list?language=en", t.baseURL))
-	if err != nil {
-		return err
-	}
-	res, err := t.client.Do(req)
-	if err != nil {
-		return err
-	}
-	defer res.Body.Close()
-	respBody, err := io.ReadAll(res.Body)
-	if err != nil {
-		return err
-	}
+	ctx, cancel := context.WithTimeout(ctx, genresTimeout)
+	defer cancel()
+
 	genres := GenreList{}
-	err = json.Unmarshal(respBody, &genres)
+	_, err := t.getJSON(ctx, fmt.Sprintf("%s/genre/movie/list?language=en", t.baseURL), &genres)
 	if err != nil {
 		return err
+	}
+	if len(genres.Genres) == 0 {
+		// Genres only label the search results, so the app is usable without them.
+		t.logger.WarnContext(ctx, "tmdb returned no genres, continuing without them")
 	}
 	for _, genre := range genres.Genres {
 		t.genreCache.genres[genre.ID] = genre

@@ -22,10 +22,13 @@ const (
 	tmdbKey = "secret-tmdb-key"
 	// tmdbErrorBody repeats the key, so a test fails when the body ends up in an error or a log.
 	tmdbErrorBody = `{"success":false,"status_code":7,"status_message":"rejected ` + tmdbKey + `"}`
+	genresBody    = `{"genres":[{"id":80,"name":"Crime"}]}`
 	heatBody      = `{"id":949,"title":"Heat","poster_path":"/heat.jpg"}`
 	// Both limits must stay well below the server's write timeout of 10 seconds.
 	searchTimeLimit = 3 * time.Second
 	movieTimeLimit  = 5 * time.Second
+	// The genres are loaded at startup, so the write timeout does not matter.
+	genresTimeLimit = 30 * time.Second
 )
 
 // newTMDBTestClient returns a client for a fake TMDB that answers movie 949 with the handlers, and the client's log.
@@ -33,23 +36,138 @@ func newTMDBTestClient(t *testing.T, movie, videos http.HandlerFunc) (*partymgmt
 	t.Helper()
 
 	mux := http.NewServeMux()
-	mux.HandleFunc("GET /genre/movie/list", respond(http.StatusOK, `{"genres":[]}`))
+	mux.HandleFunc("GET /genre/movie/list", respond(http.StatusOK, genresBody))
 	mux.HandleFunc("GET /movie/949", movie)
 	mux.HandleFunc("GET /movie/949/videos", videos)
-	server := httptest.NewServer(mux)
+	client, log, err := connectToTMDB(t, mux)
+	testhelpers.Ok(t, err, "failed to create client")
+	return client, log
+}
+
+func connectToTMDB(t *testing.T, tmdb http.Handler) (*partymgmt.TMDBClient, *bytes.Buffer, error) {
+	t.Helper()
+
+	server := httptest.NewServer(tmdb)
 	t.Cleanup(server.Close)
 
 	log := &bytes.Buffer{}
 	logger := slog.New(slog.NewTextHandler(log, &slog.HandlerOptions{Level: slog.LevelDebug}))
 	client, err := partymgmt.NewTMDBClient(t.Context(), server.URL, tmdbKey, logger)
-	testhelpers.Ok(t, err, "failed to create client")
-	return client, log
+	return client, log, err
 }
 
 func respond(status int, body string) http.HandlerFunc {
 	return func(w http.ResponseWriter, _ *http.Request) {
 		w.WriteHeader(status)
 		fmt.Fprint(w, body)
+	}
+}
+
+func TestNewTMDBClient_LoadsGenres(t *testing.T) {
+	t.Parallel()
+
+	client, log, err := connectToTMDB(t, respond(http.StatusOK, genresBody))
+	testhelpers.Ok(t, err, "failed to create client")
+	genre, err := client.GetGenre(80)
+	testhelpers.Ok(t, err, "failed to get genre")
+	testhelpers.Equals(t, "Crime", genre.Name)
+	testhelpers.Equals(t, 0, strings.Count(log.String(), "level=WARN"))
+}
+
+func TestNewTMDBClient_NoGenres(t *testing.T) {
+	t.Parallel()
+
+	for name, body := range map[string]string{"empty list": `{"genres":[]}`, "no list": `{}`} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+
+			_, log, err := connectToTMDB(t, respond(http.StatusOK, body))
+			testhelpers.Ok(t, err, "expected the client without genres")
+			testhelpers.Equals(t, 1, strings.Count(log.String(), "level=WARN"))
+		})
+	}
+}
+
+func TestNewTMDBClient_GenresRequestFails(t *testing.T) {
+	t.Parallel()
+
+	for _, status := range []int{http.StatusUnauthorized, http.StatusNotFound, http.StatusNotImplemented} {
+		t.Run(fmt.Sprint(status), func(t *testing.T) {
+			t.Parallel()
+
+			client, log, err := connectToTMDB(t, respond(status, tmdbErrorBody))
+			if err == nil {
+				t.Fatal("expected an error")
+			}
+			if client != nil {
+				t.Error("expected no client")
+			}
+			if !strings.Contains(err.Error(), "genres from TMDB") || !strings.Contains(err.Error(), fmt.Sprint(status)) {
+				t.Errorf("expected what failed and status %d in error %q", status, err)
+			}
+			if strings.Contains(err.Error(), "rejected") {
+				t.Errorf("expected no response body in error %q", err)
+			}
+			assertNoTMDBKey(t, err, log)
+		})
+	}
+}
+
+// Nobody waits for a response at startup, so unlike the other calls this one has time for all retries.
+func TestTMDBClient_LoadGenres_KeepsFailing(t *testing.T) {
+	t.Parallel()
+
+	tests := map[string]struct {
+		failure      roundTripFunc
+		wantAttempts int
+		wantTimeout  bool
+	}{
+		"unavailable": {
+			failure: func(*http.Request) (*http.Response, error) {
+				return newResponse(http.StatusServiceUnavailable, tmdbErrorBody), nil
+			},
+			wantAttempts: 5,
+		},
+		"never answers": {failure: neverAnswer, wantAttempts: 1, wantTimeout: true},
+		"rate limited for a minute": {
+			failure: func(*http.Request) (*http.Response, error) {
+				res := newResponse(http.StatusTooManyRequests, tmdbErrorBody)
+				res.Header.Set("Retry-After", "60")
+				return res, nil
+			},
+			wantAttempts: 1,
+			wantTimeout:  true,
+		},
+	}
+	for name, tc := range tests {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+
+			client, log := newTMDBTestClient(t, http.NotFound, http.NotFound)
+			attempts := 0
+			client.SetTransport(roundTripFunc(func(r *http.Request) (*http.Response, error) {
+				attempts++
+				return tc.failure(r)
+			}))
+			synctest.Test(t, func(t *testing.T) {
+				start := time.Now()
+				err := client.LoadGenres(t.Context())
+				if err == nil {
+					t.Fatal("expected an error")
+				}
+				if got := errors.Is(err, context.DeadlineExceeded); got != tc.wantTimeout {
+					t.Errorf("expected context.DeadlineExceeded: %t, got error %q", tc.wantTimeout, err)
+				}
+				elapsed := time.Since(start)
+				if tc.wantTimeout {
+					testhelpers.Equals(t, genresTimeLimit, elapsed)
+				} else if elapsed >= genresTimeLimit {
+					t.Errorf("expected all retries within %s, took %s", genresTimeLimit, elapsed)
+				}
+				assertNoTMDBKey(t, err, log)
+			})
+			testhelpers.Equals(t, tc.wantAttempts, attempts)
+		})
 	}
 }
 

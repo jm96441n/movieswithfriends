@@ -391,6 +391,10 @@ func newPartyApp(t *testing.T, conn *pgxpool.Pool) partyApp {
 
 	lookups := &atomic.Int64{}
 	tmdb := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path == "/genre/movie/list" {
+			fmt.Fprint(w, `{"genres":[{"id":80,"name":"Crime"}]}`)
+			return
+		}
 		if strings.Contains(r.URL.Path, "424242") {
 			lookups.Add(1)
 		}
