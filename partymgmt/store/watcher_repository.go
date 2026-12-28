@@ -364,20 +364,3 @@ func (p *WatcherRepository) GetWatcherPartiesWithoutMovieByTMDBID(ctx context.Co
 	}
 	return nil
 }
-
-const isOwnerQuery = `
-  select pm.owner
-  from party_members pm
-  where pm.id_member = $1 and pm.id_party = $2;
-`
-
-func (p *WatcherRepository) WatcherOwnsParty(ctx context.Context, idWatcher, idParty int) (bool, error) {
-	ctx, span, _ := metrics.SpanFromContext(ctx, "WatcherRepository.WatcherOwnsParty")
-	defer span.End()
-	var isOwner bool
-	err := p.db.QueryRow(ctx, isOwnerQuery, idWatcher, idParty).Scan(&isOwner)
-	if err != nil {
-		return false, err
-	}
-	return isOwner, nil
-}
