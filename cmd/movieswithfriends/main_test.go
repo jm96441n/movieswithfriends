@@ -8,6 +8,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"io/fs"
 	"log/slog"
 	"net"
 	"net/http"
@@ -22,9 +23,15 @@ import (
 	"testing"
 	"time"
 
+	"github.com/jackc/pgx/v5/pgxpool"
+	"github.com/jackc/pgx/v5/stdlib"
+	"github.com/pressly/goose/v3"
 	collogspb "go.opentelemetry.io/proto/otlp/collector/logs/v1"
 	logspb "go.opentelemetry.io/proto/otlp/logs/v1"
 	"google.golang.org/grpc"
+
+	"github.com/jm96441n/movieswithfriends/migrations"
+	"github.com/jm96441n/movieswithfriends/testhelpers"
 )
 
 // runMainEnv makes the test binary behave like the real one, so tests can check its exit code and output.
@@ -283,6 +290,89 @@ func TestIsCancellation(t *testing.T) {
 			}
 		})
 	}
+}
+
+func TestRunMigrations_StopsWaitingForLock(t *testing.T) {
+	t.Parallel()
+
+	const (
+		// beforeNormalizeEmails is the version before the one that normalizes emails.
+		beforeNormalizeEmails = 20261227150000
+		email                 = "Sam@Example.com"
+		schema                = "main_migrations_lock"
+	)
+
+	ctx := t.Context()
+	connPool := testhelpers.SetupConnPool(ctx, t, schema)
+	migrationsFS, err := fs.Sub(migrations.MigrationsFS, "migrations")
+	testhelpers.Ok(t, err, "failed to open migrations")
+	db := stdlib.OpenDBFromPool(connPool)
+	defer func() { _ = db.Close() }()
+	provider, err := goose.NewProvider(goose.DialectPostgres, db, migrationsFS)
+	testhelpers.Ok(t, err, "failed to create goose provider")
+	_, err = provider.DownTo(ctx, beforeNormalizeEmails)
+	testhelpers.Ok(t, err, "failed to migrate down")
+	_, err = connPool.Exec(ctx, "INSERT INTO accounts (email, password) VALUES ($1, 'hash')", email)
+	testhelpers.Ok(t, err, "failed to insert account")
+
+	// This lock allows reading the versions but not adding one, so the first migration waits after making its changes.
+	holder, err := connPool.Begin(ctx)
+	testhelpers.Ok(t, err, "failed to begin")
+	defer func() { _ = holder.Rollback(context.WithoutCancel(ctx)) }()
+	_, err = holder.Exec(ctx, "LOCK TABLE goose_db_version IN SHARE MODE")
+	testhelpers.Ok(t, err, "failed to lock versions")
+
+	config := connPool.Config().ConnConfig
+	host := net.JoinHostPort(config.Host, strconv.Itoa(int(config.Port)))
+	dbname := config.Database + "?sslmode=disable&search_path=" + schema
+	creds, err := newDBCreds(config.User, config.Password)
+	testhelpers.Ok(t, err, "failed to create credentials")
+	run := func(ctx context.Context, timeout time.Duration) <-chan error {
+		done := make(chan error, 1)
+		go func() { done <- runMigrations(ctx, slog.New(slog.DiscardHandler), host, dbname, creds, timeout) }()
+		return done
+	}
+
+	runCtx, cancel := context.WithCancel(ctx)
+	defer cancel()
+	done := run(runCtx, migrationTimeout)
+	pid := testhelpers.WaitForBlockedBy(ctx, t, connPool, holder.Conn().PgConn().PID())
+	cancel()
+	err = receive(t, done)
+	testhelpers.Assert(t, isCancellation(runCtx, err), "expected a cancellation, got %v", err)
+	waitForDisconnect(ctx, t, connPool, pid)
+
+	err = receive(t, run(ctx, 500*time.Millisecond))
+	testhelpers.Assert(t, errors.Is(err, context.DeadlineExceeded), "expected a deadline error, got %v", err)
+
+	testhelpers.Ok(t, holder.Rollback(ctx), "failed to release the lock")
+	var got string
+	testhelpers.Ok(t, connPool.QueryRow(ctx, "SELECT email FROM accounts").Scan(&got), "failed to get email")
+	testhelpers.Equals(t, email, got)
+	version, err := provider.GetDBVersion(ctx)
+	testhelpers.Ok(t, err, "failed to get version")
+	testhelpers.Equals(t, int64(beforeNormalizeEmails), version)
+
+	testhelpers.Ok(t, receive(t, run(ctx, migrationTimeout)), "failed to migrate after the lock was released")
+	testhelpers.Ok(t, connPool.QueryRow(ctx, "SELECT email FROM accounts").Scan(&got), "failed to get email")
+	testhelpers.Equals(t, strings.ToLower(email), got)
+	testhelpers.Ok(t, receive(t, run(ctx, migrationTimeout)), "failed to run without pending migrations")
+}
+
+// waitForDisconnect waits until the database has ended the connection with the given process ID, which also rolls back its
+// transaction.
+func waitForDisconnect(ctx context.Context, t *testing.T, connPool *pgxpool.Pool, pid uint32) {
+	t.Helper()
+
+	for deadline := time.Now().Add(10 * time.Second); time.Now().Before(deadline); time.Sleep(10 * time.Millisecond) {
+		var connected bool
+		err := connPool.QueryRow(ctx, "SELECT EXISTS (SELECT FROM pg_stat_activity WHERE pid = $1::int)", int32(pid)).Scan(&connected)
+		testhelpers.Ok(t, err, "failed to look for the connection")
+		if !connected {
+			return
+		}
+	}
+	t.Fatalf("expected connection %d to be closed", pid)
 }
 
 func TestServeUntilDone(t *testing.T) {

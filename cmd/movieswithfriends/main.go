@@ -45,6 +45,11 @@ const length = 32
 
 const readTimeout = 5 * time.Second
 
+// migrationTimeout keeps a migration that waits for a lock from holding up startup forever. It is long because nothing
+// restarts the app when it exits, so cutting off a slow migration leaves it down, while nothing stops an app that is slow
+// to start.
+const migrationTimeout = 5 * time.Minute
+
 // The shutdown timeouts must add up to less than the 10 seconds that docker stop waits before killing the process.
 const (
 	// serverShutdownTimeout limits how long requests in flight get to finish. It must exceed readTimeout, because a
@@ -357,14 +362,9 @@ func newServer(ctx context.Context, telemetry metrics.TelemetryProvider) (*http.
 
 	logger.Info("running migrations")
 
-	err = runMigrations(ctx, logger, dbHost, dbName, migrationCreds)
+	err = runMigrations(ctx, logger, dbHost, dbName, migrationCreds, migrationTimeout)
 	if err != nil {
 		return nil, nil, err
-	}
-
-	// The migrations themselves do not stop when ctx is done.
-	if ctx.Err() != nil {
-		return nil, nil, context.Cause(ctx)
 	}
 
 	logger.Info("setting up postgres store")
@@ -538,44 +538,53 @@ func (n gooseLogger) Printf(format string, v ...interface{}) {
 	n.logger.DebugContext(n.ctx, fmt.Sprintf(format, v...))
 }
 
-func runMigrations(ctx context.Context, logger *slog.Logger, host, dbname string, creds DBCreds) error {
-	ctx, cancel := context.WithTimeout(ctx, time.Second*2)
-	defer cancel()
-
-	goose.SetLogger(gooseLogger{ctx: ctx, logger: logger})
-
-	goose.SetBaseFS(migrations.MigrationsFS)
-
-	if err := goose.SetDialect("postgres"); err != nil {
-		return err
-	}
+// runMigrations applies the pending migrations. If they take longer than the timeout or ctx is done, the one that is
+// running is rolled back, and those before it stay applied.
+func runMigrations(ctx context.Context, logger *slog.Logger, host, dbname string, creds DBCreds, timeout time.Duration) (err error) {
 	connString := fmt.Sprintf("postgres://%s:%s@%s/%s", creds.Username, creds.Password, host, dbname)
 
 	db, err := sql.Open("pgx", connString)
 	if err != nil {
 		return err
 	}
+	defer func() {
+		if closeErr := db.Close(); closeErr != nil {
+			err = errors.Join(err, closeErr)
+			return
+		}
+		logger.Info("closed db for migrations")
+	}()
 
 	logger.Info("opened db, starting ping")
 
-	err = db.PingContext(ctx)
-	if err != nil {
+	pingCtx, cancelPing := context.WithTimeout(ctx, 2*time.Second)
+	defer cancelPing()
+
+	if err := db.PingContext(pingCtx); err != nil {
 		return err
 	}
 	logger.Info("pinged db, running goose up")
 
-	err = goose.Up(db, "migrations")
+	migrationsFS, err := fs.Sub(migrations.MigrationsFS, "migrations")
 	if err != nil {
 		return err
+	}
+
+	// The provider logs only when it is verbose.
+	provider, err := goose.NewProvider(goose.DialectPostgres, db, migrationsFS,
+		goose.WithLogger(gooseLogger{ctx: ctx, logger: logger}), goose.WithVerbose(true))
+	if err != nil {
+		return err
+	}
+
+	upCtx, cancelUp := context.WithTimeout(ctx, timeout)
+	defer cancelUp()
+
+	if _, err := provider.Up(upCtx); err != nil {
+		return fmt.Errorf("failed to run migrations: %w", err)
 	}
 
 	logger.Info("ran goose up, closing db")
-	err = db.Close()
-	if err != nil {
-		return err
-	}
-
-	logger.Info("closed db for migrations")
 
 	return nil
 }
