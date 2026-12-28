@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"io/fs"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -23,31 +24,61 @@ import (
 func TestMigrations_GoDownAndUpAgain(t *testing.T) {
 	t.Parallel()
 
-	const schema = "migrations_down_and_up"
+	const (
+		schema = "migrations_down_and_up"
+		// addEmailToInvitations is the version that makes invitations.id_profile nullable.
+		addEmailToInvitations = 20250203211832
+	)
 
 	ctx := t.Context()
 	connPool := testhelpers.SetupConnPool(ctx, t, schema)
 	t.Cleanup(connPool.Close)
 
-	provider := newProvider(t, connPool)
-
 	migrated := schemaObjects(ctx, t, connPool, schema)
 	testhelpers.Assert(t, len(migrated) > 0, "expected the migrations to create objects in schema %s", schema)
 
+	// Migrating down to get an empty schema would not show which migration leaves something behind.
+	_, err := connPool.Exec(ctx, "DROP SCHEMA "+schema+" CASCADE; CREATE SCHEMA "+schema)
+	testhelpers.Ok(t, err, "failed to empty the schema")
+
+	provider := newProvider(t, connPool)
+	for _, source := range provider.ListSources() {
+		want := schemaObjects(ctx, t, connPool, schema)
+
+		_, err = provider.UpByOne(ctx)
+		testhelpers.Ok(t, err, "failed to migrate up to %s", source.Path)
+		_, err = provider.Down(ctx)
+		testhelpers.Ok(t, err, "failed to migrate down from %s", source.Path)
+
+		if source.Version == addEmailToInvitations {
+			// Going down keeps id_profile nullable, because invitations to people without an account have no profile.
+			i := slices.Index(want, "column invitations.id_profile integer NOT NULL")
+			testhelpers.Assert(t, i >= 0, "expected invitations.id_profile to be required before %s", source.Path)
+			want[i] = "column invitations.id_profile integer"
+		}
+
+		assertSameObjects(t, want, schemaObjects(ctx, t, connPool, schema), "after migrating down from "+source.Path)
+
+		_, err = provider.UpByOne(ctx)
+		testhelpers.Ok(t, err, "failed to migrate up to %s again", source.Path)
+	}
+
+	assertSameObjects(t, migrated, schemaObjects(ctx, t, connPool, schema), "after migrating all the way up again")
 	assertPublicSchemaEmpty(ctx, t, connPool)
+}
 
-	_, err := provider.DownTo(ctx, 0)
-	testhelpers.Ok(t, err, "failed to migrate down")
+// assertSameObjects compares two results of schemaObjects and shows only the differences.
+func assertSameObjects(t *testing.T, want, got []string, when string) {
+	t.Helper()
 
-	left := schemaObjects(ctx, t, connPool, schema)
-	testhelpers.Assert(t, len(left) == 0, "expected nothing left after migrating down, got %v", left)
-
-	assertPublicSchemaEmpty(ctx, t, connPool)
-
-	_, err = provider.Up(ctx)
-	testhelpers.Ok(t, err, "failed to migrate up again")
-
-	testhelpers.Equals(t, migrated, schemaObjects(ctx, t, connPool, schema))
+	without := func(objects, excluded []string) []string {
+		return slices.DeleteFunc(slices.Clone(objects), func(object string) bool {
+			return slices.Contains(excluded, object)
+		})
+	}
+	missing, unexpected := without(want, got), without(got, want)
+	testhelpers.Assert(t, len(missing) == 0 && len(unexpected) == 0,
+		"schema differs %s\nmissing: %q\nunexpected: %q", when, missing, unexpected)
 }
 
 func TestMigrations_GoingDownRestoresPartyOwner(t *testing.T) {
@@ -181,7 +212,7 @@ func TestMigrations_NormalizeEmailsStopsOnConflicts(t *testing.T) {
 	testhelpers.Assert(t, !strings.Contains(logged, "example.com"), "expected no addresses in %s", logged)
 
 	testhelpers.Equals(t, rowsBefore, queryStrings(ctx, t, connPool, rows))
-	testhelpers.Equals(t, objectsBefore, schemaObjects(ctx, t, connPool, schema))
+	assertSameObjects(t, objectsBefore, schemaObjects(ctx, t, connPool, schema), "after the failed migration")
 	version, err := provider.GetDBVersion(ctx)
 	testhelpers.Ok(t, err, "failed to get version")
 	testhelpers.Equals(t, int64(beforeNormalizeEmails), version)
@@ -381,8 +412,9 @@ func newProvider(t *testing.T, connPool *pgxpool.Pool) *goose.Provider {
 	return provider
 }
 
-// schemaObjects lists the tables, indexes, sequences, types and functions in the schema, except for those that belong to
-// goose's version table.
+// schemaObjects lists the columns, constraints, indexes, triggers, enums and functions in the schema with their
+// definitions, and other relations and types by name. It leaves out goose's version table, and the order of columns,
+// because a column that is dropped and added again always ends up last.
 func schemaObjects(ctx context.Context, t *testing.T, connPool *pgxpool.Pool, schema string) []string {
 	t.Helper()
 
@@ -392,7 +424,40 @@ func schemaObjects(ctx context.Context, t *testing.T, connPool *pgxpool.Pool, sc
 			UNION ALL
 			SELECT 'type ' || typname FROM pg_type WHERE typnamespace = to_regnamespace($1)
 			UNION ALL
-			SELECT 'function ' || proname FROM pg_proc WHERE pronamespace = to_regnamespace($1)
+			SELECT 'function ' || CASE WHEN prokind = 'a' THEN proname ELSE pg_get_functiondef(oid) END
+			FROM pg_proc
+			WHERE pronamespace = to_regnamespace($1)
+			UNION ALL
+			SELECT concat_ws(' ', 'column', relname || '.' || attname, format_type(atttypid, atttypmod),
+				CASE WHEN attnotnull THEN 'NOT NULL' END,
+				CASE attidentity WHEN 'a' THEN 'GENERATED ALWAYS AS IDENTITY' WHEN 'd' THEN 'GENERATED BY DEFAULT AS IDENTITY' END,
+				CASE WHEN attgenerated = '' THEN 'DEFAULT ' ELSE 'GENERATED ALWAYS AS ' END || pg_get_expr(adbin, adrelid))
+			FROM pg_attribute
+			JOIN pg_class ON pg_class.oid = attrelid
+			LEFT JOIN pg_attrdef ON adrelid = attrelid AND adnum = attnum
+			WHERE relnamespace = to_regnamespace($1) AND relkind IN ('r', 'p') AND attnum > 0 AND NOT attisdropped
+			UNION ALL
+			-- Postgres 18 also lists NOT NULL here, which is already part of the columns.
+			SELECT concat_ws(' ', 'constraint', relname || '.' || conname, pg_get_constraintdef(pg_constraint.oid))
+			FROM pg_constraint
+			JOIN pg_class ON pg_class.oid = conrelid
+			WHERE relnamespace = to_regnamespace($1) AND contype <> 'n'
+			UNION ALL
+			SELECT 'index ' || pg_get_indexdef(indexrelid)
+			FROM pg_index
+			JOIN pg_class ON pg_class.oid = indexrelid
+			WHERE relnamespace = to_regnamespace($1)
+			UNION ALL
+			SELECT 'trigger ' || pg_get_triggerdef(pg_trigger.oid)
+			FROM pg_trigger
+			JOIN pg_class ON pg_class.oid = tgrelid
+			WHERE relnamespace = to_regnamespace($1) AND NOT tgisinternal
+			UNION ALL
+			SELECT concat_ws(' ', 'enum', typname, string_agg(enumlabel, ', ' ORDER BY enumsortorder))
+			FROM pg_enum
+			JOIN pg_type ON pg_type.oid = enumtypid
+			WHERE typnamespace = to_regnamespace($1)
+			GROUP BY typname
 		) objects
 		WHERE object NOT LIKE '%goose\_db\_version%'
 		ORDER BY object`, schema)
