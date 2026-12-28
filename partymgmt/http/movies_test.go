@@ -6,6 +6,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"net/url"
+	"regexp"
 	"slices"
 	"strings"
 	"testing"
@@ -121,6 +122,52 @@ func TestMoviesIndexHandler_NoResults(t *testing.T) {
 			}
 			testhelpers.Equals(t, tc.wantErrors, strings.Count(app.errorLog.String(), "level=ERROR"))
 			testhelpers.Equals(t, 0, len(app.flash.errors))
+		})
+	}
+}
+
+func TestMoviesIndexHandler_ResultDetails(t *testing.T) {
+	t.Parallel()
+
+	// The search does not use the database.
+	connPool, err := pgxpool.New(context.Background(), "postgres://localhost/unused")
+	testhelpers.Ok(t, err, "failed to create pool")
+	t.Cleanup(connPool.Close)
+
+	detailsLine := regexp.MustCompile(`(?s)<p class="text-muted small mb-2">(.*?)</p>`)
+	tests := map[string]struct {
+		releaseDate string
+		genreIDs    string
+		// want is the line with the release date and genres. The line is left out if there is nothing to show.
+		want []string
+	}{
+		"complete":                {"1999-03-31", "[80]", []string{"Mar 31, 1999 • Crime"}},
+		"only the date":           {"1999-03-31", "[]", []string{"Mar 31, 1999"}},
+		"only genres":             {"", "[80]", []string{"Crime"}},
+		"neither":                 {"", "[]", nil},
+		"invalid date":            {"soon", "[80]", []string{"Crime"}},
+		"invalid date, no genres": {"soon", "[]", nil},
+	}
+	for name, tc := range tests {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+
+			app := newPartyAppWithTMDB(t, connPool, func(w http.ResponseWriter, _ *http.Request) {
+				fmt.Fprintf(w, `{"results":[{"id":1,"title":"Heat","release_date":%q,"genre_ids":%s}]}`, tc.releaseDate, tc.genreIDs)
+			})
+			for _, htmx := range []bool{false, true} {
+				rec := app.send(1, http.MethodGet, "/movies?search=heat", nil, htmx)
+				body := rec.Body.String()
+
+				testhelpers.Equals(t, http.StatusOK, rec.Code)
+				testhelpers.Equals(t, !htmx, strings.Contains(body, "<html"))
+				testhelpers.Assert(t, strings.Contains(body, ">Heat</h5>"), "expected the movie in %s", body)
+				var details []string
+				for _, match := range detailsLine.FindAllStringSubmatch(body, -1) {
+					details = append(details, strings.Join(strings.Fields(match[1]), " "))
+				}
+				testhelpers.Equals(t, tc.want, details)
+			}
 		})
 	}
 }

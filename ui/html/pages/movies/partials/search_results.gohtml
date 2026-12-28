@@ -12,13 +12,13 @@
               <span class="badge bg-warning text-body">{{ .Rating }}</span>
             {{- end }}
           </div>
-          {{- if .Genres }}
+          {{- $releaseDate := formatStringDate .ReleaseDate }}
+          {{- if or $releaseDate .Genres }}
             <p class="text-muted small mb-2">
-              {{ .ReleaseDate }} •
+              {{ $releaseDate }}
+              {{ if and $releaseDate .Genres }}•{{ end }}
               {{ joinGenres .Genres }}
             </p>
-          {{- else }}
-            <p class="text-muted small mb-2">{{ .ReleaseDate }}</p>
           {{- end }}
           <p class="card-text small mb-3">{{ .Tagline }}</p>
           <div class="d-flex gap-2">
