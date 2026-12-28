@@ -2,6 +2,7 @@ package web
 
 import (
 	"context"
+	"log/slog"
 	"net/http"
 
 	"github.com/jm96441n/movieswithfriends/metrics"
@@ -31,6 +32,15 @@ type BaseTemplateData struct {
 	CurrentYear     int
 	FullName        string
 	UserEmail       string
+}
+
+// LogValue implements slog.LogValuer so that logging the data of a page never exposes the name or email of the user. Types
+// that embed BaseTemplateData inherit it, so their own fields, which can hold personal data too, are not logged either.
+func (d BaseTemplateData) LogValue() slog.Value {
+	return slog.GroupValue(
+		slog.String("currentPagePath", d.CurrentPagePath),
+		slog.Bool("isAuthenticated", d.IsAuthenticated),
+	)
 }
 
 // NewBaseTemplateDataFactory creates a closure that generates BaseTemplateData.

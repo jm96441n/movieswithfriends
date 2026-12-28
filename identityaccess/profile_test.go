@@ -41,13 +41,13 @@ func TestLogValueOmitsPersonalData(t *testing.T) {
 		byValue, byPointer, nilPointer any
 		want                           []string
 	}{
-		"account":              {account, &account, (*identityaccess.Account)(nil), []string{"accountID"}},
-		"profile":              {profile, &profile, (*identityaccess.Profile)(nil), []string{"profileID", "accountID"}},
+		"account":              {account, &account, (*identityaccess.Account)(nil), []string{"accountID=7"}},
+		"profile":              {profile, &profile, (*identityaccess.Profile)(nil), []string{"profileID=5", "accountID=7"}},
 		"signup request":       {signup, &signup, (*identityaccess.SignupReq)(nil), []string{"[redacted]"}},
-		"update request":       {update, &update, (*identityaccess.ProfileUpdateReq)(nil), []string{"passwordChangeRequested"}},
-		"stored profile":       {result, &result, (*store.GetProfileResult)(nil), []string{"profileID", "accountID"}},
-		"account update attrs": {accountAttrs, &accountAttrs, (*store.AccountUpdateAttrs)(nil), []string{"accountID"}},
-		"profile update attrs": {profileAttrs, &profileAttrs, (*store.ProfileUpdateAttrs)(nil), []string{"profileID"}},
+		"update request":       {update, &update, (*identityaccess.ProfileUpdateReq)(nil), []string{"passwordChangeRequested=true"}},
+		"stored profile":       {result, &result, (*store.GetProfileResult)(nil), []string{"profileID=5", "accountID=7"}},
+		"account update attrs": {accountAttrs, &accountAttrs, (*store.AccountUpdateAttrs)(nil), []string{"accountID=7"}},
+		"profile update attrs": {profileAttrs, &profileAttrs, (*store.ProfileUpdateAttrs)(nil), []string{"profileID=5"}},
 	}
 
 	handlers := map[string]func(buf *bytes.Buffer) slog.Handler{
@@ -71,8 +71,10 @@ func TestLogValueOmitsPersonalData(t *testing.T) {
 						t.Errorf("log output contains %q: %s", secret, out)
 					}
 				}
+				// Write JSON fields like text ones, so that both handlers can be checked for the same key=value.
+				fields := strings.ReplaceAll(out, `":`, "=")
 				for _, want := range tc.want {
-					if got := strings.Count(out, want); got != 2 {
+					if got := strings.Count(fields, want); got != 2 {
 						t.Errorf("expected %s in both log lines, found %d: %s", want, got, out)
 					}
 				}

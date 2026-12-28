@@ -43,6 +43,15 @@ type ProfilePageData struct {
 	WatchedMovies []partymgmt.PartyMovie
 }
 
+// LogValue implements slog.LogValuer so that logging the data never exposes the name, email or password hash in the profile.
+func (d ProfilePageData) LogValue() slog.Value {
+	return slog.GroupValue(
+		slog.Any("profile", d.Profile),
+		slog.Int("numPages", d.NumPages),
+		slog.Int("curPage", d.CurPage),
+	)
+}
+
 type profileResult struct {
 	profile *identityaccess.Profile
 	err     error
