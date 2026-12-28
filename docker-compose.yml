@@ -15,6 +15,7 @@ services:
       - DB_DATABASE_NAME=movieswithfriends
       - SESSION_KEY=${SESSION_KEY}
       - COLLECTOR_ENDPOINT=collector:4317
+      - LOG_LEVEL=${LOG_LEVEL:-INFO}
     depends_on:
       db:
         condition: service_healthy
