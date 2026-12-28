@@ -223,7 +223,7 @@ func TestCredentialFormsIgnoreQuery(t *testing.T) {
 	t.Parallel()
 
 	env := newProfileEditEnv(t, "identityaccess_http_query_credentials_schema")
-	handlers := env.newHandlers(t, slog.New(slog.DiscardHandler))
+	handlers := env.newHandlers(t, slog.New(slog.NewTextHandler(t.Output(), nil)))
 	loginProfile := env.createProfile(t, "query-login@example.com")
 	editProfile := env.createProfile(t, "query-edit@example.com")
 
@@ -399,12 +399,16 @@ func TestProfileHandlers_SessionWithoutProfile(t *testing.T) {
 	}
 }
 
-// serverErrorRenderer only supports server errors.
+// serverErrorRenderer only supports server errors. It logs them if it has a logger.
 type serverErrorRenderer struct {
 	*web.Renderer
+	logger *slog.Logger
 }
 
-func (serverErrorRenderer) ServerError(w http.ResponseWriter, _ *http.Request, _ error) {
+func (s serverErrorRenderer) ServerError(w http.ResponseWriter, _ *http.Request, err error) {
+	if s.logger != nil {
+		s.logger.Error("server error", "error", err)
+	}
 	w.WriteHeader(http.StatusInternalServerError)
 }
 

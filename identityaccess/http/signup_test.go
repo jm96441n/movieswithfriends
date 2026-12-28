@@ -12,6 +12,7 @@ import (
 	"slices"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/exaring/otelpgx"
 	"github.com/jackc/pgx/v5"
@@ -27,6 +28,10 @@ import (
 	"go.opentelemetry.io/otel/sdk/trace"
 	"go.opentelemetry.io/otel/sdk/trace/tracetest"
 )
+
+// signUpTestTimeout replaces the time limit of signups, because hashing with the race detector on a busy machine can take
+// longer than the real one.
+const signUpTestTimeout = time.Minute
 
 // signupTelemetry only supports counting signups.
 type signupTelemetry struct{ metrics.TelemetryProvider }
@@ -46,7 +51,7 @@ func TestSignUpHandler_PendingInvitations(t *testing.T) {
 	connPool := testhelpers.SetupConnPool(ctx, t, "identityaccess_http_signup_invitations_schema")
 	t.Cleanup(connPool.Close)
 
-	logger := slog.New(slog.DiscardHandler)
+	logger := slog.New(slog.NewTextHandler(t.Output(), nil))
 	partyRepo := partymgmtstore.NewPartyRepository(connPool)
 	partySvc := partymgmt.NewPartyService(logger, partyRepo)
 	watcherSvc := partymgmt.NewWatcherService(partymgmtstore.NewWatcherRepository(connPool))
@@ -71,9 +76,10 @@ func TestSignUpHandler_PendingInvitations(t *testing.T) {
 	signUp := func(linker identityaccess.InvitationLinker) *httptest.ResponseRecorder {
 		cookieStore := web.NewCookieStore([]byte("test-key"))
 		handlers := identityaccesshttp.NewHandlers(
-			serverErrorRenderer{}, web.NewFlashMessager(logger, cookieStore), newTestSessionStore(web.NewSessionAccessor(cookieStore, logger), &fakeRevoker{}), nil,
+			serverErrorRenderer{logger: logger}, web.NewFlashMessager(logger, cookieStore), newTestSessionStore(web.NewSessionAccessor(cookieStore, logger), &fakeRevoker{}), nil,
 			identityaccess.NewProfileService(store.NewProfileRepository(connPool), linker), nil, nil, signupTelemetry{}, logger,
 		)
+		handlers.SignUpTimeout = signUpTestTimeout
 		form := url.Values{"email": {"ingrid@example.com"}, "password": {"1Password"}, "firstName": {"Ingrid"}, "lastName": {"Test"}}
 		req := httptest.NewRequest(http.MethodPost, "/signup", strings.NewReader(form.Encode()))
 		req.Header.Set("Content-Type", "application/x-www-form-urlencoded")
@@ -129,7 +135,7 @@ func TestSignUpHandler_LogsProfileIDInsteadOfNameAndEmail(t *testing.T) {
 	rec := httptest.NewRecorder()
 	handlers.SignUpHandler(rec, req)
 
-	testhelpers.Equals(t, http.StatusSeeOther, rec.Code)
+	testhelpers.Assert(t, rec.Code == http.StatusSeeOther, "expected status %d, got %d and log %s", http.StatusSeeOther, rec.Code, buf.String())
 	profile, err := store.NewProfileRepository(env.connPool).GetProfileByEmail(context.Background(), "new@example.com")
 	testhelpers.Ok(t, err, "failed to get the new profile")
 
@@ -154,7 +160,6 @@ func TestSignUpHandler_LogsFailuresOnce(t *testing.T) {
 		return url.Values{"firstName": {"Ingrid"}, "lastName": {"Bergman"}, "email": {email}, "password": {"1Password"}}
 	}
 
-	// Signups have a time limit and hashing is slow, so they run one at a time to not slow each other down.
 	for name, tc := range map[string]struct {
 		env      *profileEditEnv
 		body     string
@@ -187,8 +192,8 @@ func TestSignUpHandler_LogsFailuresOnce(t *testing.T) {
 			rec := httptest.NewRecorder()
 			handlers.SignUpHandler(rec, req)
 
-			testhelpers.Equals(t, tc.wantCode, rec.Code)
 			logs := buf.String()
+			testhelpers.Assert(t, rec.Code == tc.wantCode, "expected status %d, got %d and log %s", tc.wantCode, rec.Code, logs)
 			for _, secret := range []string{"example.com", "Ingrid", "Bergman", "1Password"} {
 				testhelpers.Assert(t, !strings.Contains(logs, secret), "expected %q not to be logged, got %s", secret, logs)
 			}
@@ -223,7 +228,7 @@ func TestLoginAndSignUp_SpansOmitEmailAndName(t *testing.T) {
 	t.Cleanup(tracedPool.Close)
 	env.connPool = tracedPool
 	env.profileSvc = identityaccess.NewProfileService(store.NewProfileRepository(tracedPool), partymgmtstore.NewInvitationsRepository(tracedPool))
-	handlers := env.newHandlers(t, slog.New(slog.DiscardHandler))
+	handlers := env.newHandlers(t, slog.New(slog.NewTextHandler(t.Output(), nil)))
 
 	for _, tc := range []struct {
 		handler         http.HandlerFunc
@@ -271,9 +276,8 @@ func TestSignUpHandler_FieldLengths(t *testing.T) {
 
 	ctx := context.Background()
 	env := newProfileEditEnv(t, "identityaccess_http_signup_lengths_schema")
-	handlers := env.newHandlers(t, slog.New(slog.DiscardHandler))
+	handlers := env.newHandlers(t, slog.New(slog.NewTextHandler(t.Output(), nil)))
 
-	// Signups have a time limit and hashing is slow, so they run one at a time to not slow each other down.
 	for name, tc := range fieldLengthTests {
 		t.Run(name, func(t *testing.T) {
 			form := url.Values{
@@ -314,10 +318,9 @@ func TestSignUpHandler_RejectedFormKeepsValues(t *testing.T) {
 	)
 
 	env := newProfileEditEnv(t, "identityaccess_http_signup_values_schema")
-	handlers := env.newHandlers(t, slog.New(slog.DiscardHandler))
+	handlers := env.newHandlers(t, slog.New(slog.NewTextHandler(t.Output(), nil)))
 	env.createProfile(t, "taken@example.com")
 
-	// Signups have a time limit and hashing is slow, so they run one at a time to not slow each other down.
 	for name, tc := range map[string]struct {
 		firstName, lastName, email, password string
 		wantInvalid                          []string
@@ -383,7 +386,7 @@ func TestSignUpHandler_ClearedPasswordIsNotMarkedValid(t *testing.T) {
 	t.Parallel()
 
 	env := newProfileEditEnv(t, "identityaccess_http_signup_password_schema")
-	handlers := env.newHandlers(t, slog.New(slog.DiscardHandler))
+	handlers := env.newHandlers(t, slog.New(slog.NewTextHandler(t.Output(), nil)))
 
 	for password, want := range map[string]struct{ class, describedBy string }{
 		"1Password": {class: "form-control", describedBy: "passwordRules"},
@@ -409,7 +412,7 @@ func TestSignUpHandler_PasswordLength(t *testing.T) {
 	t.Parallel()
 
 	env := newProfileEditEnv(t, "identityaccess_http_signup_password_length_schema")
-	handlers := env.newHandlers(t, slog.New(slog.DiscardHandler))
+	handlers := env.newHandlers(t, slog.New(slog.NewTextHandler(t.Output(), nil)))
 
 	post := func(handler http.HandlerFunc, form url.Values) *httptest.ResponseRecorder {
 		req := httptest.NewRequest(http.MethodPost, "/", strings.NewReader(form.Encode()))
@@ -419,7 +422,6 @@ func TestSignUpHandler_PasswordLength(t *testing.T) {
 		return rec
 	}
 
-	// Signups have a time limit and hashing is slow, so they run one at a time to not slow each other down.
 	for name, tc := range map[string]struct {
 		password string
 		bytes    int
@@ -473,7 +475,7 @@ func TestSignUpHandler_ShowsMessageOnceWithUndecodableCookie(t *testing.T) {
 
 	env := newProfileEditEnv(t, "identityaccess_http_signup_undecodable_schema")
 	env.createProfile(t, "taken@example.com")
-	logger := slog.New(slog.DiscardHandler)
+	logger := slog.New(slog.NewTextHandler(t.Output(), nil))
 	handlers := env.newHandlers(t, logger)
 	authenticate := identityaccesshttp.NewAuthMiddlewares(
 		logger, env.sessionStore, nil, nil, nil, web.NewFlashMessager(logger, env.cookieStore),

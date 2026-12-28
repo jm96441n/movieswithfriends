@@ -3,6 +3,7 @@ package http_test
 import (
 	"bytes"
 	"fmt"
+	"io"
 	"log/slog"
 	"maps"
 	"net/http"
@@ -32,7 +33,7 @@ func TestRoutes_InvalidText(t *testing.T) {
 
 	env := newProfileEditEnv(t, "identityaccess_http_invalid_text_schema")
 	var buf bytes.Buffer
-	logger := slog.New(slog.NewJSONHandler(&buf, nil))
+	logger := slog.New(slog.NewJSONHandler(io.MultiWriter(&buf, t.Output()), nil))
 	routes := web.Routes(logger, fstest.MapFS{}, passthroughMiddlewares{}, env.newHandlers(t, logger))
 	profile := env.createProfile(t, "invalid-text@example.com")
 

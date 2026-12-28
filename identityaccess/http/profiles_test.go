@@ -110,7 +110,7 @@ func (e *profileEditEnv) newHandlers(t *testing.T, logger *slog.Logger) *identit
 		partymgmt.NewWatcherService(watcherRepo),
 	)
 
-	return identityaccesshttp.NewHandlers(
+	handlers := identityaccesshttp.NewHandlers(
 		renderer,
 		web.NewFlashMessager(logger, e.cookieStore),
 		e.sessionStore,
@@ -121,6 +121,8 @@ func (e *profileEditEnv) newHandlers(t *testing.T, logger *slog.Logger) *identit
 		signupTelemetry{},
 		logger,
 	)
+	handlers.SignUpTimeout = signUpTestTimeout
+	return handlers
 }
 
 // submit posts the form as the given profile, with everything that handles the request logging to logger.

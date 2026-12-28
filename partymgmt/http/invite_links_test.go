@@ -15,6 +15,7 @@ import (
 	"sync"
 	"testing"
 	"testing/fstest"
+	"time"
 
 	"github.com/exaring/otelpgx"
 	"github.com/jackc/pgx/v5/pgxpool"
@@ -97,9 +98,13 @@ func newFullApp(t *testing.T, schema string) *fullApp {
 	auth := &identityaccess.Authenticator{ProfileRepository: profileRepo}
 	sessionStore := identityaccesshttp.NewSessionStore(accessor, auth, logger)
 
+	iamHandlers := identityaccesshttp.NewHandlers(renderer, flash, sessionStore, baseData, profileSvc, nil, auth, app.telemetry, logger)
+	// Hashing with the race detector on a busy machine can take longer than the real limit.
+	iamHandlers.SignUpTimeout = time.Minute
+
 	routes := web.Routes(logger, fstest.MapFS{},
 		identityaccesshttp.NewAuthMiddlewares(logger, sessionStore, auth, renderer, profileSvc, flash),
-		identityaccesshttp.NewHandlers(renderer, flash, sessionStore, baseData, profileSvc, nil, auth, app.telemetry, logger),
+		iamHandlers,
 		partymgmthttp.NewHandlers(partymgmthttp.Config{
 			Renderer:             renderer,
 			Logger:               logger,
@@ -351,7 +356,8 @@ func TestInviteLink(t *testing.T) {
 			testhelpers.Assert(t, !strings.Contains(landing.body, "<title>Signup Club"), "expected no party name in link previews")
 			assertPrivate(t, landing)
 
-			testhelpers.Equals(t, "/login", visitor.signUp(t, "signup-visitor@example.com").location())
+			signedUp := visitor.signUp(t, "signup-visitor@example.com")
+			testhelpers.Assert(t, signedUp.location() == "/login", "expected a redirect to /login, got status %d and log %s", signedUp.status, app.log.String())
 			visitor.get(t, "/login")
 			testhelpers.Equals(t, "/login", visitor.logIn(t, "signup-visitor@example.com", "1Mistyped").location())
 			testhelpers.Equals(t, party.link, visitor.logIn(t, "signup-visitor@example.com", testPassword).location())

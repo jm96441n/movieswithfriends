@@ -11,10 +11,10 @@ import (
 	"github.com/jm96441n/movieswithfriends/identityaccess"
 )
 
-// signUpTimeout covers hashing the password as well as the database work. Hashing is deliberately slow, and slower still
-// when signups compete for the CPU. It is below the server's write timeout, so that a signup that does run out of time
-// still gets an error page.
-const signUpTimeout = 5 * time.Second
+// defaultSignUpTimeout covers hashing the password as well as the database work. Hashing is deliberately slow, and slower
+// still when signups compete for the CPU. It is below the server's write timeout, so that a signup that does run out of
+// time still gets an error page.
+const defaultSignUpTimeout = 5 * time.Second
 
 // SignUpShowHandler displays the signup form.
 func (h *Handlers) SignUpShowHandler(w http.ResponseWriter, r *http.Request) {
@@ -24,7 +24,7 @@ func (h *Handlers) SignUpShowHandler(w http.ResponseWriter, r *http.Request) {
 
 // SignUpHandler processes the signup form submission.
 func (h *Handlers) SignUpHandler(w http.ResponseWriter, r *http.Request) {
-	ctx, cancel := context.WithTimeout(r.Context(), signUpTimeout)
+	ctx, cancel := context.WithTimeout(r.Context(), h.SignUpTimeout)
 	r = r.WithContext(ctx)
 	logger := h.logger.With("handler", "SignUpHandler")
 

@@ -4,6 +4,7 @@ import (
 	"context"
 	"log/slog"
 	"net/http"
+	"time"
 
 	"github.com/jm96441n/movieswithfriends/identityaccess"
 	"github.com/jm96441n/movieswithfriends/identityaccess/services"
@@ -50,6 +51,9 @@ type Handlers struct {
 	authenticator            *identityaccess.Authenticator
 	telemetry                metrics.TelemetryProvider
 	logger                   *slog.Logger
+
+	// SignUpTimeout limits how long a signup may take. Only tests change it, before the first request.
+	SignUpTimeout time.Duration
 }
 
 // NewHandlers creates a new Handlers instance with the required dependencies.
@@ -74,5 +78,6 @@ func NewHandlers(
 		authenticator:            authenticator,
 		telemetry:                telemetry,
 		logger:                   logger,
+		SignUpTimeout:            defaultSignUpTimeout,
 	}
 }
