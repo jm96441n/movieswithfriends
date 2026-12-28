@@ -169,8 +169,8 @@ import (
 
 1. **Domain-Driven Design:** Keep domain logic in domain packages
    - HTTP handlers live in `<domain>/http/` subdirectories
-   - Each domain exposes routes through a `GetRoutes()` or `RegisterRoutes()` method
-   - Domains use Renderer interface to decouple from web package
+   - Each domain exposes routes through a `RegisterRoutes()` method
+   - Each domain declares a small `renderer` interface, which `web.Renderer` implements (see `web/RENDERING.md`)
 2. **Repository Pattern:** Data access abstraction in `store/` directories
 3. **Service Layer:** Business logic in `*Service` structs
 4. **No ORM:** Direct SQL with pgx driver for clarity and performance
@@ -208,7 +208,7 @@ infra/                      # Local-dev support (postgres init script, otel coll
 3. Create/update repository methods in `store/`
 4. Add service methods if needed
 5. Create HTTP handler in `<domain>/http/`
-6. Register route in domain's `GetRoutes()` or `RegisterRoutes()` method
+6. Register route in domain's `RegisterRoutes()` method
 7. Add template in `ui/html/`
 8. Write tests at each layer
 9. Add e2e test if user-facing

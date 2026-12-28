@@ -17,8 +17,7 @@ import (
 var ErrFailedToGetProfileIDFromSession = errors.New("failed to get profile id from session")
 
 // Handlers holds all HTTP handlers for the partymgmt domain.
-// It embeds web.Renderer for template rendering and flash messages,
-// and contains domain-specific services for business logic.
+// It holds references to domain-specific services and dependencies.
 type Handlers struct {
 	renderer             renderer
 	logger               *slog.Logger

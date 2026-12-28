@@ -19,9 +19,7 @@ import (
 	"github.com/jm96441n/movieswithfriends/ui"
 )
 
-// Renderer provides template rendering capabilities for HTTP handlers.
-// This interface allows domain handlers to render templates without
-// depending on the full Application struct.
+// Renderer writes pages, fragments and error responses for the HTTP handlers. See RENDERING.md.
 type Renderer struct {
 	templateCache map[string]*template.Template
 	sessionStore  *SessionAccessor
@@ -112,8 +110,8 @@ func (rr *Renderer) ServerError(w http.ResponseWriter, r *http.Request, err erro
 	http.Error(w, http.StatusText(http.StatusInternalServerError), http.StatusInternalServerError)
 }
 
-// ClientError sets an error flash message and returns the specified HTTP status code.
-// TODO: fix flash message and have it re-render the page that we're on
+// ClientError responds with the status and its standard text. The message is not used yet.
+// TODO: show the message to the user, on the page that they are on
 func (rr *Renderer) ClientError(w http.ResponseWriter, r *http.Request, status int, message string) {
 	http.Error(w, http.StatusText(status), status)
 }

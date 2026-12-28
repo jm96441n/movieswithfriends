@@ -412,7 +412,7 @@ func newServer(ctx context.Context, telemetry metrics.TelemetryProvider) (*http.
 	}
 	sessionStore := identityaccesshttp.NewSessionStore(sessionAccessor, auth, logger)
 
-	// Initialize domain-specific handlers first to pass to app config
+	// Initialize party management handlers
 	partyMgmtHandlers := partymgmthttp.NewHandlers(partymgmthttp.Config{
 		Logger:               logger,
 		Renderer:             renderer,
