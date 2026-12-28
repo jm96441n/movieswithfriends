@@ -306,7 +306,7 @@ func TestSignUpHandler_RejectedFormKeepsValues(t *testing.T) {
 	t.Parallel()
 
 	const (
-		accountExists = "An account exists with this email. Try logging in or resetting your password."
+		accountExists = "An account exists with this email. Try logging in."
 		inUse         = "This email address is already in use"
 		malformed     = "Enter a valid email address, like name@example.com"
 	)

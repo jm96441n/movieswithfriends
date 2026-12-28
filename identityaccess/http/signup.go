@@ -43,7 +43,7 @@ func (h *Handlers) SignUpHandler(w http.ResponseWriter, r *http.Request) {
 		var signupErr *identityaccess.SignupValidationError
 
 		if errors.Is(err, identityaccess.ErrAccountExists) {
-			h.flashMessager.SetErrorFlashMessage(w, r, "An account exists with this email. Try logging in or resetting your password.")
+			h.flashMessager.SetErrorFlashMessage(w, r, "An account exists with this email. Try logging in.")
 			signupErr = &identityaccess.SignupValidationError{EmailError: err}
 		} else if !errors.As(err, &signupErr) {
 			h.renderer.ServerError(w, r, fmt.Errorf("failed to sign up: %w", err))

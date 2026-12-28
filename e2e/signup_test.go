@@ -81,7 +81,7 @@ func testSignupFailsIfEmailIsInUse(ctx context.Context, testConn *pgxpool.Pool, 
 
 		locatorChecker := playwright.NewPlaywrightAssertions()
 
-		flashMsg := page.GetByText("An account exists with this email. Try logging in or resetting your password.")
+		flashMsg := page.GetByText("An account exists with this email. Try logging in.")
 		flashChecker := locatorChecker.Locator(flashMsg)
 		helpers.Ok(t, flashChecker.Not().ToBeEmpty(), "could not get flash message")
 
