@@ -133,6 +133,23 @@ func (f failingRoutes) RegisterRoutes() []web.Route {
 	}}}
 }
 
+func TestRenderer_ServerErrorLogLimitsValues(t *testing.T) {
+	t.Parallel()
+
+	var buf bytes.Buffer
+	renderer, err := web.NewRenderer(slog.New(slog.NewJSONHandler(&buf, nil)), nil, nil)
+	testhelpers.Ok(t, err, "failed to create renderer")
+
+	long := strings.Repeat("A", 1000)
+	rec := httptest.NewRecorder()
+	renderer.ServerError(rec, httptest.NewRequest(long, "http://example.com/%ff"+long, nil), errors.New("broken"))
+
+	testhelpers.Equals(t, http.StatusInternalServerError, rec.Code)
+	testhelpers.Equals(t, map[string]string{
+		"level": "ERROR", "msg": "broken", "method": long[:256], "path": "/?" + long[:254],
+	}, parseLogRecord(t, buf.Bytes()))
+}
+
 // TestRoutes_QueryIsNotRecorded wraps the routes in a second otelhttp handler like the app does.
 func TestRoutes_QueryIsNotRecorded(t *testing.T) {
 	t.Parallel()

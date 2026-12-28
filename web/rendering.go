@@ -109,7 +109,7 @@ func (rr *Renderer) ServerError(w http.ResponseWriter, r *http.Request, err erro
 	ctx, span, _ := metrics.SpanFromContext(r.Context(), "serverError")
 	defer span.End()
 
-	rr.logger.ErrorContext(ctx, err.Error(), slog.String("method", r.Method), slog.String("path", loggableValue(r.URL.Path)))
+	rr.logger.ErrorContext(ctx, err.Error(), slog.String("method", loggableValue(r.Method)), slog.String("path", loggableValue(r.URL.Path)))
 	http.Error(w, http.StatusText(http.StatusInternalServerError), http.StatusInternalServerError)
 }
 
