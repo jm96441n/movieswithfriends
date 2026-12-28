@@ -23,6 +23,11 @@ type Account struct {
 	SessionVersion int
 }
 
+// LogValue implements slog.LogValuer so that logging the account never exposes the password hash or email.
+func (a Account) LogValue() slog.Value {
+	return slog.GroupValue(slog.Int("accountID", a.ID))
+}
+
 type Profile struct {
 	ID        int
 	FirstName string
@@ -33,6 +38,15 @@ type Profile struct {
 
 	db          *store.ProfileRepository
 	invitations InvitationLinker
+}
+
+// LogValue implements slog.LogValuer so that logging the profile never exposes the name, or the email and password hash of
+// its account. Account.LogValue is not enough for that, because slog does not call LogValue on the fields of a struct.
+func (p Profile) LogValue() slog.Value {
+	return slog.GroupValue(
+		slog.Int("profileID", p.ID),
+		slog.Int("accountID", p.Account.ID),
+	)
 }
 
 type ProfileUpdateReq struct {

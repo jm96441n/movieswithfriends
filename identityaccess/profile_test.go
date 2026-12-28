@@ -2,17 +2,24 @@ package identityaccess_test
 
 import (
 	"bytes"
+	"encoding/base64"
+	"fmt"
 	"log/slog"
 	"strings"
 	"testing"
 
 	"github.com/jm96441n/movieswithfriends/identityaccess"
+	"github.com/jm96441n/movieswithfriends/identityaccess/store"
 )
 
-func TestProfileUpdateReq_LogValueOmitsPersonalData(t *testing.T) {
+func TestLogValueOmitsPersonalData(t *testing.T) {
 	t.Parallel()
 
-	req := identityaccess.ProfileUpdateReq{
+	const hash = "$2a$10$stored-hash"
+	account := identityaccess.Account{ID: 7, Email: "jane@example.com", Password: []byte(hash)}
+	profile := identityaccess.Profile{ID: 5, FirstName: "Jane", LastName: "Doe", Account: account}
+	signup := identityaccess.SignupReq{Email: "jane@example.com", Password: "signup-secret", FirstName: "Jane", LastName: "Doe"}
+	update := identityaccess.ProfileUpdateReq{
 		FirstName:               "Jane",
 		LastName:                "Doe",
 		Email:                   "jane@example.com",
@@ -20,30 +27,59 @@ func TestProfileUpdateReq_LogValueOmitsPersonalData(t *testing.T) {
 		NewPassword:             "new-secret",
 		NewPasswordConfirmation: "confirm-secret",
 	}
+	result := store.GetProfileResult{ID: 5, FirstName: "Jane", LastName: "Doe", AccountID: 7, AccountEmail: "jane@example.com", AccountPassword: []byte(hash)}
+	accountAttrs := store.AccountUpdateAttrs{ID: 7, Email: "jane@example.com", Password: []byte(hash)}
+	profileAttrs := store.ProfileUpdateAttrs{ID: 5, FirstName: "Jane", LastName: "Doe"}
+
+	secrets := []string{
+		"Jane", "Doe", "jane@example.com", "signup-secret", "current-secret", "new-secret", "confirm-secret",
+		// The forms in which the handlers write a []byte, depending on how deeply it is nested.
+		hash, base64.StdEncoding.EncodeToString([]byte(hash)), strings.Trim(fmt.Sprint([]byte(hash)), "[]"),
+	}
+
+	tests := map[string]struct {
+		byValue, byPointer, nilPointer any
+		want                           []string
+	}{
+		"account":              {account, &account, (*identityaccess.Account)(nil), []string{"accountID"}},
+		"profile":              {profile, &profile, (*identityaccess.Profile)(nil), []string{"profileID", "accountID"}},
+		"signup request":       {signup, &signup, (*identityaccess.SignupReq)(nil), []string{"[redacted]"}},
+		"update request":       {update, &update, (*identityaccess.ProfileUpdateReq)(nil), []string{"passwordChangeRequested"}},
+		"stored profile":       {result, &result, (*store.GetProfileResult)(nil), []string{"profileID", "accountID"}},
+		"account update attrs": {accountAttrs, &accountAttrs, (*store.AccountUpdateAttrs)(nil), []string{"accountID"}},
+		"profile update attrs": {profileAttrs, &profileAttrs, (*store.ProfileUpdateAttrs)(nil), []string{"profileID"}},
+	}
 
 	handlers := map[string]func(buf *bytes.Buffer) slog.Handler{
 		"json": func(buf *bytes.Buffer) slog.Handler { return slog.NewJSONHandler(buf, nil) },
 		"text": func(buf *bytes.Buffer) slog.Handler { return slog.NewTextHandler(buf, nil) },
 	}
 
-	for name, newHandler := range handlers {
-		t.Run(name, func(t *testing.T) {
-			t.Parallel()
+	for name, tc := range tests {
+		for handlerName, newHandler := range handlers {
+			t.Run(name+" "+handlerName, func(t *testing.T) {
+				t.Parallel()
 
-			var buf bytes.Buffer
-			logger := slog.New(newHandler(&buf))
-			logger.Info("by value", "req", req)
-			logger.Info("by pointer", "req", &req)
+				var buf bytes.Buffer
+				logger := slog.New(newHandler(&buf))
+				logger.Info("by value", "logged", tc.byValue)
+				logger.Info("by pointer", "logged", tc.byPointer)
 
-			out := buf.String()
-			for _, secret := range []string{req.FirstName, req.LastName, req.Email, req.CurrentPassword, req.NewPassword, req.NewPasswordConfirmation} {
-				if strings.Contains(out, secret) {
-					t.Errorf("log output contains %q: %s", secret, out)
+				out := buf.String()
+				for _, secret := range secrets {
+					if strings.Contains(out, secret) {
+						t.Errorf("log output contains %q: %s", secret, out)
+					}
 				}
-			}
-			if got := strings.Count(out, "passwordChangeRequested"); got != 2 {
-				t.Errorf("expected passwordChangeRequested in both log lines, found %d: %s", got, out)
-			}
-		})
+				for _, want := range tc.want {
+					if got := strings.Count(out, want); got != 2 {
+						t.Errorf("expected %s in both log lines, found %d: %s", want, got, out)
+					}
+				}
+
+				// This must not panic.
+				logger.Info("nil pointer", "logged", tc.nilPointer)
+			})
+		}
 	}
 }

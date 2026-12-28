@@ -38,6 +38,14 @@ type GetProfileResult struct {
 	SessionVersion  int
 }
 
+// LogValue implements slog.LogValuer so that logging the result never exposes the password hash, name or email.
+func (r GetProfileResult) LogValue() slog.Value {
+	return slog.GroupValue(
+		slog.Int("profileID", r.ID),
+		slog.Int("accountID", r.AccountID),
+	)
+}
+
 const getProfileByIDQuery = `
   select 
     profiles.id_profile,
@@ -253,10 +261,20 @@ type AccountUpdateAttrs struct {
 	Password []byte
 }
 
+// LogValue implements slog.LogValuer so that logging the attributes never exposes the password hash or email.
+func (a AccountUpdateAttrs) LogValue() slog.Value {
+	return slog.GroupValue(slog.Int("accountID", a.ID))
+}
+
 type ProfileUpdateAttrs struct {
 	ID        int
 	FirstName string
 	LastName  string
+}
+
+// LogValue implements slog.LogValuer so that logging the attributes never exposes the name.
+func (a ProfileUpdateAttrs) LogValue() slog.Value {
+	return slog.GroupValue(slog.Int("profileID", a.ID))
 }
 
 // UpdateProfile updates the account and profile and returns the account's session version, which increases when the

@@ -33,6 +33,11 @@ type SignupReq struct {
 	LastName  string `json:"lastName"`
 }
 
+// LogValue implements slog.LogValuer so that logging the request never exposes the password, name or email.
+func (s SignupReq) LogValue() slog.Value {
+	return slog.StringValue("[redacted]")
+}
+
 type SignupValidationError struct {
 	EmailError     error
 	PasswordError  error
