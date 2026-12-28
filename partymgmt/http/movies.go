@@ -104,8 +104,7 @@ func (h *Handlers) MoviesShowHandler(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 
-		logger.ErrorContext(ctx, "failed to retrieve movie from db", "error", err)
-		h.renderer.ServerError(w, r, err)
+		h.renderer.ServerError(w, r, fmt.Errorf("failed to retrieve movie %d from db: %w", id, err))
 		return
 	}
 

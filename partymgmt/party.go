@@ -183,7 +183,7 @@ func (s PartyService) RenameParty(ctx context.Context, idParty int, name string)
 		return ErrPartyNotFound
 	}
 	if err != nil {
-		return fmt.Errorf("failed to rename party: %w", err)
+		return fmt.Errorf("failed to rename party %d: %w", idParty, err)
 	}
 	return nil
 }
@@ -211,7 +211,7 @@ func (s PartyService) RequireMember(ctx context.Context, idWatcher, idParty int)
 
 	isMember, err := s.db.IsPartyMember(ctx, idWatcher, idParty)
 	if err != nil {
-		return fmt.Errorf("failed to check party membership: %w", err)
+		return fmt.Errorf("failed to check membership of watcher %d in party %d: %w", idWatcher, idParty, err)
 	}
 	if !isMember {
 		return ErrPartyNotFound
@@ -231,7 +231,7 @@ func (s PartyService) RequireOwner(ctx context.Context, idWatcher, idParty int) 
 
 	idOwner, _, err := s.db.GetPartyOwnerAndName(ctx, idParty)
 	if err != nil {
-		return fmt.Errorf("failed to get party owner: %w", err)
+		return fmt.Errorf("failed to get owner of party %d for watcher %d: %w", idParty, idWatcher, err)
 	}
 	if idOwner != idWatcher {
 		return ErrNotPartyOwner
@@ -249,20 +249,17 @@ func (s PartyService) GetPartyWithMovies(ctx context.Context, logger *slog.Logge
 		party.WatchedCount = watchedCount
 	})
 	if err != nil {
-		logger.ErrorContext(ctx, "failed to get party by id", slog.Any("error", err))
-		return Party{}, err
+		return Party{}, fmt.Errorf("failed to get party by id: %w", err)
 	}
 
 	err = party.GetPartyMembers(ctx)
 	if err != nil {
-		logger.ErrorContext(ctx, "failed to get party members", slog.Any("error", err))
-		return Party{}, err
+		return Party{}, fmt.Errorf("failed to get party members: %w", err)
 	}
 
-	moviesByStatus, err := party.GetMoviesByStatus(ctx, logger)
+	moviesByStatus, err := party.GetMoviesByStatus(ctx)
 	if err != nil {
-		logger.ErrorContext(ctx, "failed to get movies for party", slog.Any("error", err))
-		return Party{}, err
+		return Party{}, fmt.Errorf("failed to get movies for party: %w", err)
 	}
 
 	party.MoviesByStatus = moviesByStatus
@@ -303,8 +300,7 @@ func (p Party) AcceptInvite(ctx context.Context, logger *slog.Logger, watcherID 
 	err := p.db.RunInTransaction(ctx, func(ctx context.Context, db store.PartyRepository) error {
 		invited, err := db.DeleteInvite(ctx, watcherID, p.ID)
 		if err != nil {
-			logger.ErrorContext(ctx, "failed to delete invite", slog.Any("watcher_id", watcherID), slog.Any("party_id", p.ID))
-			return err
+			return fmt.Errorf("failed to delete invite: %w", err)
 		}
 
 		if !invited {
@@ -341,14 +337,13 @@ func (p Party) AcceptInvite(ctx context.Context, logger *slog.Logger, watcherID 
 
 // DeclineInvite removes the watcher's invitation to the party. It reports false when there was none, for example
 // because it was already declined.
-func (p Party) DeclineInvite(ctx context.Context, logger *slog.Logger, watcherID int) (bool, error) {
+func (p Party) DeclineInvite(ctx context.Context, watcherID int) (bool, error) {
 	ctx, span, _ := metrics.SpanFromContext(ctx, "Party.DeclineInvite")
 	defer span.End()
 
 	declined, err := p.db.DeleteInvite(ctx, watcherID, p.ID)
 	if err != nil {
-		logger.ErrorContext(ctx, "failed to delete invite", slog.Any("watcher_id", watcherID), slog.Any("party_id", p.ID))
-		return false, err
+		return false, fmt.Errorf("failed to delete invite: %w", err)
 	}
 
 	return declined, nil
@@ -360,7 +355,7 @@ func isWebURL(rawURL string) bool {
 	return err == nil && (u.Scheme == "http" || u.Scheme == "https") && u.Host != ""
 }
 
-func (p Party) GetMoviesByStatus(ctx context.Context, logger *slog.Logger) (MoviesByStatus, error) {
+func (p Party) GetMoviesByStatus(ctx context.Context) (MoviesByStatus, error) {
 	ctx, span, _ := metrics.SpanFromContext(ctx, "Party.GetMoviesByStatus")
 	defer span.End()
 
@@ -369,21 +364,19 @@ func (p Party) GetMoviesByStatus(ctx context.Context, logger *slog.Logger) (Movi
 		UnwatchedMovies: make([]PartyMovie, 0, 10),
 		SelectedMovie:   nil,
 	}
-	err := p.db.GetMoviesForParty(ctx, logger, p.ID, 0, func(status store.WatchStatusEnum, movieJSON []byte) error {
+	err := p.db.GetMoviesForParty(ctx, p.ID, 0, func(status store.WatchStatusEnum, movieJSON []byte) error {
 		switch status {
 		case store.WatchStatusUnwatched:
 			err := json.Unmarshal(movieJSON, &moviesByStatus.UnwatchedMovies)
 			if err != nil {
-				logger.ErrorContext(ctx, err.Error(), slog.String("marshalType", "unwatchedMovies"))
-				return err
+				return fmt.Errorf("failed to unmarshal unwatchedMovies: %w", err)
 			}
 		case store.WatchStatusSelected:
 			// this will always be 1 movie, but we have an array from the agg so we'll just always take the first one
 			selectedMovies := []*PartyMovie{}
 			err := json.Unmarshal(movieJSON, &selectedMovies)
 			if err != nil {
-				logger.ErrorContext(ctx, err.Error(), slog.String("marshalType", "selectedMovie"))
-				return err
+				return fmt.Errorf("failed to unmarshal selectedMovie: %w", err)
 			}
 			if len(selectedMovies) > 0 {
 				moviesByStatus.SelectedMovie = selectedMovies[0]
@@ -394,8 +387,7 @@ func (p Party) GetMoviesByStatus(ctx context.Context, logger *slog.Logger) (Movi
 		case store.WatchStatusWatched:
 			err := json.Unmarshal(movieJSON, &moviesByStatus.WatchedMovies)
 			if err != nil {
-				logger.ErrorContext(ctx, err.Error(), slog.String("marshalType", "watchedMovies"))
-				return err
+				return fmt.Errorf("failed to unmarshal watchedMovies: %w", err)
 			}
 		}
 		return nil

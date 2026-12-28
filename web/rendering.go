@@ -81,7 +81,6 @@ func (rr *Renderer) RenderPartial(w http.ResponseWriter, r *http.Request, status
 	defer span.End()
 
 	if !ok {
-		rr.logger.ErrorContext(ctx, "template does not exist for page", slog.Any("page", page))
 		rr.ServerError(w, r, fmt.Errorf("template does not exist for page %q", page))
 		return
 	}

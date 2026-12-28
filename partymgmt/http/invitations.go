@@ -82,8 +82,7 @@ func (h *Handlers) AcceptInviteHandler(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if err != nil {
-		logger.ErrorContext(ctx, "failed to add member to party", slog.Any("error", err))
-		h.renderer.ServerError(w, r, err)
+		h.renderer.ServerError(w, r, fmt.Errorf("failed to add member %d to party %d: %w", watcher.ID, partyID, err))
 		return
 	}
 
@@ -95,8 +94,7 @@ func (h *Handlers) AcceptInviteHandler(w http.ResponseWriter, r *http.Request) {
 
 	parties, invites, err := watcher.GetPartiesAndInvitedParties(ctx, h.partyService)
 	if err != nil {
-		logger.ErrorContext(ctx, "failed to get parties and invites", slog.Any("error", err))
-		h.renderer.ServerError(w, r, err)
+		h.renderer.ServerError(w, r, fmt.Errorf("failed to get parties and invites of watcher %d: %w", watcher.ID, err))
 		return
 	}
 
@@ -132,10 +130,9 @@ func (h *Handlers) DeclineInviteHandler(w http.ResponseWriter, r *http.Request) 
 
 	party := h.partyService.NewParty(ctx, partyID, "", 0, 0, 0)
 
-	declined, err := party.DeclineInvite(ctx, logger, watcher.ID)
+	declined, err := party.DeclineInvite(ctx, watcher.ID)
 	if err != nil {
-		logger.ErrorContext(ctx, "failed to decline invite", slog.Any("error", err))
-		h.renderer.ServerError(w, r, err)
+		h.renderer.ServerError(w, r, fmt.Errorf("failed to decline invite of watcher %d to party %d: %w", watcher.ID, partyID, err))
 		return
 	}
 
@@ -147,8 +144,7 @@ func (h *Handlers) DeclineInviteHandler(w http.ResponseWriter, r *http.Request) 
 
 	parties, invites, err := watcher.GetPartiesAndInvitedParties(ctx, h.partyService)
 	if err != nil {
-		logger.ErrorContext(ctx, "failed to get parties and invites", slog.Any("error", err))
-		h.renderer.ServerError(w, r, err)
+		h.renderer.ServerError(w, r, fmt.Errorf("failed to get parties and invites of watcher %d: %w", watcher.ID, err))
 		return
 	}
 

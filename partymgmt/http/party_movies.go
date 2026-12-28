@@ -2,6 +2,7 @@ package http
 
 import (
 	"errors"
+	"fmt"
 	"log/slog"
 	"net/http"
 
@@ -104,8 +105,7 @@ func (h *Handlers) GetAddMovieToPartyModal(w http.ResponseWriter, r *http.Reques
 
 	parties, err := watcher.GetPartiesToAddMovie(ctx, logger, mgmtID)
 	if err != nil {
-		logger.ErrorContext(ctx, "failed to get parties to add movie", slog.Any("error", err))
-		h.renderer.ServerError(w, r, err)
+		h.renderer.ServerError(w, r, fmt.Errorf("failed to get parties of watcher %d to add movie: %w", watcher.ID, err))
 		return
 	}
 

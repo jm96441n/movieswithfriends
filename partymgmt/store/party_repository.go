@@ -3,7 +3,7 @@ package store
 import (
 	"context"
 	"errors"
-	"log/slog"
+	"fmt"
 	"time"
 
 	"github.com/jackc/pgx/v5"
@@ -441,7 +441,7 @@ GROUP BY watch_status;
 `
 
 // GetMoviesForParty returns a paginated list of movies for a party grouped by watchStatus
-func (p PartyRepository) GetMoviesForParty(ctx context.Context, logger *slog.Logger, idParty, offset int, assignFn func(WatchStatusEnum, []byte) error) error {
+func (p PartyRepository) GetMoviesForParty(ctx context.Context, idParty, offset int, assignFn func(WatchStatusEnum, []byte) error) error {
 	ctx, span, _ := metrics.SpanFromContext(ctx, "PartyRepository.GetMoviesForParty")
 	defer span.End()
 	rows, err := p.db.Query(ctx, getMoviesForPartyQuery, idParty)
@@ -457,8 +457,7 @@ func (p PartyRepository) GetMoviesForParty(ctx context.Context, logger *slog.Log
 		)
 		err := rows.Scan(&status, &movieJSON)
 		if err != nil {
-			logger.ErrorContext(ctx, err.Error(), "query", getMoviesForPartyQuery)
-			return err
+			return fmt.Errorf("failed to scan movies of party: %w", err)
 		}
 
 		err = assignFn(status, movieJSON)
@@ -469,8 +468,7 @@ func (p PartyRepository) GetMoviesForParty(ctx context.Context, logger *slog.Log
 	}
 
 	if err := rows.Err(); err != nil {
-		logger.ErrorContext(ctx, err.Error(), "query", getMoviesForPartyQuery)
-		return err
+		return fmt.Errorf("failed to read movies of party: %w", err)
 	}
 
 	return nil

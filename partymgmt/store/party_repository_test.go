@@ -5,7 +5,6 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
-	"log/slog"
 	"sync"
 	"sync/atomic"
 	"testing"
@@ -564,7 +563,7 @@ func TestGetMoviesForParty_Details(t *testing.T) {
 		Genres      []string `json:"genres"`
 	}
 	got := map[int]details{}
-	err = repo.GetMoviesForParty(ctx, slog.New(slog.DiscardHandler), idParty, 0, func(_ store.WatchStatusEnum, movieJSON []byte) error {
+	err = repo.GetMoviesForParty(ctx, idParty, 0, func(_ store.WatchStatusEnum, movieJSON []byte) error {
 		var movies []details
 		err := json.Unmarshal(movieJSON, &movies)
 		for _, m := range movies {

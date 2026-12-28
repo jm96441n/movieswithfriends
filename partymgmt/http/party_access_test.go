@@ -481,6 +481,7 @@ func newPartyAppWithTMDB(t *testing.T, conn *pgxpool.Pool, tmdb http.HandlerFunc
 				WatcherService:       partymgmt.NewWatcherService(store.NewWatcherRepository(conn)),
 				InvitationsService:   partymgmt.NewInvitationsService(store.NewInvitationsRepository(conn)),
 				PartiesRepository:    partyRepo,
+				Telemetry:            &countingTelemetry{},
 			})
 			return web.Routes(logger, fstest.MapFS{}, passthroughMiddlewares{}, handlers)
 		},

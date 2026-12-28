@@ -82,8 +82,7 @@ func (a *AuthMiddlewares) AuthenticateMiddleware() func(http.HandlerFunc) http.H
 
 			current, err := a.auth.IsSessionCurrent(req.Context(), id, sessionVersion, sessionID)
 			if err != nil {
-				logger.ErrorContext(ctx, "error checking whether the session is current", slog.Any("error", err))
-				a.renderer.ServerError(w, req, err)
+				a.renderer.ServerError(w, req, fmt.Errorf("failed to check whether the session of account %d is current: %w", id, err))
 				return
 			}
 

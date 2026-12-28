@@ -21,13 +21,9 @@ func (h *Handlers) NewPartyHandler(w http.ResponseWriter, r *http.Request) {
 
 // editParty handles the party settings page.
 func (h *Handlers) editParty(w http.ResponseWriter, r *http.Request, req partyRequest) {
-	ctx := r.Context()
-	logger := h.logger.With("handler", "editParty")
-
-	party, err := h.partiesRepository.GetPartyByID(ctx, req.idParty())
+	party, err := h.partiesRepository.GetPartyByID(r.Context(), req.idParty())
 	if err != nil {
-		logger.ErrorContext(ctx, "failed to get party by ID", slog.Any("error", err))
-		h.renderer.ServerError(w, r, err)
+		h.renderer.ServerError(w, r, fmt.Errorf("failed to get party %d: %w", req.idParty(), err))
 		return
 	}
 
@@ -36,12 +32,10 @@ func (h *Handlers) editParty(w http.ResponseWriter, r *http.Request, req partyRe
 
 // updateParty handles the form on the party settings page.
 func (h *Handlers) updateParty(w http.ResponseWriter, r *http.Request, req partyRequest) {
-	ctx := r.Context()
-	logger := h.logger.With("handler", "updateParty")
 	id := req.idParty()
 	name := r.FormValue("partyName")
 
-	err := h.partyService.RenameParty(ctx, id, name)
+	err := h.partyService.RenameParty(r.Context(), id, name)
 	switch {
 	case errors.Is(err, partymgmt.ErrPartyNameRequired), errors.Is(err, partymgmt.ErrPartyNameTooLong):
 		templateData := h.newPartyEditTemplateData(r, w, id, name)
@@ -52,7 +46,6 @@ func (h *Handlers) updateParty(w http.ResponseWriter, r *http.Request, req party
 		h.renderNotFound(w, r)
 		return
 	case err != nil:
-		logger.ErrorContext(ctx, "failed to rename party", slog.Any("error", err))
 		h.renderer.ServerError(w, r, err)
 		return
 	}
@@ -100,8 +93,7 @@ func (h *Handlers) showParty(w http.ResponseWriter, r *http.Request, req partyRe
 
 	party, err := h.partyService.GetPartyWithMovies(ctx, logger, id)
 	if err != nil {
-		logger.ErrorContext(ctx, "failed to get party by ID", slog.Any("error", err))
-		h.renderer.ServerError(w, r, err)
+		h.renderer.ServerError(w, r, fmt.Errorf("failed to get party %d: %w", id, err))
 		return
 	}
 
@@ -115,8 +107,7 @@ func (h *Handlers) showParty(w http.ResponseWriter, r *http.Request, req partyRe
 	if currentWatcherIsOwner {
 		invites, err := h.invitationsService.GetInvitationsForParty(ctx, id)
 		if err != nil {
-			logger.ErrorContext(ctx, "failed to get invitations", slog.Any("error", err))
-			h.renderer.ServerError(w, r, err)
+			h.renderer.ServerError(w, r, fmt.Errorf("failed to get invitations for party %d: %w", id, err))
 			return
 		}
 		modalData.PendingInvites = invites
@@ -125,8 +116,7 @@ func (h *Handlers) showParty(w http.ResponseWriter, r *http.Request, req partyRe
 		inviteLink.PartyID = id
 		inviteLink.Token, err = h.partyService.GetInviteToken(ctx, id)
 		if err != nil {
-			logger.ErrorContext(ctx, "failed to get invite link", slog.Any("error", err))
-			h.renderer.ServerError(w, r, err)
+			h.renderer.ServerError(w, r, fmt.Errorf("failed to get invite link of party %d: %w", id, err))
 			return
 		}
 	}
@@ -154,8 +144,7 @@ func (h *Handlers) PartiesIndexHandler(w http.ResponseWriter, r *http.Request) {
 	// TODO: paginate both of these
 	parties, invites, err := watcher.GetPartiesAndInvitedParties(ctx, h.partyService)
 	if err != nil {
-		logger.ErrorContext(ctx, "failed to get parties and invites", slog.Any("error", err))
-		h.renderer.ServerError(w, r, err)
+		h.renderer.ServerError(w, r, fmt.Errorf("failed to get parties and invites of watcher %d: %w", watcher.ID, err))
 		return
 	}
 
@@ -203,8 +192,7 @@ func (h *Handlers) selectMovieForParty(w http.ResponseWriter, r *http.Request, p
 		return
 	}
 	if err != nil {
-		logger.ErrorContext(ctx, "failed to select movie for party", slog.Any("error", err))
-		h.renderer.ServerError(w, r, err)
+		h.renderer.ServerError(w, r, fmt.Errorf("failed to select movie for party %d: %w", party.idParty(), err))
 		return
 	}
 

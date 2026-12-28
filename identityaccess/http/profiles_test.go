@@ -1291,7 +1291,7 @@ func TestProfileHandlers_LogFailuresOnce(t *testing.T) {
 	}
 }
 
-func TestAuthenticateMiddleware_LogsProfileFailureOnce(t *testing.T) {
+func TestAuthenticateMiddleware_LogsFailuresOnce(t *testing.T) {
 	t.Parallel()
 
 	env := newProfileEditEnv(t, "identityaccess_http_middleware_failure_logs_schema")
@@ -1307,6 +1307,8 @@ func TestAuthenticateMiddleware_LogsProfileFailureOnce(t *testing.T) {
 	}
 
 	tests := map[string]struct {
+		// sessionPool defaults to a working one.
+		sessionPool *pgxpool.Pool
 		profilePool *pgxpool.Pool
 		cookieStore *sessions.CookieStore
 		profileID   int
@@ -1315,6 +1317,10 @@ func TestAuthenticateMiddleware_LogsProfileFailureOnce(t *testing.T) {
 		// wantRecords has the parts of each expected record.
 		wantRecords [][]string
 	}{
+		"session check fails": {
+			sessionPool: newClosedPool(t), profilePool: env.connPool, cookieStore: env.cookieStore, profileID: profile.ID,
+			wantRecords: [][]string{{fmt.Sprintf(`"level":"ERROR","msg":"failed to check whether the session of account %d is current: `, profile.Account.ID), `"path":"/some/path"`}},
+		},
 		// The session check succeeds, but the query for the profile fails.
 		"database failure": {
 			profilePool: newClosedPool(t), cookieStore: env.cookieStore, profileID: profile.ID,
@@ -1342,7 +1348,7 @@ func TestAuthenticateMiddleware_LogsProfileFailureOnce(t *testing.T) {
 
 			middleware := identityaccesshttp.NewAuthMiddlewares(
 				logger, sessionStore,
-				&identityaccess.Authenticator{ProfileRepository: store.NewProfileRepository(env.connPool)},
+				&identityaccess.Authenticator{ProfileRepository: store.NewProfileRepository(cmp.Or(tc.sessionPool, env.connPool))},
 				renderer,
 				identityaccess.NewProfileService(store.NewProfileRepository(tc.profilePool), nil),
 				nil,

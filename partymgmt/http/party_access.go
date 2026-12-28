@@ -110,8 +110,7 @@ func (h *Handlers) denyPartyAccess(ctx context.Context, logger *slog.Logger, w h
 		logger.WarnContext(ctx, "rejected request for a party", slog.Any("error", err))
 		h.renderer.ClientError(w, r, http.StatusForbidden, "only the owner can do this")
 	default:
-		logger.ErrorContext(ctx, "failed to check access to party", slog.Any("error", err))
-		h.renderer.ServerError(w, r, err)
+		h.renderer.ServerError(w, r, fmt.Errorf("failed to check access to party: %w", err))
 	}
 }
 

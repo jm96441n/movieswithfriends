@@ -2,7 +2,6 @@ package http
 
 import (
 	"fmt"
-	"log/slog"
 	"net/http"
 	"time"
 
@@ -35,15 +34,13 @@ func (h *Handlers) GetNotificationsHandler(w http.ResponseWriter, r *http.Reques
 
 	notifications, err := h.notificationsService.GetRecentNotifications(ctx, watcher.ID, recentNotificationsLimit)
 	if err != nil {
-		logger.ErrorContext(ctx, "failed to get notifications", slog.Any("error", err))
-		h.renderer.ServerError(w, r, err)
+		h.renderer.ServerError(w, r, fmt.Errorf("failed to get notifications of watcher %d: %w", watcher.ID, err))
 		return
 	}
 
 	err = h.notificationsService.MarkAllRead(ctx, watcher.ID)
 	if err != nil {
-		logger.ErrorContext(ctx, "failed to mark notifications read", slog.Any("error", err))
-		h.renderer.ServerError(w, r, err)
+		h.renderer.ServerError(w, r, fmt.Errorf("failed to mark notifications of watcher %d read: %w", watcher.ID, err))
 		return
 	}
 
@@ -75,8 +72,7 @@ func (h *Handlers) GetUnreadNotificationCountHandler(w http.ResponseWriter, r *h
 
 	count, err := h.notificationsService.GetUnreadCount(ctx, watcher.ID)
 	if err != nil {
-		logger.ErrorContext(ctx, "failed to get unread notification count", slog.Any("error", err))
-		h.renderer.ServerError(w, r, err)
+		h.renderer.ServerError(w, r, fmt.Errorf("failed to get unread notification count of watcher %d: %w", watcher.ID, err))
 		return
 	}
 
