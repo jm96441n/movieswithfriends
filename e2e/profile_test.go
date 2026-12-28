@@ -387,6 +387,7 @@ func testProfileEditErrors(ctx context.Context, testConn *pgxpool.Pool, page pla
 			{map[string]string{"currentPassword": "anotherpassword"}, "email", "This email address is already in use"},
 			{map[string]string{"email": "buddy@santa.com", "currentPassword": "anotherpassword", "newPassword": "weakpassword", "confirmPassword": "weakpassword"}, "newPassword", "Password does not meet the requirements below"},
 			{map[string]string{"currentPassword": "anotherpassword", "newPassword": "1NewPassword", "confirmPassword": "other"}, "confirmPassword", "Passwords do not match"},
+			{map[string]string{"email": "taken@santa.com", "currentPassword": "anotherpassword", "newPassword": "1NewPassword", "confirmPassword": "1NewPassword"}, "email", "This email address is already in use"},
 			{map[string]string{"email": strings.Repeat("a", 100) + "@santa.com", "currentPassword": "anotherpassword"}, "email", "Email must be 100 characters or fewer"},
 			{map[string]string{"email": "foo", "currentPassword": "anotherpassword"}, "email", "Enter a valid email address, like name@example.com"},
 		}
@@ -400,6 +401,11 @@ func testProfileEditErrors(ctx context.Context, testConn *pgxpool.Pool, page pla
 			helpers.Ok(t, pageAssertions.Locator(page.Locator(".is-invalid")).ToHaveId(step.invalidField), "expected only %s to be marked", step.invalidField)
 			helpers.Ok(t, pageAssertions.Locator(page.Locator("input[type=password].is-valid")).ToHaveCount(0), "expected no cleared password to be marked valid")
 			helpers.Ok(t, pageAssertions.Locator(page.Locator("#firstName")).ToHaveValue("Bud"), "expected the other edits to be kept")
+			wantHints := 0
+			if step.fields["newPassword"] != "" && step.invalidField != "newPassword" {
+				wantHints = 1
+			}
+			helpers.Ok(t, pageAssertions.Locator(page.Locator("#newPasswordCleared:visible")).ToHaveCount(wantHints), "expected a hint only when a new password without an error was cleared")
 			if email, ok := step.fields["email"]; ok {
 				helpers.Ok(t, pageAssertions.Locator(page.Locator("#email")).ToHaveValue(email), "expected the email to be kept")
 			}

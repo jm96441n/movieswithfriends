@@ -87,6 +87,7 @@ func (h *Handlers) ProfileEditHandler(w http.ResponseWriter, r *http.Request) {
 
 		templateData := h.NewProfilesTemplateData(r, w, "/profile")
 		templateData.SetProfile(&submitted)
+		templateData.NewPasswordCleared = req.NewPassword != ""
 
 		// Update has already logged unexpected errors, so only the status is chosen here.
 		status := http.StatusInternalServerError
@@ -109,6 +110,7 @@ func (h *Handlers) ProfileEditHandler(w http.ResponseWriter, r *http.Request) {
 
 			if editErr.NewPasswordError != nil {
 				templateData.HasNewPasswordError = new(true)
+				templateData.NewPasswordCleared = false
 			}
 
 			if editErr.NewPasswordMatchError != nil {

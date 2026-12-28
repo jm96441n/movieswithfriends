@@ -48,6 +48,9 @@ type ProfilesTemplateData struct {
 	EmailInUse             bool
 	EmailMalformed         bool
 	CurrentPasswordMissing bool
+	// NewPasswordCleared is set when a rejected form had a new password without an error of its own. The field is empty
+	// again, and saving it like that would leave the password unchanged.
+	NewPasswordCleared bool
 	lengthErrors
 	web.BaseTemplateData
 }

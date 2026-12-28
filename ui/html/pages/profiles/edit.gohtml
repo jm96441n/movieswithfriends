@@ -108,13 +108,22 @@
                   type="password"
                   class="form-control {{ isInvalidClass .HasNewPasswordError }}"
                   id="newPassword"
-                  {{ fieldAria .HasNewPasswordError "newPasswordFeedback" "passwordRules" }}
+                  {{ if .NewPasswordCleared }}
+                    {{ fieldAria .HasNewPasswordError "newPasswordFeedback" "newPasswordCleared" "passwordRules" }}
+                  {{ else }}
+                    {{ fieldAria .HasNewPasswordError "newPasswordFeedback" "passwordRules" }}
+                  {{ end }}
                   name="newPassword"
                   autocomplete="new-password"
                 />
                 <div id="newPasswordFeedback" class="invalid-feedback">
                   Password does not meet the requirements below
                 </div>
+                {{ if .NewPasswordCleared }}
+                  <div id="newPasswordCleared" class="form-text fw-bold">
+                    Your password was not changed. To change it, enter the new password again.
+                  </div>
+                {{ end }}
                 {{ template "password-rules" . }}
               </div>
 

@@ -394,6 +394,8 @@ func TestProfileEditHandler_FieldErrors(t *testing.T) {
 		form url.Values
 		// want has the message of every field that is marked invalid.
 		want map[string]string
+		// wantCleared is whether the page says that the new password has to be entered again.
+		wantCleared bool
 	}{
 		"email change without current password": {
 			form: url.Values{"email": {"other@example.com"}},
@@ -401,14 +403,22 @@ func TestProfileEditHandler_FieldErrors(t *testing.T) {
 		},
 		"password change without current password": {
 			form: url.Values{"newPassword": {newPassword}, "confirmPassword": {newPassword}},
-			want: map[string]string{"currentPassword": required},
+			want: map[string]string{"currentPassword": required}, wantCleared: true,
 		},
 		"wrong current password": {
 			form: url.Values{"email": {"other@example.com"}, "currentPassword": {"wrong-secret"}},
 			want: map[string]string{"currentPassword": incorrect},
 		},
+		"wrong current password with a new password": {
+			form: url.Values{"newPassword": {newPassword}, "confirmPassword": {newPassword}, "currentPassword": {"wrong-secret"}},
+			want: map[string]string{"currentPassword": incorrect}, wantCleared: true,
+		},
 		"mismatched confirmation": {
 			form: url.Values{"newPassword": {newPassword}, "confirmPassword": {"other"}, "currentPassword": {profileEditPassword}},
+			want: map[string]string{"confirmPassword": mismatch}, wantCleared: true,
+		},
+		"confirmation without a new password": {
+			form: url.Values{"confirmPassword": {newPassword}, "currentPassword": {profileEditPassword}},
 			want: map[string]string{"confirmPassword": mismatch},
 		},
 		"weak new password": {
@@ -431,7 +441,7 @@ func TestProfileEditHandler_FieldErrors(t *testing.T) {
 			form: url.Values{
 				"email": {"taken@example.com"}, "newPassword": {newPassword}, "confirmPassword": {newPassword}, "currentPassword": {profileEditPassword},
 			},
-			want: map[string]string{"email": inUse},
+			want: map[string]string{"email": inUse}, wantCleared: true,
 		},
 		"every password error at once": {
 			form: url.Values{"newPassword": {weakPassword}, "confirmPassword": {"other"}},
@@ -469,6 +479,9 @@ func TestProfileEditHandler_FieldErrors(t *testing.T) {
 				}
 
 				wantDescribedBy := help[field]
+				if field == "newPassword" && tc.wantCleared {
+					wantDescribedBy = "newPasswordCleared " + wantDescribedBy
+				}
 				if invalid {
 					wantDescribedBy = strings.TrimSpace(field + "Feedback " + help[field])
 					if got := elementText(t, body, field+"Feedback"); got != wantMessage {
@@ -479,6 +492,10 @@ func TestProfileEditHandler_FieldErrors(t *testing.T) {
 			}
 			for _, field := range []string{"firstName", "lastName", "email"} {
 				testhelpers.Equals(t, form.Get(field), inputs[field]["value"])
+			}
+			assertNewPasswordCleared(t, body, tc.wantCleared)
+			for _, field := range []string{"newPassword", "confirmPassword", "currentPassword"} {
+				testhelpers.Equals(t, "", inputs[field]["value"])
 			}
 
 			got, err := env.profileSvc.GetProfileByID(context.Background(), profile.ID)
@@ -541,6 +558,17 @@ func TestProfileEditHandler_PendingInvitations(t *testing.T) {
 	testhelpers.Equals(t, 1, countAll(ctx, t, env.connPool, "invitations"))
 }
 
+// assertNewPasswordCleared checks whether the page says that the new password has to be entered again.
+func assertNewPasswordCleared(t *testing.T, body string, want bool) {
+	t.Helper()
+
+	if !want {
+		testhelpers.Assert(t, !strings.Contains(body, "newPasswordCleared"), "expected no hint to enter the new password again")
+		return
+	}
+	testhelpers.Equals(t, "Your password was not changed. To change it, enter the new password again.", elementText(t, body, "newPasswordCleared"))
+}
+
 // elementText returns the text of the div with the given ID, which must not contain other elements.
 func elementText(t *testing.T, body, id string) string {
 	t.Helper()
@@ -587,6 +615,7 @@ func TestPasswordRulesAreShownBeforeSubmitting(t *testing.T) {
 			testhelpers.Equals(t, 1, strings.Count(body, `<div id="passwordRules" class="form-text">`))
 			testhelpers.Equals(t, 1, strings.Count(body, "At least 8 characters"))
 			testhelpers.Equals(t, 1, strings.Count(body, "At most 72 characters"))
+			assertNewPasswordCleared(t, body, false)
 			for field, input := range parseInputs(body) {
 				testhelpers.Equals(t, "", input["aria-invalid"])
 				if field == tc.field {
@@ -618,6 +647,8 @@ func TestProfileEditHandler_UpdateErrorStatus(t *testing.T) {
 		wantDebugLog   string
 		// wantInvalid is the only password field that is marked invalid.
 		wantInvalid string
+		// wantCleared is whether the page says that the new password has to be entered again.
+		wantCleared bool
 	}{
 		"malformed stored password": {
 			storedPassword: "not-a-bcrypt-hash",
@@ -628,6 +659,12 @@ func TestProfileEditHandler_UpdateErrorStatus(t *testing.T) {
 			form:          url.Values{"firstName": {"Rejected"}},
 			wantStatus:    http.StatusInternalServerError,
 			wantErrorLogs: 1,
+		},
+		"database failure with a new password": {
+			form:          url.Values{"firstName": {"Rejected"}, "newPassword": {"1NewPassword"}, "confirmPassword": {"1NewPassword"}},
+			wantStatus:    http.StatusInternalServerError,
+			wantErrorLogs: 1,
+			wantCleared:   true,
 		},
 		"wrong current password": {
 			form:        url.Values{"currentPassword": {"wrong-secret"}},
@@ -701,6 +738,8 @@ func TestProfileEditHandler_UpdateErrorStatus(t *testing.T) {
 					t.Errorf("expected %s invalid marker to be %t, got %t", field, want, got)
 				}
 			}
+
+			assertNewPasswordCleared(t, body, tc.wantCleared)
 
 			errorLogs := 0
 			for line := range strings.Lines(buf.String()) {
