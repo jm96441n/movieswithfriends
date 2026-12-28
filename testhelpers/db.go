@@ -19,10 +19,9 @@ import (
 	"github.com/testcontainers/testcontainers-go/wait"
 )
 
-var (
-	containerOnce   = &sync.Once{}
-	testContainerDB *postgres.PostgresContainer
-)
+// getDBContainer starts the container that all tests of a package share. It keeps a start error as well, so that every test
+// can report it without trying the slow start again.
+var getDBContainer = sync.OnceValues(startDBContainer)
 
 // Postgres cuts longer identifiers short, which could make two schema names the same.
 const maxIdentifierBytes = 63
@@ -37,9 +36,12 @@ func SetupConnPool(ctx context.Context, t *testing.T, schemaName string) *pgxpoo
 		t.Fatalf("schema name %s is longer than %d bytes", schemaName, maxIdentifierBytes)
 	}
 
-	setupDBContainer(ctx, t)
+	container, err := getDBContainer()
+	if err != nil {
+		t.Fatalf("failed to set up db container: %v", err)
+	}
 
-	err := execInTestDB(ctx, "CREATE SCHEMA "+schemaName)
+	err = execInTestDB(ctx, container, "CREATE SCHEMA "+schemaName)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -47,10 +49,10 @@ func SetupConnPool(ctx context.Context, t *testing.T, schemaName string) *pgxpoo
 		// The test's own context is already canceled during cleanup.
 		dropCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 30*time.Second)
 		defer cancel()
-		Ok(t, execInTestDB(dropCtx, "DROP SCHEMA "+schemaName+" CASCADE"), "failed to drop schema %s", schemaName)
+		Ok(t, execInTestDB(dropCtx, container, "DROP SCHEMA "+schemaName+" CASCADE"), "failed to drop schema %s", schemaName)
 	})
 
-	connString, err := testContainerDB.ConnectionString(ctx, "sslmode=disable", fmt.Sprintf("search_path=%s", schemaName))
+	connString, err := container.ConnectionString(ctx, "sslmode=disable", fmt.Sprintf("search_path=%s", schemaName))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -71,8 +73,8 @@ func SetupConnPool(ctx context.Context, t *testing.T, schemaName string) *pgxpoo
 }
 
 // execInTestDB runs the statement on its own connection, which is not tied to the schema of a test.
-func execInTestDB(ctx context.Context, statement string) (err error) {
-	connString, err := testContainerDB.ConnectionString(ctx, "sslmode=disable")
+func execInTestDB(ctx context.Context, container *postgres.PostgresContainer, statement string) (err error) {
+	connString, err := container.ConnectionString(ctx, "sslmode=disable")
 	if err != nil {
 		return err
 	}
@@ -89,22 +91,28 @@ func execInTestDB(ctx context.Context, statement string) (err error) {
 	return err
 }
 
-func setupDBContainer(ctx context.Context, t *testing.T) {
-	var err error
-	containerOnce.Do(func() {
-		testContainerDB, err = postgres.Run(
-			ctx,
-			"postgres:bullseye",
-			postgres.WithDatabase("movieswithfriends"),
-			postgres.WithUsername("postgres"),
-			postgres.WithPassword("postgres"),
-			postgres.WithSQLDriver("pgx"),
-			testcontainers.WithWaitStrategy(
-				wait.ForLog("database system is ready to accept connections").
-					WithOccurrence(2).WithStartupTimeout(10*time.Second)),
-		)
-		Ok(t, err, "failed to setup db container")
-	})
+// startDBContainer does not take the context of a test, because the end of that test must not stop the start for the others.
+func startDBContainer() (*postgres.PostgresContainer, error) {
+	// Long enough to pull the image.
+	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Minute)
+	defer cancel()
+
+	container, err := postgres.Run(
+		ctx,
+		"postgres:bullseye",
+		postgres.WithDatabase("movieswithfriends"),
+		postgres.WithUsername("postgres"),
+		postgres.WithPassword("postgres"),
+		postgres.WithSQLDriver("pgx"),
+		testcontainers.WithWaitStrategy(
+			wait.ForLog("database system is ready to accept connections").
+				WithOccurrence(2).WithStartupTimeout(10*time.Second)),
+	)
+	if err != nil {
+		// A container that started but did not become ready is returned with the error.
+		return nil, errors.Join(err, testcontainers.TerminateContainer(container))
+	}
+	return container, nil
 }
 
 // runMigrations uses a goose provider because goose's package-level functions share global state, which parallel tests
