@@ -95,6 +95,8 @@ func TestNotificationMenu(t *testing.T) {
 		"testNoAnswer":                testNotificationsNoAnswer(ctx, connPool, page, url),
 		"testAfterBrowserBack":        testNotificationsAfterBrowserBack(ctx, connPool, page, url),
 		"testLongListScrollsWithKeys": testNotificationsScrollWithKeys(ctx, connPool, page, url),
+		"testTopBarOnDesktop":         testTopBarOnDesktop(ctx, connPool, page, url),
+		"testFocusRingInsideMenuRows": testFocusRingInsideMenuRows(ctx, connPool, page, url),
 	}
 
 	for name, testFn := range tests {
@@ -309,7 +311,7 @@ func testNotificationsAfterBrowserBack(ctx context.Context, testConn *pgxpool.Po
 func testNotificationsScrollWithKeys(ctx context.Context, testConn *pgxpool.Pool, page playwright.Page, url string) func(*testing.T) {
 	return func(t *testing.T) {
 		openPageWithNotifications(ctx, t, testConn, page, url, 10)
-		size := page.ViewportSize()
+		size := *page.ViewportSize() // A copy, because resizing changes the original
 		helpers.Ok(t, page.SetViewportSize(1280, 400), "could not resize page")
 		t.Cleanup(func() { _ = page.SetViewportSize(size.Width, size.Height) })
 
@@ -350,6 +352,40 @@ func testNotificationsScrollWithKeys(ctx context.Context, testConn *pgxpool.Pool
 		press("Escape")
 		helpers.Ok(t, asserter.Locator(page.Locator("#notifications-list")).ToBeHidden(), "expected the menu to be closed")
 		helpers.Ok(t, asserter.Locator(bell).ToBeFocused(), "expected the bell to be focused")
+	}
+}
+
+func testTopBarOnDesktop(ctx context.Context, testConn *pgxpool.Pool, page playwright.Page, url string) func(*testing.T) {
+	return func(t *testing.T) {
+		openPageWithNotifications(ctx, t, testConn, page, url, 10)
+		size := *page.ViewportSize() // A copy, because resizing changes the original
+		t.Cleanup(func() { _ = page.SetViewportSize(size.Width, size.Height) })
+
+		// The first is the narrowest width with the desktop layout
+		for _, width := range []int{992, 1280} {
+			helpers.Ok(t, page.SetViewportSize(width, 740), "could not resize page")
+			expectDesktopTopBar(t, page, width)
+		}
+	}
+}
+
+// The menus clip what is outside them, so a focus ring around a row would be cut off.
+func testFocusRingInsideMenuRows(ctx context.Context, testConn *pgxpool.Pool, page playwright.Page, url string) func(*testing.T) {
+	return func(t *testing.T) {
+		openPageWithNotifications(ctx, t, testConn, page, url, 1)
+		asserter := playwright.NewPlaywrightAssertions()
+		menu := page.Locator("#user-dropdown .dropdown-menu")
+
+		helpers.Ok(t, page.Locator("#user-nav-dropdown-btn").Press("Enter"), "could not open the user menu")
+		helpers.Ok(t, asserter.Locator(menu).ToBeVisible(), "expected the user menu to be open")
+		for _, name := range []string{"Profile", "Sign Out"} {
+			helpers.Ok(t, page.Keyboard().Press("ArrowDown"), "could not press ArrowDown")
+			row := menu.Locator(".dropdown-item", playwright.LocatorLocatorOptions{HasText: name})
+			helpers.Ok(t, asserter.Locator(row).ToBeFocused(), "expected %q to be focused", name)
+			for property, value := range map[string]string{"outline-style": "solid", "outline-width": "2px", "outline-offset": "-2px"} {
+				helpers.Ok(t, asserter.Locator(row).ToHaveCSS(property, value), "expected the focus ring of %q to have %s %s", name, property, value)
+			}
+		}
 	}
 }
 
@@ -471,4 +507,37 @@ func expectMenuUsable(t *testing.T, page playwright.Page) {
 	}`)
 	helpers.Ok(t, err, "could not measure the menu")
 	helpers.Assert(t, got == "", "open menu: %v", got)
+}
+
+// expectDesktopTopBar checks that the page does not scroll sideways, and that the brand, page links, bell, user menu and
+// theme toggle are on one line, in that order. Unlike on phones, the buttons may be smaller than 44px.
+func expectDesktopTopBar(t *testing.T, page playwright.Page, width int) {
+	t.Helper()
+	got, err := page.Evaluate(`() => {
+		const problems = []
+		if (document.documentElement.scrollWidth > window.innerWidth) problems.push('page scrolls sideways')
+		const nav = document.querySelector('nav.sticky-top')
+		const line = nav.querySelector('.navbar-brand').getBoundingClientRect()
+		const links = [...nav.querySelectorAll('#navbarContent .nav-link')]
+		if (links.length === 0) problems.push('found no page links')
+		const buttons = ['#notification-bell-btn', '#user-nav-dropdown-btn', '#theme-toggle']
+		let end = line.right
+		for (const item of [...links, ...buttons]) {
+			const element = typeof item === 'string' ? nav.querySelector(item) : item
+			const name = typeof item === 'string' ? item : item.textContent.trim()
+			if (!element?.checkVisibility({ visibilityProperty: true, opacityProperty: true })) {
+				problems.push(name + ' is missing or hidden')
+				continue
+			}
+			const box = element.getBoundingClientRect()
+			const offset = (box.top + box.bottom - line.top - line.bottom) / 2
+			if (Math.abs(offset) > 4) problems.push(name + ' is ' + offset + 'px off the line of the brand')
+			if (box.left < end) problems.push(name + ' is not to the right of the item before it')
+			end = box.right
+		}
+		if (end > window.innerWidth) problems.push('the last button does not fit')
+		return problems.join(', ')
+	}`)
+	helpers.Ok(t, err, "could not measure the top bar")
+	helpers.Assert(t, got == "", "top bar at %dpx: %v", width, got)
 }
