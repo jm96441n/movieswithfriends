@@ -594,6 +594,8 @@ func TestPasswordRulesAreShownBeforeSubmitting(t *testing.T) {
 	loginRec := httptest.NewRecorder()
 	err := env.sessionStore.SetProfileSessionValues(context.Background(), loginRec, httptest.NewRequest(http.MethodGet, "/login", nil), 0, 0, profile.ID, "", "")
 	testhelpers.Ok(t, err, "failed to create session")
+	// Read once here, because Result is not safe for concurrent use.
+	cookies := loginRec.Result().Cookies()
 
 	tests := map[string]struct {
 		handler http.HandlerFunc
@@ -608,7 +610,7 @@ func TestPasswordRulesAreShownBeforeSubmitting(t *testing.T) {
 			t.Parallel()
 
 			req := httptest.NewRequest(http.MethodGet, "/", nil)
-			for _, c := range loginRec.Result().Cookies() {
+			for _, c := range cookies {
 				req.AddCookie(c)
 			}
 			rec := httptest.NewRecorder()
@@ -832,6 +834,8 @@ func TestWatchHistory_ShowsRuntimeOfEachMovie(t *testing.T) {
 	loginRec := httptest.NewRecorder()
 	err = env.sessionStore.SetProfileSessionValues(ctx, loginRec, httptest.NewRequest(http.MethodGet, "/login", nil), 0, 0, profile.ID, "", "")
 	testhelpers.Ok(t, err, "failed to create session")
+	// Read once here, because Result is not safe for concurrent use.
+	cookies := loginRec.Result().Cookies()
 
 	firstPage := []string{"Movie 0", "Movie 1", "Movie 2 0h 45m", "Movie 3 1h 0m", "Movie 4 2h 50m"}
 	tests := map[string]struct {
@@ -853,7 +857,7 @@ func TestWatchHistory_ShowsRuntimeOfEachMovie(t *testing.T) {
 			if strings.Contains(tc.target, "watched") {
 				req.Header.Set("HX-Request", "true")
 			}
-			for _, c := range loginRec.Result().Cookies() {
+			for _, c := range cookies {
 				req.AddCookie(c)
 			}
 			rec := httptest.NewRecorder()
