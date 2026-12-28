@@ -4,17 +4,25 @@ import (
 	"bufio"
 	"bytes"
 	"context"
+	"crypto/ecdsa"
+	"crypto/elliptic"
 	"crypto/rand"
+	"crypto/tls"
+	"crypto/x509"
+	"encoding/pem"
 	"errors"
 	"fmt"
 	"io"
 	"io/fs"
 	"log/slog"
+	"math/big"
 	"net"
 	"net/http"
+	"net/http/httptest"
 	"net/url"
 	"os"
 	"os/exec"
+	"path/filepath"
 	"slices"
 	"strconv"
 	"strings"
@@ -27,10 +35,15 @@ import (
 	"github.com/jackc/pgx/v5/pgxpool"
 	"github.com/jackc/pgx/v5/stdlib"
 	"github.com/pressly/goose/v3"
+	"go.opentelemetry.io/otel/metric"
+	"go.opentelemetry.io/otel/metric/noop"
+	sdktrace "go.opentelemetry.io/otel/sdk/trace"
+	"go.opentelemetry.io/otel/sdk/trace/tracetest"
 	collogspb "go.opentelemetry.io/proto/otlp/collector/logs/v1"
 	logspb "go.opentelemetry.io/proto/otlp/logs/v1"
 	"google.golang.org/grpc"
 
+	"github.com/jm96441n/movieswithfriends/metrics"
 	"github.com/jm96441n/movieswithfriends/migrations"
 	"github.com/jm96441n/movieswithfriends/testhelpers"
 )
@@ -77,15 +90,7 @@ func TestFatalStartupErrors(t *testing.T) {
 			stdout, _ := runMain(t, "COLLECTOR_ENDPOINT="+endpoint)
 			assertLoggedOnce(t, stdout, missingEnvError)
 
-			count := 0
-			for _, body := range collector.logBodies() {
-				if body == missingEnvError {
-					count++
-				}
-			}
-			if count != 1 {
-				t.Fatalf("expected the collector to receive %q once, got logs %q", missingEnvError, collector.logBodies())
-			}
+			assertCollectedOnce(t, collector, missingEnvError)
 		},
 		"exit in time when the collector never answers": func(t *testing.T) {
 			// Connections are accepted by the kernel but never served.
@@ -631,6 +636,236 @@ func TestServeUntilDone(t *testing.T) {
 	}
 }
 
+func TestServeAndClosePool(t *testing.T) {
+	t.Parallel()
+
+	// newPool returns a pool that never connects, so it needs no database.
+	newPool := func(t *testing.T) *pgxpool.Pool {
+		t.Helper()
+
+		connPool, err := pgxpool.New(t.Context(), "postgres://app:password@127.0.0.1:1/movies")
+		testhelpers.Ok(t, err, "failed to create pool")
+		t.Cleanup(connPool.Close)
+
+		return connPool
+	}
+
+	assertClosed := func(t *testing.T, connPool *pgxpool.Pool) {
+		t.Helper()
+
+		// The error itself is defined in a package that only pgxpool uses.
+		_, err := connPool.Acquire(t.Context())
+		testhelpers.Assert(t, err != nil && err.Error() == "closed pool", "expected the pool to be closed, got %v", err)
+	}
+
+	// startAndStop sends one request, and tells the server to stop once the handler has started.
+	startAndStop := func(t *testing.T, connPool *pgxpool.Pool, timeout time.Duration, release <-chan struct{}) <-chan error {
+		t.Helper()
+
+		started := make(chan struct{})
+		addr := make(chan string, 1)
+		server := &http.Server{
+			Addr: "127.0.0.1:0",
+			Handler: http.HandlerFunc(func(http.ResponseWriter, *http.Request) {
+				close(started)
+				<-release
+			}),
+			BaseContext: func(listener net.Listener) context.Context {
+				addr <- listener.Addr().String()
+				return context.Background()
+			},
+		}
+
+		ctx, stop := context.WithCancel(t.Context())
+		t.Cleanup(stop)
+		served := make(chan error, 1)
+		go func() { served <- serveAndClosePool(ctx, slog.New(slog.DiscardHandler), server, connPool, timeout) }()
+
+		conn, err := net.Dial("tcp", receive(t, addr))
+		testhelpers.Ok(t, err, "failed to connect")
+		t.Cleanup(func() { _ = conn.Close() })
+		_, err = io.WriteString(conn, "GET / HTTP/1.1\r\nHost: app\r\n\r\n")
+		testhelpers.Ok(t, err, "failed to send the request")
+
+		receive(t, started)
+		stop()
+
+		return served
+	}
+
+	tests := map[string]func(t *testing.T){
+		"closes the pool after a clean stop": func(t *testing.T) {
+			connPool := newPool(t)
+			release := make(chan struct{})
+			close(release)
+
+			err := receive(t, startAndStop(t, connPool, 20*time.Second, release))
+			testhelpers.Ok(t, err, "expected a clean stop")
+			assertClosed(t, connPool)
+		},
+		"returns an error and closes the pool when a request is cut off": func(t *testing.T) {
+			connPool := newPool(t)
+			release := make(chan struct{})
+			defer close(release)
+
+			err := receive(t, startAndStop(t, connPool, 10*time.Millisecond, release))
+			testhelpers.Assert(t, errors.Is(err, context.DeadlineExceeded), "expected a deadline error, got %v", err)
+			assertClosed(t, connPool)
+		},
+		"returns an error and closes the pool when the port is in use": func(t *testing.T) {
+			connPool := newPool(t)
+			server := &http.Server{Addr: listen(t).Addr().String()}
+
+			// The context ends the test if the server starts after all.
+			ctx, cancel := context.WithTimeout(t.Context(), 10*time.Second)
+			defer cancel()
+			err := serveAndClosePool(ctx, slog.New(slog.DiscardHandler), server, connPool, time.Second)
+			testhelpers.Assert(t, errors.Is(err, syscall.EADDRINUSE), "expected %v, got %v", syscall.EADDRINUSE, err)
+			assertClosed(t, connPool)
+		},
+	}
+
+	for name, test := range tests {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			test(t)
+		})
+	}
+}
+
+func TestNewHTTPServer_Timeouts(t *testing.T) {
+	t.Parallel()
+
+	server := newHTTPServer("", http.NotFoundHandler(), slog.New(slog.DiscardHandler), newStubTelemetry())
+
+	testhelpers.Equals(t, readTimeout, server.ReadTimeout)
+	testhelpers.Assert(t, server.ReadTimeout < serverShutdownTimeout,
+		"expected the read timeout to be below %s, got %s", serverShutdownTimeout, server.ReadTimeout)
+	testhelpers.Equals(t, 10*time.Second, server.WriteTimeout)
+}
+
+func TestNewHTTPServer_QueryIsNotRecorded(t *testing.T) {
+	t.Parallel()
+
+	exporter := tracetest.NewInMemoryExporter()
+	server := newHTTPServer("", http.NotFoundHandler(), slog.New(slog.DiscardHandler),
+		newStubTelemetry(sdktrace.WithSyncer(exporter)))
+	server.Handler.ServeHTTP(httptest.NewRecorder(), httptest.NewRequest(http.MethodGet, "/login?password=1Secret", nil))
+
+	spans := exporter.GetSpans()
+	testhelpers.Equals(t, 1, len(spans))
+	recorded := fmt.Sprintf("%v %v", spans[0].Attributes, spans[0].Events)
+	testhelpers.Assert(t, !strings.Contains(recorded, "1Secret"), "expected the span not to contain the query, got %s", recorded)
+}
+
+// stubTelemetry has only the methods that newHTTPServer uses.
+type stubTelemetry struct {
+	metrics.TelemetryProvider
+	tracerProvider *sdktrace.TracerProvider
+}
+
+func newStubTelemetry(opts ...sdktrace.TracerProviderOption) stubTelemetry {
+	return stubTelemetry{tracerProvider: sdktrace.NewTracerProvider(opts...)}
+}
+
+func (stubTelemetry) MeterProvider() metric.MeterProvider { return noop.NewMeterProvider() }
+
+func (s stubTelemetry) TracerProvider() *sdktrace.TracerProvider { return s.tracerProvider }
+
+func TestPortInUse(t *testing.T) {
+	t.Parallel()
+
+	const schema = "main_port_in_use"
+
+	connPool := testhelpers.SetupConnPool(t.Context(), t, schema)
+	config := connPool.Config().ConnConfig
+	creds := createMigrationRole(t.Context(), t, connPool, schema)
+	collector, collectorEndpoint := startLogCollector(t)
+	proxy, certFile := startFakeTMDB(t)
+	addr := listen(t).Addr().String()
+
+	stdout, _ := runMain(t,
+		"ADDR="+addr,
+		"COLLECTOR_ENDPOINT="+collectorEndpoint,
+		"HTTPS_PROXY="+proxy,
+		"SSL_CERT_FILE="+certFile,
+		"DB_MIGRATION_USER="+creds.Username,
+		"DB_MIGRATION_PASSWORD="+creds.Password,
+		"DB_USERNAME="+creds.Username,
+		"DB_PASSWORD="+creds.Password,
+		"DB_HOST="+net.JoinHostPort(config.Host, strconv.Itoa(int(config.Port))),
+		"DB_DATABASE_NAME="+config.Database,
+		"TMDB_API_KEY=key",
+	)
+
+	wantError := "listen tcp " + addr + ": bind: " + syscall.EADDRINUSE.Error()
+	assertLoggedOnce(t, stdout, wantError)
+	assertCollectedOnce(t, collector, wantError)
+}
+
+// startFakeTMDB starts a server that answers as TMDB, and returns the URL of a proxy that sends every connection to it,
+// whatever host is asked for. The app trusts it when SSL_CERT_FILE is set to the returned file.
+func startFakeTMDB(t *testing.T) (string, string) {
+	t.Helper()
+
+	const host = "api.themoviedb.org"
+
+	key, err := ecdsa.GenerateKey(elliptic.P256(), rand.Reader)
+	testhelpers.Ok(t, err, "failed to generate key")
+	template := &x509.Certificate{
+		SerialNumber:          big.NewInt(1),
+		DNSNames:              []string{host},
+		NotBefore:             time.Now().Add(-time.Hour),
+		NotAfter:              time.Now().Add(time.Hour),
+		IsCA:                  true,
+		BasicConstraintsValid: true,
+		KeyUsage:              x509.KeyUsageDigitalSignature | x509.KeyUsageCertSign,
+		ExtKeyUsage:           []x509.ExtKeyUsage{x509.ExtKeyUsageServerAuth},
+	}
+	cert, err := x509.CreateCertificate(rand.Reader, template, template, key.Public(), key)
+	testhelpers.Ok(t, err, "failed to create certificate")
+	certFile := filepath.Join(t.TempDir(), "cert.pem")
+	err = os.WriteFile(certFile, pem.EncodeToMemory(&pem.Block{Type: "CERTIFICATE", Bytes: cert}), 0o600)
+	testhelpers.Ok(t, err, "failed to write certificate")
+
+	tmdb := httptest.NewUnstartedServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		_, _ = io.WriteString(w, `{"genres":[{"id":28,"name":"Action"}]}`)
+	}))
+	tmdb.TLS = &tls.Config{Certificates: []tls.Certificate{{Certificate: [][]byte{cert}, PrivateKey: key}}}
+	tmdb.StartTLS()
+	t.Cleanup(tmdb.Close)
+
+	proxy := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.Method != http.MethodConnect {
+			http.Error(w, "only CONNECT is supported", http.StatusMethodNotAllowed)
+			return
+		}
+
+		upstream, err := net.Dial("tcp", tmdb.Listener.Addr().String())
+		if err != nil {
+			http.Error(w, err.Error(), http.StatusBadGateway)
+			return
+		}
+		defer func() { _ = upstream.Close() }()
+
+		client, buffered, err := http.NewResponseController(w).Hijack()
+		if err != nil {
+			return
+		}
+		defer func() { _ = client.Close() }()
+		_, _ = io.WriteString(client, "HTTP/1.1 200 OK\r\n\r\n")
+
+		go func() {
+			_, _ = io.Copy(upstream, buffered)
+			_ = upstream.Close()
+		}()
+		_, _ = io.Copy(client, upstream)
+	}))
+	t.Cleanup(proxy.Close)
+
+	return proxy.URL, certFile
+}
+
 func TestFinishesWithin(t *testing.T) {
 	t.Parallel()
 
@@ -751,6 +986,20 @@ func assertLoggedOnce(t *testing.T, stdout, msg string) {
 
 	if got := strings.Count(stdout, `"msg":"`+msg+`"`); got != 1 {
 		t.Fatalf("expected %q to be logged once, got %d times in:\n%s", msg, got, stdout)
+	}
+}
+
+func assertCollectedOnce(t *testing.T, collector *logCollector, msg string) {
+	t.Helper()
+
+	count := 0
+	for _, body := range collector.logBodies() {
+		if body == msg {
+			count++
+		}
+	}
+	if count != 1 {
+		t.Fatalf("expected the collector to receive %q once, got logs %q", msg, collector.logBodies())
 	}
 }
 

@@ -206,6 +206,12 @@ func serve(ctx context.Context, telemetry metrics.TelemetryProvider) error {
 		return err
 	}
 
+	return serveAndClosePool(ctx, logger, server, connPool, serverShutdownTimeout)
+}
+
+// serveAndClosePool listens on the server's address and handles requests until it fails or ctx is done. It closes the
+// pool before it returns, even when it fails.
+func serveAndClosePool(ctx context.Context, logger *slog.Logger, server *http.Server, connPool *pgxpool.Pool, timeout time.Duration) error {
 	defer func() {
 		if !finishesWithin(poolCloseTimeout, connPool.Close) {
 			logger.WarnContext(ctx, "database connections were still in use at shutdown")
@@ -219,7 +225,7 @@ func serve(ctx context.Context, telemetry metrics.TelemetryProvider) error {
 
 	logger.InfoContext(ctx, "starting server", slog.String("addr", server.Addr))
 
-	return serveUntilDone(ctx, logger, server, listener, serverShutdownTimeout)
+	return serveUntilDone(ctx, logger, server, listener, timeout)
 }
 
 // isCancellation reports whether err was caused by ctx being canceled. Other errors can occur after that too.
@@ -457,16 +463,23 @@ func newServer(ctx context.Context, telemetry metrics.TelemetryProvider) (*http.
 		flashMessager,
 	)
 
-	server := &http.Server{
+	handler := web.Routes(
+		logger,
+		assetDir,
+		authMW,
+		staticRoutes,
+		identityAccessHandlers,
+		partyMgmtHandlers,
+	)
+
+	return newHTTPServer(addr, handler, logger, telemetry), connPool, nil
+}
+
+// newHTTPServer wraps the handler in telemetry and sets the time limits of the server.
+func newHTTPServer(addr string, handler http.Handler, logger *slog.Logger, telemetry metrics.TelemetryProvider) *http.Server {
+	return &http.Server{
 		Addr: addr,
-		Handler: otelhttp.NewHandler(web.Routes(
-			logger,
-			assetDir,
-			authMW,
-			staticRoutes,
-			identityAccessHandlers,
-			partyMgmtHandlers,
-		), "movieswithfriends",
+		Handler: otelhttp.NewHandler(handler, "movieswithfriends",
 			// Write events are left out, because compressed responses are written in many tiny pieces.
 			otelhttp.WithMessageEvents(otelhttp.ReadEvents),
 			otelhttp.WithMeterProvider(telemetry.MeterProvider()),
@@ -479,8 +492,6 @@ func newServer(ctx context.Context, telemetry metrics.TelemetryProvider) (*http.
 		// The time limits on calls during a request in partymgmt/tmdb_client.go must stay well below this.
 		WriteTimeout: 10 * time.Second,
 	}
-
-	return server, connPool, nil
 }
 
 type DBCreds struct {
