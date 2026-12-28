@@ -168,7 +168,7 @@ func newDBCreds(username, pw string) (DBCreds, error) {
 	}
 	return DBCreds{
 		Username: username,
-		Password: url.QueryEscape(pw),
+		Password: pw,
 	}, nil
 }
 
@@ -184,7 +184,7 @@ func createConnPool(host string, dbname string, creds DBCreds) (*pgxpool.Pool, e
 	ctx, cancel := context.WithTimeout(context.Background(), time.Second*2)
 	defer cancel()
 
-	connString := fmt.Sprintf("postgres://%s:%s@%s/%s", creds.Username, creds.Password, host, dbname)
+	connString := fmt.Sprintf("postgres://%s@%s/%s", url.UserPassword(creds.Username, creds.Password), host, url.PathEscape(dbname))
 	cfg, err := pgxpool.ParseConfig(connString)
 	if err != nil {
 		return nil, fmt.Errorf("create connection pool: %w", err)

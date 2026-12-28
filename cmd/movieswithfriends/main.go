@@ -135,7 +135,9 @@ func newSecretRedactor() *strings.Replacer {
 	for _, key := range []string{"SESSION_KEY", "DB_PASSWORD", "DB_MIGRATION_PASSWORD", "TMDB_API_KEY"} {
 		if value := os.Getenv(key); value != "" {
 			quoted := strconv.Quote(value)
-			secrets = append(secrets, value, url.QueryEscape(value), quoted[1:len(quoted)-1])
+			// This is how connString escapes a password.
+			userinfo := strings.TrimPrefix(url.UserPassword("", value).String(), ":")
+			secrets = append(secrets, value, url.QueryEscape(value), userinfo, quoted[1:len(quoted)-1])
 		}
 	}
 
@@ -496,16 +498,21 @@ func newDBCreds(username, pw string) (DBCreds, error) {
 	}
 	return DBCreds{
 		Username: username,
-		Password: url.QueryEscape(pw),
+		Password: pw,
 	}, nil
+}
+
+// connString builds the URL to connect to the database. The host is not escaped, and url.URL is not used because it would
+// do so: the host may contain ports, several hosts, or a socket directory that is already escaped.
+func connString(host, dbname string, creds DBCreds) string {
+	return fmt.Sprintf("postgres://%s@%s/%s", url.UserPassword(creds.Username, creds.Password), host, url.PathEscape(dbname))
 }
 
 func createConnPool(ctx context.Context, host string, dbname string, creds DBCreds) (*pgxpool.Pool, error) {
 	ctx, cancel := context.WithTimeout(ctx, time.Second*2)
 	defer cancel()
 
-	connString := fmt.Sprintf("postgres://%s:%s@%s/%s", creds.Username, creds.Password, host, dbname)
-	cfg, err := pgxpool.ParseConfig(connString)
+	cfg, err := pgxpool.ParseConfig(connString(host, dbname, creds))
 	if err != nil {
 		return nil, fmt.Errorf("create connection pool: %w", err)
 	}
@@ -541,9 +548,7 @@ func (n gooseLogger) Printf(format string, v ...interface{}) {
 // runMigrations applies the pending migrations. If they take longer than the timeout or ctx is done, the one that is
 // running is rolled back, and those before it stay applied.
 func runMigrations(ctx context.Context, logger *slog.Logger, host, dbname string, creds DBCreds, timeout time.Duration) (err error) {
-	connString := fmt.Sprintf("postgres://%s:%s@%s/%s", creds.Username, creds.Password, host, dbname)
-
-	db, err := sql.Open("pgx", connString)
+	db, err := sql.Open("pgx", connString(host, dbname, creds))
 	if err != nil {
 		return err
 	}

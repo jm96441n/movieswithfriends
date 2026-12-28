@@ -23,6 +23,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgxpool"
 	"github.com/jackc/pgx/v5/stdlib"
 	"github.com/pressly/goose/v3"
@@ -44,8 +45,8 @@ type panickingReader struct{}
 
 func (panickingReader) Read([]byte) (int, error) {
 	password := os.Getenv("DB_MIGRATION_PASSWORD")
-	panic(fmt.Sprintf("test panic, raw=%s escaped=%s quoted=%s",
-		password, url.QueryEscape(password), strings.Trim(strconv.Quote(password), `"`)))
+	panic(fmt.Sprintf("test panic, raw=%s escaped=%s userinfo=%s quoted=%s",
+		password, url.QueryEscape(password), url.UserPassword("app", password), strings.Trim(strconv.Quote(password), `"`)))
 }
 
 func TestMain(m *testing.M) {
@@ -114,7 +115,7 @@ func TestStartupPanic(t *testing.T) {
 	const (
 		// The stack must lead to the code that panicked, not just to where the panic was recovered.
 		panickingFunc = "panickingReader.Read"
-		wantMsg       = "panic: test panic, raw=[redacted] escaped=[redacted] quoted=[redacted]"
+		wantMsg       = "panic: test panic, raw=[redacted] escaped=[redacted] userinfo=app:[redacted] quoted=[redacted]"
 	)
 	// One password starts with the other, and must still be hidden completely.
 	env := []string{panicEnv + "=1", "DB_PASSWORD=hunter", `DB_MIGRATION_PASSWORD=hunter/2 "hunter`}
@@ -292,6 +293,90 @@ func TestIsCancellation(t *testing.T) {
 	}
 }
 
+func TestConnString(t *testing.T) {
+	t.Parallel()
+
+	type parts struct {
+		username, password, host, dbname string
+	}
+
+	tests := map[string]parts{
+		"plain": {"app", "password", "db:5433", "movies"},
+	}
+	for _, special := range []string{"@", ":", "/", "?", "#", "%", "%20", "+", " ", "é", "&", "=", "[", `"`, `\`} {
+		value := "a" + special + "b"
+		tests[fmt.Sprintf("username with %q", special)] = parts{value, "password", "db:5433", "movies"}
+		tests[fmt.Sprintf("password with %q", special)] = parts{"app", value, "db:5433", "movies"}
+		tests[fmt.Sprintf("database name with %q", special)] = parts{"app", "password", "db:5433", value}
+	}
+
+	for name, want := range tests {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+
+			creds, err := newDBCreds(want.username, want.password)
+			testhelpers.Ok(t, err, "failed to create credentials")
+			config, err := pgxpool.ParseConfig(connString(want.host, want.dbname, creds))
+			testhelpers.Ok(t, err, "failed to parse connection string")
+
+			conn := config.ConnConfig
+			host := net.JoinHostPort(conn.Host, strconv.Itoa(int(conn.Port)))
+			testhelpers.Equals(t, want, parts{conn.User, conn.Password, host, conn.Database})
+		})
+	}
+}
+
+func TestConnString_Hosts(t *testing.T) {
+	t.Parallel()
+
+	tests := map[string][]string{
+		"db:5433":                        {"db:5433"},
+		"[::1]:5433":                     {"[::1]:5433"},
+		"[fe80::1%25eth0]:5433":          {"[fe80::1%eth0]:5433"},
+		"db1:5433,db2:5434":              {"db1:5433", "db2:5434"},
+		"%2Fvar%2Frun%2Fpostgresql:5433": {"/var/run/postgresql:5433"},
+	}
+
+	for host, want := range tests {
+		t.Run(host, func(t *testing.T) {
+			t.Parallel()
+
+			config, err := pgxpool.ParseConfig(connString(host, "movies", DBCreds{Username: "app", Password: "password"}))
+			testhelpers.Ok(t, err, "failed to parse connection string")
+
+			conn := config.ConnConfig
+			got := []string{net.JoinHostPort(conn.Host, strconv.Itoa(int(conn.Port)))}
+			for _, fallback := range conn.Fallbacks {
+				got = append(got, net.JoinHostPort(fallback.Host, strconv.Itoa(int(fallback.Port))))
+			}
+			// Each host is tried with and without TLS.
+			testhelpers.Equals(t, want, slices.Compact(got))
+		})
+	}
+}
+
+func TestInvalidDBHostErrorHidesPassword(t *testing.T) {
+	t.Parallel()
+
+	for _, password := range []string{"hunter", "hunter@hunter", "hunter:hunter", "hunter/hunter", "hunter?#hunter", "hunter%zz hunter+", `hunter'"\hunter`, "hunteréhunter"} {
+		for _, host := range []string{"db:port", "db:99999", "db:1,db:port", "[::1", "d b", "db%zz"} {
+			t.Run(password+" and "+host, func(t *testing.T) {
+				t.Parallel()
+
+				creds, err := newDBCreds("app", password)
+				testhelpers.Ok(t, err, "failed to create credentials")
+
+				_, poolErr := createConnPool(t.Context(), host, "movies", creds)
+				migrateErr := runMigrations(t.Context(), slog.New(slog.DiscardHandler), host, "movies", creds, time.Second)
+				for _, err := range []error{poolErr, migrateErr} {
+					testhelpers.Assert(t, err != nil, "expected an error")
+					testhelpers.Assert(t, !strings.Contains(err.Error(), "hunter"), "expected no password, got %v", err)
+				}
+			})
+		}
+	}
+}
+
 func TestRunMigrations_StopsWaitingForLock(t *testing.T) {
 	t.Parallel()
 
@@ -324,12 +409,12 @@ func TestRunMigrations_StopsWaitingForLock(t *testing.T) {
 
 	config := connPool.Config().ConnConfig
 	host := net.JoinHostPort(config.Host, strconv.Itoa(int(config.Port)))
-	dbname := config.Database + "?sslmode=disable&search_path=" + schema
-	creds, err := newDBCreds(config.User, config.Password)
-	testhelpers.Ok(t, err, "failed to create credentials")
+	creds := createMigrationRole(ctx, t, connPool, schema)
 	run := func(ctx context.Context, timeout time.Duration) <-chan error {
 		done := make(chan error, 1)
-		go func() { done <- runMigrations(ctx, slog.New(slog.DiscardHandler), host, dbname, creds, timeout) }()
+		go func() {
+			done <- runMigrations(ctx, slog.New(slog.DiscardHandler), host, config.Database, creds, timeout)
+		}()
 		return done
 	}
 
@@ -357,6 +442,33 @@ func TestRunMigrations_StopsWaitingForLock(t *testing.T) {
 	testhelpers.Ok(t, connPool.QueryRow(ctx, "SELECT email FROM accounts").Scan(&got), "failed to get email")
 	testhelpers.Equals(t, strings.ToLower(email), got)
 	testhelpers.Ok(t, receive(t, run(ctx, migrationTimeout)), "failed to run without pending migrations")
+}
+
+// createMigrationRole creates a role that uses the schema by default, because runMigrations does not take one. Its name
+// and password need escaping in a connection string.
+func createMigrationRole(ctx context.Context, t *testing.T, connPool *pgxpool.Pool, schema string) DBCreds {
+	t.Helper()
+
+	creds, err := newDBCreds(schema+" @:/?#%+é", "p @:/?#%+é")
+	testhelpers.Ok(t, err, "failed to create credentials")
+	role := pgx.Identifier{creds.Username}.Sanitize()
+
+	_, err = connPool.Exec(ctx, "CREATE ROLE "+role+" SUPERUSER LOGIN PASSWORD '"+creds.Password+"'")
+	testhelpers.Ok(t, err, "failed to create role")
+	t.Cleanup(func() {
+		// The test's own context is already canceled during cleanup.
+		dropCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 30*time.Second)
+		defer cancel()
+		// The role owns what its migrations created.
+		_, err := connPool.Exec(dropCtx, "REASSIGN OWNED BY "+role+" TO CURRENT_USER")
+		testhelpers.Ok(t, err, "failed to reassign what the role owns")
+		_, err = connPool.Exec(dropCtx, "DROP ROLE "+role)
+		testhelpers.Ok(t, err, "failed to drop role")
+	})
+	_, err = connPool.Exec(ctx, "ALTER ROLE "+role+" SET search_path = "+schema)
+	testhelpers.Ok(t, err, "failed to set the search path")
+
+	return creds
 }
 
 // waitForDisconnect waits until the database has ended the connection with the given process ID, which also rolls back its
