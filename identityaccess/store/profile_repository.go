@@ -202,9 +202,14 @@ func (p *ProfileRepository) createProfileWithTxn(ctx context.Context, txn pgx.Tx
 	return profileID, nil
 }
 
-const insertAccountQuery = `insert into accounts (email, password) values ($1, $2) returning id_account, session_version`
+// insertAccountQuery returns no row if the email is taken. A unique violation would write the email to the Postgres log.
+const insertAccountQuery = `
+  insert into accounts (email, password) values ($1, $2)
+  on conflict (email) do nothing
+  returning id_account, session_version`
 
-// createAccountWithTxn returns the ID and the session version of the new account.
+// createAccountWithTxn returns the ID and the session version of the new account, or ErrDuplicateEmailAddress if the email
+// is taken.
 func (p *ProfileRepository) createAccountWithTxn(ctx context.Context, txn pgx.Tx, email string, password []byte) (int, int, error) {
 	ctx, span, _ := metrics.SpanFromContext(ctx, "profileRepository.createAccountWithTxn")
 	defer span.End()
@@ -212,7 +217,10 @@ func (p *ProfileRepository) createAccountWithTxn(ctx context.Context, txn pgx.Tx
 
 	err := txn.QueryRow(ctx, insertAccountQuery, email, password).Scan(&accountID, &sessionVersion)
 	if err != nil {
-		return 0, 0, handleUniqueConstraintForEmail(err)
+		if errors.Is(err, pgx.ErrNoRows) {
+			return 0, 0, ErrDuplicateEmailAddress
+		}
+		return 0, 0, err
 	}
 
 	return accountID, sessionVersion, nil
@@ -314,6 +322,12 @@ func (p *ProfileRepository) UpdateProfile(ctx context.Context, accountAttrs Acco
 	return sessionVersion, nil
 }
 
+// isEmailTakenQuery returns no row if the account does not exist.
+const isEmailTakenQuery = `
+  select exists(select 1 from accounts other where other.email = $1 and other.id_account <> accounts.id_account)
+  from accounts
+  where id_account = $2`
+
 const updateAccountQuery = `update accounts set email = $1 where id_account = $2 returning session_version`
 
 const updateAccountAndPasswordQuery = `
@@ -327,13 +341,27 @@ func updateAccount(ctx context.Context, txn pgx.Tx, attrs AccountUpdateAttrs) (i
 	ctx, span, _ := metrics.SpanFromContext(ctx, "profileRepository.updateAccount")
 	defer span.End()
 
+	// The unique constraint would also reject a taken email, but the violation writes the email to the Postgres log. That
+	// can still happen, but only when another transaction takes the email at the same time.
+	var taken bool
+	err := txn.QueryRow(ctx, isEmailTakenQuery, attrs.Email, attrs.ID).Scan(&taken)
+	if err != nil {
+		if errors.Is(err, pgx.ErrNoRows) {
+			return 0, ErrNoRecord
+		}
+		return 0, err
+	}
+	if taken {
+		return 0, ErrDuplicateEmailAddress
+	}
+
 	query, args := updateAccountQuery, []any{attrs.Email, attrs.ID}
 	if len(attrs.Password) > 0 {
 		query, args = updateAccountAndPasswordQuery, []any{attrs.Email, attrs.Password, attrs.ID}
 	}
 
 	var sessionVersion int
-	err := txn.QueryRow(ctx, query, args...).Scan(&sessionVersion)
+	err = txn.QueryRow(ctx, query, args...).Scan(&sessionVersion)
 	if err != nil {
 		if errors.Is(err, pgx.ErrNoRows) {
 			return 0, ErrNoRecord

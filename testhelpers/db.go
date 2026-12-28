@@ -5,8 +5,10 @@ import (
 	"database/sql"
 	"errors"
 	"fmt"
+	"io"
 	"os"
 	"path/filepath"
+	"strings"
 	"sync"
 	"testing"
 	"time"
@@ -184,6 +186,38 @@ func InsertInvitation(ctx context.Context, t *testing.T, conn *pgxpool.Pool, idP
 	err := conn.QueryRow(ctx, "insert into invitations (id_party, id_profile, email) values ($1, $2, $3) returning id_invitation", idParty, idProfile, email).Scan(&id)
 	Ok(t, err, "failed to insert invitation")
 	return id
+}
+
+// WaitForDBLog waits until the log of the Postgres server contains the text, and returns the log. All tests of the package
+// and all runs with -count share the server, so the text has to be unique to the run.
+func WaitForDBLog(ctx context.Context, t *testing.T, text string) string {
+	t.Helper()
+
+	container, err := getDBContainer()
+	Ok(t, err, "failed to set up db container")
+
+	for deadline := time.Now().Add(10 * time.Second); time.Now().Before(deadline); time.Sleep(50 * time.Millisecond) {
+		log, err := readDBLog(ctx, container)
+		Ok(t, err, "failed to read the db log")
+		if strings.Contains(log, text) {
+			return log
+		}
+	}
+	t.Fatalf("expected the db log to contain %q", text)
+	return ""
+}
+
+func readDBLog(ctx context.Context, container *postgres.PostgresContainer) (log string, err error) {
+	reader, err := container.Logs(ctx)
+	if err != nil {
+		return "", err
+	}
+	defer func() {
+		err = errors.Join(err, reader.Close())
+	}()
+
+	content, err := io.ReadAll(reader)
+	return string(content), err
 }
 
 // WaitForBlockedBy waits until a connection waits for a lock that the connection with the given process ID holds, and

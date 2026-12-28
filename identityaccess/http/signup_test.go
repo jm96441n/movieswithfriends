@@ -246,6 +246,12 @@ func TestLoginAndSignUp_SpansOmitEmailAndName(t *testing.T) {
 		testhelpers.Equals(t, tc.wantCode, rec.Code)
 	}
 
+	// The handlers only cause a unique violation when an email is taken at the same time, so this causes one directly.
+	spanCtx, span := provider.Tracer("test").Start(ctx, "violation")
+	_, err = tracedPool.Exec(spanCtx, "insert into accounts (email, password) values ($1, 'password')", "taken@example.com")
+	span.End()
+	testhelpers.Assert(t, err != nil, "expected a unique violation")
+
 	var spans strings.Builder
 	for _, span := range exporter.GetSpans() {
 		fmt.Fprintf(&spans, "%s %v %v", span.Name, span.Attributes, span.Status)

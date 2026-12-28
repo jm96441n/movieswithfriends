@@ -5,6 +5,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"strings"
 	"testing"
 	"time"
 
@@ -399,6 +400,118 @@ func TestUpdateProfile_OnUpdated(t *testing.T) {
 
 	testhelpers.Ok(t, update(nil), "failed to update")
 	assertSaved("new@example.com", "Janet", 2)
+}
+
+func TestUpdateProfile_MissingAccount(t *testing.T) {
+	t.Parallel()
+
+	ctx := context.Background()
+	connPool := testhelpers.SetupConnPool(ctx, t, fmt.Sprintf("%s_update_missing_account_schema", baseSchemaName))
+	repo := store.NewProfileRepository(connPool)
+	idProfile, idAccount, _ := seedProfile(ctx, t, connPool, "Jane", "Doe", "jane@example.com", []byte("password"))
+
+	for name, email := range map[string]string{"free email": "new@example.com", "taken email": "jane@example.com"} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+
+			_, err := repo.UpdateProfile(ctx,
+				store.AccountUpdateAttrs{ID: idAccount + 1, Email: email},
+				store.ProfileUpdateAttrs{ID: idProfile, FirstName: "Janet", LastName: "Doe"}, nil)
+			testhelpers.Assert(t, errors.Is(err, store.ErrNoRecord), "expected error %v, got %v", store.ErrNoRecord, err)
+		})
+	}
+}
+
+// Postgres logs the detail of a unique violation, which contains the email.
+func TestTakenEmailIsNotInDBLog(t *testing.T) {
+	t.Parallel()
+
+	ctx := context.Background()
+	connPool := testhelpers.SetupConnPool(ctx, t, fmt.Sprintf("%s_taken_email_log_schema", baseSchemaName))
+	repo := store.NewProfileRepository(connPool)
+
+	run := time.Now().UnixNano()
+	takenEmail := fmt.Sprintf("taken-%d@example.com", run)
+	controlEmail := fmt.Sprintf("control-%d@example.com", run)
+	seedProfile(ctx, t, connPool, "Jane", "Doe", takenEmail, []byte("password"))
+	idProfile, idAccount, _ := seedProfile(ctx, t, connPool, "Sam", "Doe", controlEmail, []byte("password"))
+
+	_, err := repo.CreateProfile(ctx, takenEmail, "Kim", "Doe", []byte("password"), nil)
+	testhelpers.Assert(t, errors.Is(err, store.ErrDuplicateEmailAddress), "expected error %v, got %v", store.ErrDuplicateEmailAddress, err)
+
+	for _, password := range [][]byte{nil, []byte("new")} {
+		_, err = repo.UpdateProfile(ctx,
+			store.AccountUpdateAttrs{ID: idAccount, Email: takenEmail, Password: password},
+			store.ProfileUpdateAttrs{ID: idProfile, FirstName: "Sam", LastName: "Doe"}, nil)
+		testhelpers.Assert(t, errors.Is(err, store.ErrDuplicateEmailAddress), "expected error %v, got %v", store.ErrDuplicateEmailAddress, err)
+	}
+
+	// This violation comes last, so once it is in the log, any earlier one is too.
+	_, err = connPool.Exec(ctx, "insert into accounts (email, password) values ($1, 'password')", controlEmail)
+	testhelpers.Assert(t, err != nil, "expected a unique violation")
+	log := testhelpers.WaitForDBLog(ctx, t, controlEmail)
+	testhelpers.Assert(t, !strings.Contains(log, takenEmail), "expected the db log not to contain the taken email")
+}
+
+// The second transaction finds the email free, and then has to wait for the first one, which has not committed it yet.
+func TestSimultaneousUseOfEmail(t *testing.T) {
+	t.Parallel()
+
+	const email = "wanted@example.com"
+	errRollback := errors.New("roll back")
+
+	signUp := func(ctx context.Context, repo *store.ProfileRepository, _, _ int) error {
+		_, err := repo.CreateProfile(ctx, email, "Second", "Doe", []byte("password"), nil)
+		return err
+	}
+	changeEmail := func(ctx context.Context, repo *store.ProfileRepository, idProfile, idAccount int) error {
+		_, err := repo.UpdateProfile(ctx,
+			store.AccountUpdateAttrs{ID: idAccount, Email: email},
+			store.ProfileUpdateAttrs{ID: idProfile, FirstName: "Second", LastName: "Doe"}, nil)
+		return err
+	}
+
+	tests := map[string]struct {
+		schema   string
+		second   func(ctx context.Context, repo *store.ProfileRepository, idProfile, idAccount int) error
+		firstErr error
+		wantErr  error
+		// wantName is the first name of the profile that ends up with the email.
+		wantName string
+	}{
+		"signup, first commits":          {schema: "signup_commit", second: signUp, wantErr: store.ErrDuplicateEmailAddress, wantName: "First"},
+		"signup, first rolls back":       {schema: "signup_rollback", second: signUp, firstErr: errRollback, wantName: "Second"},
+		"email change, first commits":    {schema: "change_commit", second: changeEmail, wantErr: store.ErrDuplicateEmailAddress, wantName: "First"},
+		"email change, first rolls back": {schema: "change_rollback", second: changeEmail, firstErr: errRollback, wantName: "Second"},
+	}
+
+	for name, tc := range tests {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+
+			ctx, cancel := context.WithTimeout(context.Background(), 2*time.Minute)
+			t.Cleanup(cancel)
+			connPool := testhelpers.SetupConnPool(ctx, t, fmt.Sprintf("%s_same_email_%s", baseSchemaName, tc.schema))
+			repo := store.NewProfileRepository(connPool)
+			idProfile, idAccount, _ := seedProfile(ctx, t, connPool, "Existing", "Doe", "existing@example.com", []byte("password"))
+
+			secondErr := make(chan error, 1)
+			_, err := repo.CreateProfile(ctx, email, "First", "Doe", []byte("password"), func(ctx context.Context, txn pgx.Tx, _ int) error {
+				go func() { secondErr <- tc.second(ctx, repo, idProfile, idAccount) }()
+				testhelpers.WaitForBlockedBy(ctx, t, connPool, txn.Conn().PgConn().PID())
+				return tc.firstErr
+			})
+			testhelpers.Assert(t, errors.Is(err, tc.firstErr), "expected error %v from the first, got %v", tc.firstErr, err)
+			err = <-secondErr
+			testhelpers.Assert(t, errors.Is(err, tc.wantErr), "expected error %v from the second, got %v", tc.wantErr, err)
+
+			rows, err := connPool.Query(ctx, "select first_name from accounts left join profiles using (id_account) where email = $1", email)
+			testhelpers.Ok(t, err, "failed to get profiles")
+			names, err := pgx.CollectRows(rows, pgx.RowTo[string])
+			testhelpers.Ok(t, err, "failed to read profiles")
+			testhelpers.Equals(t, []string{tc.wantName}, names)
+		})
+	}
 }
 
 func TestGetProfileStats(t *testing.T) {
