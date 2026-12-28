@@ -329,14 +329,17 @@ func (p *WatcherRepository) GetWatcherPartiesWithMovieByTMDBID(ctx context.Conte
 }
 
 const getPartiesWithoutMovieQueryByTMDBID = `
-SELECT parties.id_party, parties.name, COALESCE(COUNT(pm2.id_movie), 0)
-FROM parties
-LEFT JOIN party_movies ON parties.id_party = party_movies.id_party
-LEFT JOIN movies ON party_movies.id_movie = movies.id_movie AND movies.tmdb_id = $1
-LEFT JOIN party_movies pm2 ON parties.id_party = pm2.id_party
-JOIN party_members ON party_members.id_party = parties.id_party
-WHERE movies.id_movie IS NULL AND party_members.id_member = $2
-GROUP BY parties.id_party, parties.name;
+  SELECT parties.id_party, parties.name, COUNT(party_movies.id_movie)
+  FROM parties
+  JOIN party_members ON party_members.id_party = parties.id_party
+  LEFT JOIN party_movies ON party_movies.id_party = parties.id_party
+  WHERE party_members.id_member = $2 AND NOT EXISTS (
+    SELECT 1
+    FROM party_movies added
+    JOIN movies ON movies.id_movie = added.id_movie
+    WHERE added.id_party = parties.id_party AND movies.tmdb_id = $1
+  )
+  GROUP BY parties.id_party, parties.name;
 `
 
 func (p *WatcherRepository) GetWatcherPartiesWithoutMovieByTMDBID(ctx context.Context, logger *slog.Logger, idMember int, tmdbID int, assignFn func(int, string, int)) error {
