@@ -15,6 +15,7 @@ import (
 	"github.com/jackc/pgx/v5/pgxpool"
 	"github.com/jm96441n/movieswithfriends/identityaccess"
 	"github.com/jm96441n/movieswithfriends/identityaccess/store"
+	partymgmtstore "github.com/jm96441n/movieswithfriends/partymgmt/store"
 	"github.com/jm96441n/movieswithfriends/testhelpers"
 	"golang.org/x/crypto/bcrypt"
 )
@@ -260,6 +261,65 @@ func TestAuthenticator_Authenticate(t *testing.T) {
 			testhelpers.Assert(t, errors.Is(err, tc.expectedErr), "expected %v, got %v", tc.expectedErr, err)
 		})
 	}
+}
+
+// An unknown email must cost as much time as an incorrect password, or the response time reveals which emails have an account.
+func TestAuthenticator_Authenticate_ComparesPasswordForUnknownEmail(t *testing.T) {
+	t.Parallel()
+
+	ctx := context.Background()
+	connPool := testhelpers.SetupConnPool(ctx, t, "identityaccess_authenticator_unknown_email_schema")
+	repo := store.NewProfileRepository(connPool)
+	logger := slog.New(slog.DiscardHandler)
+
+	svc := identityaccess.NewProfileService(repo, partymgmtstore.NewInvitationsRepository(connPool))
+	_, err := svc.CreateProfile(ctx, logger, identityaccess.SignupReq{
+		Email: "known@example.com", Password: "1Password", FirstName: "Jane", LastName: "Doe",
+	})
+	testhelpers.Ok(t, err, "failed to sign up")
+	known, err := repo.GetProfileByEmail(ctx, "known@example.com")
+	testhelpers.Ok(t, err, "failed to get the new profile")
+
+	t.Run("dummy hash costs as much as a real one", func(t *testing.T) {
+		want, err := bcrypt.Cost(known.AccountPassword)
+		testhelpers.Ok(t, err, "failed to read the cost of the stored hash")
+		got, err := bcrypt.Cost([]byte(identityaccess.DummyPasswordHash))
+		testhelpers.Ok(t, err, "failed to read the cost of the dummy hash")
+		testhelpers.Equals(t, want, got)
+	})
+
+	type comparison struct{ hash, password string }
+
+	for name, password := range map[string]string{
+		"incorrect password": "wrongPassword1",
+		"empty password":     "",
+		"too long password":  strings.Repeat("a", identityaccess.MaxPasswordBytes+1),
+	} {
+		t.Run(name, func(t *testing.T) {
+			for email, hash := range map[string]string{
+				"known@example.com":   string(known.AccountPassword),
+				"unknown@example.com": identityaccess.DummyPasswordHash,
+			} {
+				var got []comparison
+				authenticator := identityaccess.NewAuthenticatorWithCompare(repo, func(hash []byte, password string) error {
+					got = append(got, comparison{string(hash), password})
+					return bcrypt.ErrMismatchedHashAndPassword
+				})
+
+				_, err := authenticator.Authenticate(ctx, logger, email, password)
+				testhelpers.Assert(t, errors.Is(err, identityaccess.ErrInvalidCredentials), "expected invalid credentials for %s, got %v", email, err)
+				testhelpers.Equals(t, []comparison{{hash, password}}, got)
+			}
+		})
+	}
+
+	t.Run("password that matches the dummy hash is rejected", func(t *testing.T) {
+		authenticator := identityaccess.NewAuthenticatorWithCompare(repo, func([]byte, string) error { return nil })
+
+		profile, err := authenticator.Authenticate(ctx, logger, "unknown@example.com", "1Password")
+		testhelpers.Assert(t, err == identityaccess.ErrInvalidCredentials, "expected plain invalid credentials, got %v", err)
+		testhelpers.Assert(t, profile == nil, "expected no profile, got %v", profile)
+	})
 }
 
 func TestAuthenticator_Authenticate_MalformedStoredPassword(t *testing.T) {

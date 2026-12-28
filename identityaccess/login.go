@@ -150,8 +150,15 @@ func comparePassword(hash []byte, password string) error {
 	return fmt.Errorf("stored hash is malformed (%T)", err)
 }
 
+// dummyPasswordHash is compared with the password when there is no account, so that the response takes as long as for an
+// incorrect password. Its cost must be the one hashPassword uses.
+const dummyPasswordHash = "$2a$10$FvVyYdSoC3xBo1Vv08ZgDetmm4BUopomKtMArDxQtdBbZ5NIrM4y6"
+
 type Authenticator struct {
 	ProfileRepository *store.ProfileRepository
+
+	// compare replaces comparePassword in tests.
+	compare func(hash []byte, password string) error
 }
 
 // Authenticate returns the profile with the given email and password, or ErrInvalidCredentials if there is none. It logs
@@ -159,10 +166,18 @@ type Authenticator struct {
 func (a *Authenticator) Authenticate(ctx context.Context, logger *slog.Logger, email, password string) (*Profile, error) {
 	ctx, span, _ := metrics.SpanFromContext(ctx, "authenticator.Authenticate")
 	defer span.End()
+
+	compare := a.compare
+	if compare == nil {
+		compare = comparePassword
+	}
+
 	email = NormalizeEmail(email)
 	res, err := a.ProfileRepository.GetProfileByEmail(ctx, email)
 	if err != nil {
 		if errors.Is(err, store.ErrNoRecord) {
+			// Only the time this takes matters. There is no account to log in to, even if the password matches.
+			_ = compare([]byte(dummyPasswordHash), password)
 			logger.InfoContext(ctx, "login rejected: account not found")
 			return nil, ErrInvalidCredentials
 		}
@@ -172,7 +187,7 @@ func (a *Authenticator) Authenticate(ctx context.Context, logger *slog.Logger, e
 	profile := convertGetProfileResultToProfile(ctx, res)
 	profile.db = a.ProfileRepository
 
-	err = comparePassword(profile.Account.Password, password)
+	err = compare(profile.Account.Password, password)
 	if err != nil {
 		if errors.Is(err, bcrypt.ErrMismatchedHashAndPassword) {
 			logger.InfoContext(ctx, "login rejected: incorrect password", slog.Int("profileID", profile.ID))
