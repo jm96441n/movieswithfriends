@@ -257,7 +257,8 @@ func (p *WatcherRepository) GetWatcherPartiesWithMovie(ctx context.Context, logg
 
 		assignFn(partyID, partyName)
 	}
-	return nil
+
+	return rows.Err()
 }
 
 const getPartiesWithoutMovieQuery = `
@@ -293,7 +294,8 @@ func (p *WatcherRepository) GetWatcherPartiesWithoutMovie(ctx context.Context, l
 
 		assignFn(partyID, partyName, movieCount)
 	}
-	return nil
+
+	return rows.Err()
 }
 
 const getPartiesWithMovieQueryByTMDBID = `
@@ -372,5 +374,6 @@ func (p *WatcherRepository) GetWatcherPartiesWithoutMovieByTMDBID(ctx context.Co
 
 		assignFn(partyID, partyName, movieCount)
 	}
-	return nil
+
+	return rows.Err()
 }

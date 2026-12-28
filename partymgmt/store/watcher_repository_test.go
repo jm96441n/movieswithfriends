@@ -2,11 +2,13 @@ package store_test
 
 import (
 	"context"
+	"errors"
 	"log/slog"
 	"slices"
 	"testing"
 	"time"
 
+	"github.com/jackc/pgx/v5/pgconn"
 	"github.com/jm96441n/movieswithfriends/partymgmt/store"
 	"github.com/jm96441n/movieswithfriends/testhelpers"
 )
@@ -172,4 +174,52 @@ func TestGetWatcherPartiesWithoutMovie(t *testing.T) {
 		want := map[string]int{"only the movie": 1, "the movie and others": 3, "two others": 2, "no movies": 0, "several members": 3}
 		testhelpers.Equals(t, want, byTMDBID(t, unsavedTMDBID))
 	})
+}
+
+// Postgres reports an error that occurs while a query runs only after pgx has returned the rows.
+func TestQueriesReturnErrorsFromReadingRows(t *testing.T) {
+	t.Parallel()
+
+	ctx := context.Background()
+	connPool := testhelpers.SetupConnPool(ctx, t, baseSchemaName+"_reading_rows_schema")
+	partyRepo := store.NewPartyRepository(connPool)
+	watcherRepo := store.NewWatcherRepository(connPool)
+
+	const tmdbID = 100
+	idMovie, err := store.NewMoviesRepository(connPool).CreateMovie(ctx, store.CreateMovieParams{Title: "Ronin", TMDBID: tmdbID})
+	testhelpers.Ok(t, err, "failed to create movie")
+	idWatcher := seedProfile(ctx, t, connPool)
+	withMovie, err := partyRepo.CreateParty(ctx, idWatcher, "with the movie", "aaaaaa")
+	testhelpers.Ok(t, err, "failed to create party")
+	testhelpers.Ok(t, partyRepo.AddMovieToParties(ctx, []int{withMovie}, idMovie, idWatcher), "failed to add movie")
+	_, err = partyRepo.CreateParty(ctx, idWatcher, "without the movie", "bbbbbb")
+	testhelpers.Ok(t, err, "failed to create party")
+
+	// The queries stay valid, but divide by zero as soon as they read a member.
+	_, err = connPool.Exec(ctx, `
+		alter table party_members rename to real_party_members;
+		create view party_members as select * from real_party_members where 1 / (id_party - id_party) = 0;`)
+	testhelpers.Ok(t, err, "failed to replace party_members")
+
+	tests := map[string]func() error{
+		"GetPartyMembers": func() error {
+			return partyRepo.GetPartyMembers(ctx, withMovie, func(string, string, int, time.Time, int) {})
+		},
+		"GetWatcherPartiesWithMovie": func() error {
+			return watcherRepo.GetWatcherPartiesWithMovie(ctx, slog.Default(), idWatcher, idMovie, func(int, string) {})
+		},
+		"GetWatcherPartiesWithoutMovie": func() error {
+			return watcherRepo.GetWatcherPartiesWithoutMovie(ctx, slog.Default(), idWatcher, idMovie, func(int, string, int) {})
+		},
+		"GetWatcherPartiesWithoutMovieByTMDBID": func() error {
+			return watcherRepo.GetWatcherPartiesWithoutMovieByTMDBID(ctx, slog.Default(), idWatcher, tmdbID, func(int, string, int) {})
+		},
+	}
+	for name, query := range tests {
+		t.Run(name, func(t *testing.T) {
+			err := query()
+			var pgErr *pgconn.PgError
+			testhelpers.Assert(t, errors.As(err, &pgErr) && pgErr.Code == "22012", "expected a division by zero, got %v", err)
+		})
+	}
 }

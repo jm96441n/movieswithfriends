@@ -486,6 +486,7 @@ func (p PartyRepository) GetPartyMembers(ctx context.Context, idParty int, assig
 	if err != nil {
 		return err
 	}
+	defer rows.Close()
 
 	for rows.Next() {
 		var (
@@ -501,7 +502,8 @@ func (p PartyRepository) GetPartyMembers(ctx context.Context, idParty int, assig
 		}
 		assignFn(firstName, lastName, id, joinDate, idProfile)
 	}
-	return nil
+
+	return rows.Err()
 }
 
 // There is no event log, so the activity is derived from the dates on the members and movies of the party.
