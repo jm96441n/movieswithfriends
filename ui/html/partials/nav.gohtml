@@ -51,6 +51,8 @@
         {{ if .IsAuthenticated }}
           <!-- Notification Bell -->
           <div class="dropdown me-lg-3">
+            <!-- hx-request: opening the menu again does not repeat a request that is still waiting, so it must end. Longer
+            than the server's own limit of 10 seconds -->
             <button
               class="btn btn-link text-body p-0"
               data-bs-toggle="dropdown"
@@ -58,7 +60,8 @@
               aria-expanded="false"
               hx-get="/notifications"
               hx-target="#notifications-list"
-              hx-trigger="click"
+              hx-trigger="show.bs.dropdown queue:none"
+              hx-request='{"timeout": 15000}'
             >
               <span class="visually-hidden">Notifications</span>
               <span class="d-inline-block position-relative">
@@ -73,16 +76,14 @@
                 ></span>
               </span>
             </button>
+            <!-- tabindex: the list has no links or buttons to focus, and must be focused to scroll with the keyboard.
+            main.js fills it with a loading text when it opens -->
             <ul
               class="dropdown-menu dropdown-menu-end"
               id="notifications-list"
-            >
-              <li>
-                <span class="dropdown-item-text text-muted"
-                  >No notifications</span
-                >
-              </li>
-            </ul>
+              aria-label="Notifications"
+              tabindex="0"
+            ></ul>
           </div>
         {{ end }}
         <!-- User Dropdown -->

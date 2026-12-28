@@ -4,6 +4,7 @@ document.addEventListener('DOMContentLoaded', () => {
   addAddPartyModalAfterSwapListener()
   addListenerForMovieAddedToPartiesEvent()
   addHtmxErrorAlertListener()
+  addNotificationMenuListeners()
 })
 
 function addAddPartyModalAfterSwapListener() {
@@ -34,10 +35,15 @@ function addListenerForMovieAddedToPartiesEvent() {
 // htmx ignores error responses, so without this a failed click does nothing visible
 function addHtmxErrorAlertListener() {
   // Requests made on page load have no triggering event, and nobody waits for them. The profile page's refresh after
-  // accepting an invitation is not a user action either: the accept itself worked, so there is nothing to try again
+  // accepting an invitation is not a user action either: the accept itself worked, so there is nothing to try again.
+  // The notification menu shows its own error
   const isUserAction = (evt) => {
     const trigger = evt.detail.requestConfig.triggeringEvent
-    return Boolean(trigger) && trigger.type !== 'InvitationAccepted'
+    return (
+      Boolean(trigger) &&
+      trigger.type !== 'InvitationAccepted' &&
+      !isNotificationListRequest(evt)
+    )
   }
 
   document.body.addEventListener('htmx:afterRequest', function (evt) {
@@ -58,6 +64,48 @@ function addHtmxErrorAlertListener() {
       }
     })
   }
+}
+
+function isNotificationListRequest(evt) {
+  return evt.detail.elt.id === 'notification-bell-btn'
+}
+
+// Finds the list when it is needed, because htmx replaces the menu when it restores a page from its history
+function addNotificationMenuListeners() {
+  const showText = (html) => {
+    document.getElementById('notifications-list').innerHTML = `<li>${html}</li>`
+  }
+
+  document.body.addEventListener('htmx:beforeRequest', function (evt) {
+    if (isNotificationListRequest(evt)) {
+      showText('<span class="dropdown-item-text text-muted">Loading...</span>')
+    }
+  })
+
+  document.body.addEventListener('htmx:afterRequest', function (evt) {
+    // The status is 0 when no response arrived
+    const { status } = evt.detail.xhr
+    if (isNotificationListRequest(evt) && (status === 0 || status >= 400)) {
+      showText(
+        '<span class="dropdown-item-text" role="alert">Could not load notifications. Close this menu and open it to try again.</span>'
+      )
+    }
+  })
+
+  // Bootstrap uses the arrow keys to move between menu items, which this list does not have, and stops them from
+  // scrolling. It listens on the document while the event is on its way to the list, so only the window is early enough
+  window.addEventListener(
+    'keydown',
+    function (evt) {
+      if (
+        evt.target.id === 'notifications-list' &&
+        (evt.key === 'ArrowUp' || evt.key === 'ArrowDown')
+      ) {
+        evt.stopPropagation()
+      }
+    },
+    true
+  )
 }
 
 // Shows the alert in the open dialog that contains the element, if there is one: screen readers ignore the page behind it

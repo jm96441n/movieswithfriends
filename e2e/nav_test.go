@@ -7,6 +7,7 @@ import (
 	"strings"
 	"sync/atomic"
 	"testing"
+	"time"
 
 	"github.com/jackc/pgx/v5/pgxpool"
 	"github.com/jm96441n/movieswithfriends/e2e/internal/helpers"
@@ -78,6 +79,277 @@ func testNotificationsOpenOnPhones(ctx context.Context, testConn *pgxpool.Pool, 
 			expectTopBarFits(t, page, 3)
 			expectMenuUsable(t, page)
 		}
+	}
+}
+
+func TestNotificationMenu(t *testing.T) {
+	t.Parallel()
+	ctx := context.Background()
+	connPool, page, port := helpers.SetupSuite(ctx, t)
+	url := fmt.Sprintf("http://localhost:%s", port)
+
+	tests := map[string]func(t *testing.T){
+		"testLoadingAndErrorText":     testNotificationsLoadingAndErrorText(ctx, connPool, page, url),
+		"testOneRequestPerOpening":    testNotificationsOneRequestPerOpening(ctx, connPool, page, url),
+		"testReopenedWhileLoading":    testNotificationsReopenedWhileLoading(ctx, connPool, page, url),
+		"testNoAnswer":                testNotificationsNoAnswer(ctx, connPool, page, url),
+		"testAfterBrowserBack":        testNotificationsAfterBrowserBack(ctx, connPool, page, url),
+		"testLongListScrollsWithKeys": testNotificationsScrollWithKeys(ctx, connPool, page, url),
+	}
+
+	for name, testFn := range tests {
+		t.Run(name, testFn)
+	}
+}
+
+// openPageWithNotifications logs in as a user with the given number of unread notifications and opens a page.
+func openPageWithNotifications(ctx context.Context, t *testing.T, testConn *pgxpool.Pool, page playwright.Page, url string, count int) {
+	t.Helper()
+	helpers.Setup(ctx, t, testConn, page)
+	account := seedLongNamedAccount(ctx, t, testConn, "@santa.com")
+	_, err := testConn.Exec(ctx, `INSERT INTO notifications (id_profile, message) SELECT $1, 'notification ' || n FROM generate_series(1, $2::int) n`, account.ProfileID, count)
+	helpers.Ok(t, err, "failed to seed notifications")
+	helpers.LoginAs(t, page, account)
+	_, err = page.Goto(url + "/parties")
+	helpers.Ok(t, err, "could not goto parties page")
+	helpers.Ok(t, playwright.NewPlaywrightAssertions().Locator(page.Locator("#notification-badge")).ToHaveText(fmt.Sprint(count)), "expected the unread count on the bell")
+}
+
+// holdNotifications makes requests for the list wait until the test answers them.
+func holdNotifications(t *testing.T, page playwright.Page) (next func() playwright.Route) {
+	t.Helper()
+	requests := make(chan playwright.Route, 10)
+	helpers.Ok(t, page.Route("**/notifications", func(route playwright.Route) { requests <- route }), "could not hold requests")
+	t.Cleanup(func() { _ = page.Unroute("**/notifications") })
+	return func() playwright.Route {
+		t.Helper()
+		select {
+		case route := <-requests:
+			return route
+		case <-time.After(10 * time.Second):
+			t.Fatal("expected a request for the notifications")
+			return nil
+		}
+	}
+}
+
+func testNotificationsLoadingAndErrorText(ctx context.Context, testConn *pgxpool.Pool, page playwright.Page, url string) func(*testing.T) {
+	return func(t *testing.T) {
+		openPageWithNotifications(ctx, t, testConn, page, url, 1)
+		nextRequest := holdNotifications(t, page)
+
+		asserter := playwright.NewPlaywrightAssertions()
+		bell := page.Locator("#notification-bell-btn")
+		list := page.Locator("#notifications-list")
+		serverError := func(route playwright.Route) error {
+			return route.Fulfill(playwright.RouteFulfillOptions{Status: playwright.Int(500)})
+		}
+		networkError := func(route playwright.Route) error { return route.Abort() }
+
+		// Fails before and after a success, and works again after each failure
+		for _, fail := range []func(playwright.Route) error{serverError, networkError} {
+			helpers.Ok(t, bell.Click(), "could not open the menu")
+			request := nextRequest()
+			helpers.Ok(t, asserter.Locator(list).ToHaveText("Loading..."), "expected the loading text")
+			helpers.Ok(t, fail(request), "could not fail the request")
+			helpers.Ok(t, asserter.Locator(list.GetByRole("alert")).ToHaveText("Could not load notifications. Close this menu and open it to try again."), "expected the error text")
+			helpers.Ok(t, asserter.Locator(page.Locator("#htmx-error")).ToHaveCount(0), "expected only one error message")
+			helpers.Ok(t, bell.Click(), "could not close the menu")
+			helpers.Ok(t, asserter.Locator(list).ToBeHidden(), "expected the menu to be closed")
+
+			helpers.Ok(t, bell.Click(), "could not open the menu")
+			request = nextRequest()
+			helpers.Ok(t, asserter.Locator(list).ToHaveText("Loading..."), "expected the loading text")
+			helpers.Ok(t, request.Continue(), "could not continue the request")
+			helpers.Ok(t, asserter.Locator(list).ToContainText("notification 1"), "expected the notification")
+			helpers.Ok(t, asserter.Locator(page.Locator("#notification-badge")).ToBeEmpty(), "expected the unread count to be cleared")
+			helpers.Ok(t, bell.Click(), "could not close the menu")
+		}
+	}
+}
+
+func testNotificationsOneRequestPerOpening(ctx context.Context, testConn *pgxpool.Pool, page playwright.Page, url string) func(*testing.T) {
+	return func(t *testing.T) {
+		openPageWithNotifications(ctx, t, testConn, page, url, 1)
+
+		// Set from the playwright goroutine
+		var requests atomic.Int32
+		page.OnRequest(func(r playwright.Request) {
+			if strings.HasSuffix(r.URL(), "/notifications") {
+				requests.Add(1)
+			}
+		})
+
+		asserter := playwright.NewPlaywrightAssertions()
+		bell := page.Locator("#notification-bell-btn")
+		list := page.Locator("#notifications-list")
+		press := func(key string) func() error {
+			return func() error { return bell.Press(key) }
+		}
+		click := func() error { return bell.Click() }
+
+		for i, way := range []struct{ open, close func() error }{
+			{click, click},
+			{press("Enter"), press("Enter")},
+			{press("Space"), press("Space")},
+			{press("ArrowDown"), press("Escape")},
+			{click, func() error { return page.Locator("h1").Click() }},
+		} {
+			_, err := page.ExpectResponse("**/notifications", way.open)
+			helpers.Ok(t, err, "expected a request when opening the menu, way %d", i)
+			helpers.Ok(t, asserter.Locator(list).ToContainText("notification 1"), "expected the notification")
+			helpers.Ok(t, asserter.Locator(list).ToBeVisible(), "expected the menu to be open")
+
+			helpers.Ok(t, way.close(), "could not close the menu, way %d", i)
+			helpers.Ok(t, asserter.Locator(list).ToBeHidden(), "expected the menu to be closed")
+			// Long enough for a request that should not be sent
+			page.WaitForTimeout(200)
+			helpers.Assert(t, requests.Load() == int32(i+1), "expected %d requests after closing the menu, got %d", i+1, requests.Load())
+		}
+	}
+}
+
+func testNotificationsReopenedWhileLoading(ctx context.Context, testConn *pgxpool.Pool, page playwright.Page, url string) func(*testing.T) {
+	return func(t *testing.T) {
+		openPageWithNotifications(ctx, t, testConn, page, url, 1)
+		nextRequest := holdNotifications(t, page)
+
+		// Set from the playwright goroutine
+		var requests atomic.Int32
+		page.OnRequest(func(r playwright.Request) {
+			if strings.HasSuffix(r.URL(), "/notifications") {
+				requests.Add(1)
+			}
+		})
+
+		asserter := playwright.NewPlaywrightAssertions()
+		bell := page.Locator("#notification-bell-btn")
+		list := page.Locator("#notifications-list")
+
+		helpers.Ok(t, bell.Click(), "could not open the menu")
+		first := nextRequest()
+		helpers.Ok(t, bell.Click(), "could not close the menu")
+		helpers.Ok(t, asserter.Locator(list).ToBeHidden(), "expected the menu to be closed")
+		helpers.Ok(t, bell.Click(), "could not reopen the menu")
+		helpers.Ok(t, asserter.Locator(list).ToHaveText("Loading..."), "expected the loading text")
+
+		// The answer that is on its way is used, instead of asking again
+		helpers.Ok(t, first.Continue(), "could not continue the request")
+		helpers.Ok(t, asserter.Locator(list).ToContainText("notification 1"), "expected the notification")
+		helpers.Ok(t, asserter.Locator(list).ToBeVisible(), "expected the menu to be open")
+		// Long enough for a request that should not be sent
+		page.WaitForTimeout(200)
+		helpers.Assert(t, requests.Load() == 1, "expected one request, got %d", requests.Load())
+	}
+}
+
+func testNotificationsNoAnswer(ctx context.Context, testConn *pgxpool.Pool, page playwright.Page, url string) func(*testing.T) {
+	return func(t *testing.T) {
+		openPageWithNotifications(ctx, t, testConn, page, url, 1)
+		nextRequest := holdNotifications(t, page)
+
+		asserter := playwright.NewPlaywrightAssertions()
+		bell := page.Locator("#notification-bell-btn")
+		list := page.Locator("#notifications-list")
+
+		// The page's own time limit, but shorter
+		limit, err := bell.GetAttribute("hx-request")
+		helpers.Ok(t, err, "could not get the time limit")
+		setLimit := `(bell, limit) => bell.setAttribute('hx-request', limit)`
+		_, err = bell.Evaluate(setLimit, strings.Replace(limit, "15000", "500", 1))
+		helpers.Ok(t, err, "could not shorten the time limit")
+
+		helpers.Ok(t, bell.Click(), "could not open the menu")
+		nextRequest()
+		helpers.Ok(t, asserter.Locator(list.GetByRole("alert")).ToContainText("Could not load notifications."), "expected the error text")
+		helpers.Ok(t, asserter.Locator(page.Locator("#htmx-error")).ToHaveCount(0), "expected only one error message")
+
+		_, err = bell.Evaluate(setLimit, limit)
+		helpers.Ok(t, err, "could not restore the time limit")
+		helpers.Ok(t, bell.Click(), "could not close the menu")
+		helpers.Ok(t, bell.Click(), "could not reopen the menu")
+		helpers.Ok(t, nextRequest().Continue(), "could not continue the request")
+		helpers.Ok(t, asserter.Locator(list).ToContainText("notification 1"), "expected the notification")
+	}
+}
+
+// htmx replaces the whole page, including the menu, when it goes back to an earlier search.
+func testNotificationsAfterBrowserBack(ctx context.Context, testConn *pgxpool.Pool, page playwright.Page, url string) func(*testing.T) {
+	return func(t *testing.T) {
+		openPageWithNotifications(ctx, t, testConn, page, url, 1)
+		asserter := playwright.NewPlaywrightAssertions()
+		_, err := page.Goto(url + "/movies")
+		helpers.Ok(t, err, "could not goto the search page")
+		_, err = page.Evaluate(`() => { document.querySelector('nav').original = true }`)
+		helpers.Ok(t, err, "could not mark the menu")
+		// The results do not matter here, so do not wait for TMDB
+		helpers.Ok(t, page.Route("**/movies?search=*", func(route playwright.Route) {
+			_ = route.Fulfill(playwright.RouteFulfillOptions{ContentType: playwright.String("text/html"), Body: "<p>No results</p>"})
+		}), "could not answer searches")
+		t.Cleanup(func() { _ = page.Unroute("**/movies?search=*") })
+		for _, term := range []string{"matrix", "heat"} {
+			helpers.FillInField(t, helpers.FormField{Label: "Search", Value: term}, page)
+			helpers.Ok(t, asserter.Page(page).ToHaveURL(regexp.MustCompile(`/movies\?search=`+term+`$`)), "expected the search in the URL")
+		}
+		_, err = page.GoBack()
+		helpers.Ok(t, err, "could not go back")
+		_, err = page.WaitForFunction(`() => document.querySelector('nav') && !document.querySelector('nav').original`, nil)
+		helpers.Ok(t, err, "expected htmx to replace the menu")
+
+		nextRequest := holdNotifications(t, page)
+		list := page.Locator("#notifications-list")
+		helpers.Ok(t, page.Locator("#notification-bell-btn").Click(), "could not open the menu")
+		request := nextRequest()
+		helpers.Ok(t, asserter.Locator(list).ToHaveText("Loading..."), "expected the loading text")
+		helpers.Ok(t, request.Fulfill(playwright.RouteFulfillOptions{Status: playwright.Int(500)}), "could not fail the request")
+		helpers.Ok(t, asserter.Locator(list.GetByRole("alert")).ToContainText("Could not load notifications."), "expected the error text")
+	}
+}
+
+func testNotificationsScrollWithKeys(ctx context.Context, testConn *pgxpool.Pool, page playwright.Page, url string) func(*testing.T) {
+	return func(t *testing.T) {
+		openPageWithNotifications(ctx, t, testConn, page, url, 10)
+		size := page.ViewportSize()
+		helpers.Ok(t, page.SetViewportSize(1280, 400), "could not resize page")
+		t.Cleanup(func() { _ = page.SetViewportSize(size.Width, size.Height) })
+
+		asserter := playwright.NewPlaywrightAssertions()
+		bell := page.Locator("#notification-bell-btn")
+		list := page.GetByRole("list", playwright.PageGetByRoleOptions{Name: "Notifications"})
+		press := func(key string) {
+			t.Helper()
+			helpers.Ok(t, page.Keyboard().Press(key), "could not press %s", key)
+		}
+		// Also waits for the scrolling to stop, because a key pressed while it is still moving can be lost
+		waitForScroll := func(condition string) {
+			t.Helper()
+			_, err := page.WaitForFunction(`() => {
+				const list = document.getElementById('notifications-list')
+				if (list.lastTop !== list.scrollTop) {
+					list.lastTop = list.scrollTop
+					list.stoppedAt = performance.now()
+				}
+				return performance.now() - list.stoppedAt > 200 && `+condition+`
+			}`, nil, playwright.PageWaitForFunctionOptions{Timeout: playwright.Float(5000)})
+			helpers.Ok(t, err, "expected %s", condition)
+		}
+
+		helpers.Ok(t, bell.Press("Enter"), "could not open the menu")
+		helpers.Ok(t, asserter.Locator(page.Locator("#notifications-list")).ToContainText("notification 10"), "expected the notifications")
+		press("Tab")
+		helpers.Ok(t, asserter.Locator(page.Locator("#notifications-list")).ToBeFocused(), "expected the list to be focused")
+		press("ArrowDown")
+		waitForScroll("list.scrollTop > 0")
+		press("ArrowUp")
+		waitForScroll("list.scrollTop === 0")
+		press("End")
+		waitForScroll("list.scrollTop + list.clientHeight >= list.scrollHeight - 1")
+		helpers.Ok(t, asserter.Locator(list).ToBeFocused(), "expected the list to have a name and tabindex")
+		helpers.Ok(t, asserter.Locator(list).ToHaveAttribute("tabindex", "0"), "expected the list to be focusable in every browser")
+
+		press("Escape")
+		helpers.Ok(t, asserter.Locator(page.Locator("#notifications-list")).ToBeHidden(), "expected the menu to be closed")
+		helpers.Ok(t, asserter.Locator(bell).ToBeFocused(), "expected the bell to be focused")
 	}
 }
 
