@@ -189,18 +189,18 @@ func (p *ProfileAggregatorService) getParties(ctx context.Context, profileID int
 // watchHistoryPageSize must match the LIMIT of the query in WatcherRepository.GetWatchedMoviesForWatcher.
 const watchHistoryPageSize = 5
 
+// GetWatchPaginatedHistory returns a page of the watch history. Pages start at 1. If pageNum is past the last page, it
+// returns the last page, and CurPage says which one that is.
 func (p *ProfileAggregatorService) GetWatchPaginatedHistory(ctx context.Context, logger *slog.Logger, profileID, pageNum int) (MovieData, error) {
 	ctx, span, _ := metrics.SpanFromContext(ctx, "profileAggregatorService.GetWatchPaginatedHistory")
 	defer span.End()
-
-	offset := watchHistoryPageSize * (pageNum - 1)
 
 	watcher, err := p.watcherService.NewWatcher(ctx, profileID)
 	if err != nil {
 		return MovieData{}, err
 	}
 
-	watchedMovies, numMovies, err := watcher.GetWatchHistory(ctx, logger, offset)
+	numMovies, err := watcher.CountWatchedMovies(ctx, logger)
 	if err != nil {
 		return MovieData{}, err
 	}
@@ -208,6 +208,14 @@ func (p *ProfileAggregatorService) GetWatchPaginatedHistory(ctx context.Context,
 	numPages := numMovies / watchHistoryPageSize
 	if numMovies > numPages*watchHistoryPageSize {
 		numPages++
+	}
+
+	// Limit the page before calculating the offset, which could overflow otherwise.
+	curPage := max(1, min(pageNum, numPages))
+
+	watchedMovies, err := watcher.GetWatchHistory(ctx, watchHistoryPageSize*(curPage-1))
+	if err != nil {
+		return MovieData{}, err
 	}
 
 	movies := make([]partymgmt.PartyMovie, 0, len(watchedMovies))
@@ -224,7 +232,7 @@ func (p *ProfileAggregatorService) GetWatchPaginatedHistory(ctx context.Context,
 
 	return MovieData{
 		NumPages:      numPages,
-		CurPage:       pageNum,
+		CurPage:       curPage,
 		WatchedMovies: movies,
 	}, nil
 }

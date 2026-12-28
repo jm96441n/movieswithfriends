@@ -808,6 +808,32 @@ func TestLoginHandler_MalformedStoredPassword(t *testing.T) {
 
 var watchedMovieRegex = regexp.MustCompile(`(?s)<tr class="recently-watched-movie">.*?</td>`)
 
+// addWatchedMovies adds a watched movie for each runtime to the party. They are named "Movie 0" and up, newest first.
+func (e *profileEditEnv) addWatchedMovies(t *testing.T, idParty, idMember int, runtimes ...*int) {
+	t.Helper()
+
+	for i, runtime := range runtimes {
+		_, err := e.connPool.Exec(context.Background(), `with movie as (
+				insert into movies (title, poster_url, tmdb_id, overview, tagline, runtime) values ($1, '', $5 + 1, '', '', $2) returning id_movie
+			)
+			insert into party_movies (id_party, id_movie, id_added_by, watch_status, watch_date)
+			select $3, id_movie, $4, 'watched', now() - $5 * interval '1 day' from movie`,
+			fmt.Sprintf("Movie %d", i), runtime, idParty, idMember, i)
+		testhelpers.Ok(t, err, "failed to add watched movie")
+	}
+}
+
+// sessionCookies returns the cookies of a new session of the profile. Unlike a recorded response, they are safe for
+// concurrent use.
+func (e *profileEditEnv) sessionCookies(t *testing.T, profileID int) []*http.Cookie {
+	t.Helper()
+
+	rec := httptest.NewRecorder()
+	err := e.sessionStore.SetProfileSessionValues(context.Background(), rec, httptest.NewRequest(http.MethodGet, "/login", nil), 0, 0, profileID, "", "")
+	testhelpers.Ok(t, err, "failed to create session")
+	return rec.Result().Cookies()
+}
+
 func TestWatchHistory_ShowsRuntimeOfEachMovie(t *testing.T) {
 	t.Parallel()
 
@@ -821,21 +847,8 @@ func TestWatchHistory_ShowsRuntimeOfEachMovie(t *testing.T) {
 
 	// The newest is listed first, so the last movie is on the second page.
 	unknown, zero, short, hour, long, other := (*int)(nil), new(0), new(45), new(60), new(170), new(96)
-	for i, runtime := range []*int{unknown, zero, short, hour, long, other} {
-		_, err := env.connPool.Exec(ctx, `with movie as (
-				insert into movies (title, poster_url, tmdb_id, overview, tagline, runtime) values ($1, '', $5 + 1, '', '', $2) returning id_movie
-			)
-			insert into party_movies (id_party, id_movie, id_added_by, watch_status, watch_date)
-			select $3, id_movie, $4, 'watched', now() - $5 * interval '1 day' from movie`,
-			fmt.Sprintf("Movie %d", i), runtime, idParty, profile.ID, i)
-		testhelpers.Ok(t, err, "failed to add watched movie")
-	}
-
-	loginRec := httptest.NewRecorder()
-	err = env.sessionStore.SetProfileSessionValues(ctx, loginRec, httptest.NewRequest(http.MethodGet, "/login", nil), 0, 0, profile.ID, "", "")
-	testhelpers.Ok(t, err, "failed to create session")
-	// Read once here, because Result is not safe for concurrent use.
-	cookies := loginRec.Result().Cookies()
+	env.addWatchedMovies(t, idParty, profile.ID, unknown, zero, short, hour, long, other)
+	cookies := env.sessionCookies(t, profile.ID)
 
 	firstPage := []string{"Movie 0", "Movie 1", "Movie 2 0h 45m", "Movie 3 1h 0m", "Movie 4 2h 50m"}
 	tests := map[string]struct {
@@ -869,6 +882,97 @@ func TestWatchHistory_ShowsRuntimeOfEachMovie(t *testing.T) {
 				got = append(got, strings.Join(strings.Fields(tagRegex.ReplaceAllString(cell, " ")), " "))
 			}
 			testhelpers.Equals(t, tc.want, got)
+		})
+	}
+}
+
+func TestGetPaginatedWatchHistoryHandler_Page(t *testing.T) {
+	t.Parallel()
+
+	ctx := context.Background()
+	env := newProfileEditEnv(t, "identityaccess_http_watch_history_page_schema")
+	handlers := env.newHandlers(t, slog.New(slog.DiscardHandler))
+
+	watcher := env.createProfile(t, "jane@example.com")
+	idParty, err := partymgmtstore.NewPartyRepository(env.connPool).CreateParty(ctx, watcher.ID, "Movie Club", "abcdef")
+	testhelpers.Ok(t, err, "failed to create party")
+	env.addWatchedMovies(t, idParty, watcher.ID, make([]*int, 11)...) // 3 pages
+	watcherCookies := env.sessionCookies(t, watcher.ID)
+	newcomerCookies := env.sessionCookies(t, env.createProfile(t, "new@example.com").ID)
+
+	const (
+		maxInt64     = "9223372036854775807"
+		emptyMessage = "Nothing watched yet"
+	)
+	tests := map[string]struct {
+		query    string
+		newcomer bool
+		// notHTMX is set for a request that a browser makes when the user opens the URL.
+		notHTMX        bool
+		historyRestore bool
+
+		wantStatus   int
+		wantLocation string
+		wantPage     string
+		wantMovies   int
+	}{
+		"no page":                     {query: "", wantStatus: http.StatusOK, wantPage: "1", wantMovies: 5},
+		"empty page":                  {query: "?page=", wantStatus: http.StatusOK, wantPage: "1", wantMovies: 5},
+		"last page":                   {query: "?page=3", wantStatus: http.StatusOK, wantPage: "3", wantMovies: 1},
+		"just past the last page":     {query: "?page=4", wantStatus: http.StatusOK, wantPage: "3", wantMovies: 1},
+		"offset overflows":            {query: "?page=" + maxInt64, wantStatus: http.StatusOK, wantPage: "3", wantMovies: 1},
+		"offset overflows below 0":    {query: "?page=2305843009213693953", wantStatus: http.StatusOK, wantPage: "3", wantMovies: 1},
+		"offset overflows to 0":       {query: "?page=4611686018427387905", wantStatus: http.StatusOK, wantPage: "3", wantMovies: 1},
+		"page overflows":              {query: "?page=9223372036854775808", wantStatus: http.StatusBadRequest},
+		"page 0":                      {query: "?page=0", wantStatus: http.StatusBadRequest},
+		"negative page":               {query: "?page=-1", wantStatus: http.StatusBadRequest},
+		"not a number":                {query: "?page=abc", wantStatus: http.StatusBadRequest},
+		"nothing watched":             {query: "?page=1", newcomer: true, wantStatus: http.StatusOK},
+		"nothing watched, large page": {query: "?page=" + maxInt64, newcomer: true, wantStatus: http.StatusOK},
+		"opened directly":             {query: "?page=2", notHTMX: true, wantStatus: http.StatusSeeOther, wantLocation: "/profile"},
+		"opened directly, page 0":     {query: "?page=0", notHTMX: true, wantStatus: http.StatusBadRequest},
+		"restored from history":       {query: "?page=2", historyRestore: true, wantStatus: http.StatusSeeOther, wantLocation: "/profile"},
+	}
+
+	activePageRegex := regexp.MustCompile(`(?s)class="page-item active"\s*>\s*<a\s+hx-get="/profile/watched\?page=(\d+)"`)
+	for name, tc := range tests {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+
+			req := httptest.NewRequest(http.MethodGet, "/profile/watched"+tc.query, nil)
+			if !tc.notHTMX {
+				req.Header.Set("HX-Request", "true")
+			}
+			if tc.historyRestore {
+				req.Header.Set("HX-History-Restore-Request", "true")
+			}
+			cookies := watcherCookies
+			if tc.newcomer {
+				cookies = newcomerCookies
+			}
+			for _, c := range cookies {
+				req.AddCookie(c)
+			}
+			rec := httptest.NewRecorder()
+			handlers.GetPaginatedWatchHistoryHandler(rec, req)
+
+			testhelpers.Equals(t, tc.wantStatus, rec.Code)
+			testhelpers.Equals(t, tc.wantLocation, rec.Header().Get("Location"))
+			if tc.wantStatus != http.StatusOK {
+				return
+			}
+
+			body := rec.Body.String()
+			testhelpers.Equals(t, tc.newcomer, strings.Contains(body, emptyMessage))
+			testhelpers.Equals(t, tc.wantMovies, len(watchedMovieRegex.FindAllString(body, -1)))
+			var activePage string
+			if match := activePageRegex.FindStringSubmatch(body); match != nil {
+				activePage = match[1]
+			}
+			testhelpers.Equals(t, tc.wantPage, activePage)
+			if strings.Contains(body, "page=4") {
+				t.Errorf("expected no link past the last page, got %s", body)
+			}
 		})
 	}
 }

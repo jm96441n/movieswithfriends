@@ -144,25 +144,32 @@ func (h *Handlers) ProfileEditHandler(w http.ResponseWriter, r *http.Request) {
 	http.Redirect(w, r, "/profile", http.StatusSeeOther)
 }
 
-// GetPaginatedWatchHistoryHandler returns paginated watch history for the user's profile.
+// GetPaginatedWatchHistoryHandler returns a page of the user's watch history for htmx to put in the profile page. A page
+// past the last one gets the last one, because the history may have become shorter since the links were rendered.
 func (h *Handlers) GetPaginatedWatchHistoryHandler(w http.ResponseWriter, r *http.Request) {
 	ctx := r.Context()
 	logger := h.logger.With("handler", "GetPaginatedWatchHistoryHandler")
 	logger.DebugContext(ctx, "getting paginated movies list")
 
-	profileID, err := h.sessionStore.GetProfileIDFromSession(ctx, r)
-	if err != nil {
-		h.renderer.ServerError(w, r, err)
-		return
-	}
-
-	page := r.URL.Query().Get("page")
+	page := r.FormValue("page")
 
 	if page == "" {
 		page = "1"
 	}
 
 	pageNum, err := strconv.Atoi(page)
+	if err != nil || pageNum < 1 {
+		h.renderer.ClientError(w, r, http.StatusBadRequest, "invalid page")
+		return
+	}
+
+	// The list is only part of a page, so somebody who opens its URL gets the page it belongs to.
+	if !web.WantsFragment(w, r) {
+		web.Redirect(w, r, "/profile")
+		return
+	}
+
+	profileID, err := h.sessionStore.GetProfileIDFromSession(ctx, r)
 	if err != nil {
 		h.renderer.ServerError(w, r, err)
 		return
@@ -174,14 +181,10 @@ func (h *Handlers) GetPaginatedWatchHistoryHandler(w http.ResponseWriter, r *htt
 		return
 	}
 
-	if web.WantsFragment(w, r) {
-		templateData := h.NewProfilesTemplateData(r, w, "/profile")
-		templateData.SetWatchedMovies(movieData.WatchedMovies)
-		templateData.SetPagination(pageNum, movieData.NumPages)
-		h.renderer.RenderPartial(w, r, http.StatusOK, "profiles/partials/watch_list.gohtml", templateData)
-		return
-
-	}
+	templateData := h.NewProfilesTemplateData(r, w, "/profile")
+	templateData.SetWatchedMovies(movieData.WatchedMovies)
+	templateData.SetPagination(movieData.CurPage, movieData.NumPages)
+	h.renderer.RenderPartial(w, r, http.StatusOK, "profiles/partials/watch_list.gohtml", templateData)
 }
 
 // parseEditProfileForm parses the profile edit form data.

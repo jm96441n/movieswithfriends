@@ -45,20 +45,21 @@ func (s WatcherService) GetWatchHistory(ctx context.Context, logger *slog.Logger
 	return watchedMovies, numRecords, nil
 }
 
-func (w Watcher) GetWatchHistory(ctx context.Context, logger *slog.Logger, offset int) ([]store.WatchedMoviesForWatcherResult, int, error) {
+// GetWatchHistory returns a page of the movies that the watcher's parties have watched, newest first, after skipping
+// offset movies.
+func (w Watcher) GetWatchHistory(ctx context.Context, offset int) ([]store.WatchedMoviesForWatcherResult, error) {
 	ctx, span, _ := metrics.SpanFromContext(ctx, "Watcher.GetWatchHistory")
 	defer span.End()
-	watchedMovies, err := w.db.GetWatchedMoviesForWatcher(ctx, w.ID, offset)
-	if err != nil {
-		return nil, 0, err
-	}
 
-	numRecords, err := w.db.GetWatchedMoviesCountForMember(ctx, logger, w.ID)
-	if err != nil {
-		return nil, 0, err
-	}
+	return w.db.GetWatchedMoviesForWatcher(ctx, w.ID, offset)
+}
 
-	return watchedMovies, numRecords, nil
+// CountWatchedMovies returns the number of movies in the whole watch history.
+func (w Watcher) CountWatchedMovies(ctx context.Context, logger *slog.Logger) (int, error) {
+	ctx, span, _ := metrics.SpanFromContext(ctx, "Watcher.CountWatchedMovies")
+	defer span.End()
+
+	return w.db.GetWatchedMoviesCountForMember(ctx, logger, w.ID)
 }
 
 func (w Watcher) GetPartiesAndInvitedParties(ctx context.Context, ps PartyService) ([]Party, []Party, error) {

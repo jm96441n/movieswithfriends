@@ -38,7 +38,8 @@ func testCanViewProfile(ctx context.Context, testConn *pgxpool.Pool, page playwr
 		setupProfileViewData(ctx, t, testConn, currentAccount)
 		helpers.LoginAs(t, page, currentAccount)
 
-		_, err := page.Goto(fmt.Sprintf("http://localhost:%s/profile", appPort))
+		profileURL := fmt.Sprintf("http://localhost:%s/profile", appPort)
+		_, err := page.Goto(profileURL)
 		helpers.Ok(t, err, "could not goto profile page")
 
 		pageAssertions := playwright.NewPlaywrightAssertions()
@@ -92,6 +93,7 @@ func testCanViewProfile(ctx context.Context, testConn *pgxpool.Pool, page playwr
 
 		err = pageAssertions.Locator(pagination).ToHaveText("First 2 3 4 Last")
 		helpers.Ok(t, err, "expected pagination to have text 'First 2 3 4 Last', got %v", err)
+		helpers.Ok(t, pageAssertions.Page(page).ToHaveURL(profileURL), "expected paging to keep the URL")
 
 		err = pageAssertions.Locator(recentlyWatchedMovies).ToHaveCount(1)
 		helpers.Ok(t, err, "expected 1 recently watched movies, got %v", err)
@@ -108,6 +110,23 @@ func testCanViewProfile(ctx context.Context, testConn *pgxpool.Pool, page playwr
 
 		err = pageAssertions.Locator(recentlyWatchedMovies).ToHaveCount(5)
 		helpers.Ok(t, err, "expected 5 recently watched movies, got %v", err)
+
+		// going back after paging opens the whole profile page, not only the list
+		helpers.Ok(t, pagination.Locator("text=3").Click(), "could not click button 3 in pagination")
+		helpers.Ok(t, pageAssertions.Locator(pagination).ToHaveText("First 2 3 4 Last"), "expected the third page")
+		_, err = page.Goto(fmt.Sprintf("http://localhost:%s/parties", appPort))
+		helpers.Ok(t, err, "could not leave the profile page")
+		_, err = page.GoBack()
+		helpers.Ok(t, err, "could not go back")
+		helpers.Ok(t, pageAssertions.Page(page).ToHaveURL(profileURL), "expected to be back on the profile page")
+		helpers.LocatorHasText(t, page, pageAssertions, "#profile-name", "Buddy TheElf")
+		helpers.Ok(t, pageAssertions.Locator(recentlyWatchedMovies).ToHaveCount(5), "expected the watch history once")
+
+		// opening the URL of the list opens the profile page
+		_, err = page.Goto(profileURL + "/watched?page=2")
+		helpers.Ok(t, err, "could not open the URL of the list")
+		helpers.Ok(t, pageAssertions.Page(page).ToHaveURL(profileURL), "expected to be sent to the profile page")
+		helpers.LocatorHasText(t, page, pageAssertions, "#profile-name", "Buddy TheElf")
 	}
 }
 
