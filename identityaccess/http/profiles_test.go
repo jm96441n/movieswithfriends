@@ -2,7 +2,9 @@ package http_test
 
 import (
 	"bytes"
+	"cmp"
 	"context"
+	"errors"
 	"fmt"
 	"html"
 	"log/slog"
@@ -12,11 +14,13 @@ import (
 	"net/url"
 	"regexp"
 	"slices"
+	"strconv"
 	"strings"
 	"testing"
 	"testing/fstest"
 
 	"github.com/gorilla/sessions"
+	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgxpool"
 	"github.com/jm96441n/movieswithfriends/identityaccess"
 	identityaccesshttp "github.com/jm96441n/movieswithfriends/identityaccess/http"
@@ -927,4 +931,204 @@ func TestProfileShowHandler_Parties(t *testing.T) {
 			}
 		})
 	}
+}
+
+// cancelQueries makes the queries that contain a text fail.
+type cancelQueries struct{ containing string }
+
+func (c cancelQueries) TraceQueryStart(ctx context.Context, _ *pgx.Conn, data pgx.TraceQueryStartData) context.Context {
+	if !strings.Contains(data.SQL, c.containing) {
+		return ctx
+	}
+	ctx, cancel := context.WithCancel(ctx)
+	cancel()
+	return ctx
+}
+
+func (cancelQueries) TraceQueryEnd(context.Context, *pgx.Conn, pgx.TraceQueryEndData) {}
+
+// unsavableCodec reads session cookies, but fails to write them.
+type unsavableCodec struct {
+	codec interface {
+		Decode(name, value string, dst any) error
+	}
+}
+
+func (c unsavableCodec) Decode(name, value string, dst any) error {
+	return c.codec.Decode(name, value, dst)
+}
+
+func (unsavableCodec) Encode(string, any) (string, error) {
+	return "", errors.New("cannot encode session")
+}
+
+func TestProfileHandlers_LogFailuresOnce(t *testing.T) {
+	t.Parallel()
+
+	ctx := context.Background()
+	env := newProfileEditEnv(t, "identityaccess_http_profile_failure_logs_schema")
+	const missingID = 999999
+
+	withPool := func(connPool *pgxpool.Pool) *profileEditEnv {
+		broken := *env
+		broken.connPool = connPool
+		broken.profileSvc = identityaccess.NewProfileService(store.NewProfileRepository(connPool), partymgmtstore.NewInvitationsRepository(connPool))
+		return &broken
+	}
+	databaseDown := withPool(newClosedPool(t))
+
+	config := env.connPool.Config()
+	config.ConnConfig.Tracer = cancelQueries{containing: "count(party_movies.*)"}
+	countFailsPool, err := pgxpool.NewWithConfig(ctx, config)
+	testhelpers.Ok(t, err, "failed to create pool")
+	t.Cleanup(countFailsPool.Close)
+
+	// Sessions cannot be read without a key.
+	unreadable := web.NewCookieStore(nil)
+	unsavable := web.NewCookieStore([]byte("test-key"))
+	unsavable.Codecs[0] = unsavableCodec{unsavable.Codecs[0]}
+
+	type testCase struct {
+		handler func(*identityaccesshttp.Handlers) http.HandlerFunc
+		env     *profileEditEnv
+		// cookieStore defaults to a working one.
+		cookieStore *sessions.CookieStore
+		// profileID defaults to the ID of a profile that exists.
+		profileID int
+		// garbage replaces the cookie with one that cannot be decoded, which is not an error.
+		garbage   bool
+		wantCode  int
+		wantLevel string
+		// wantMsg is the start of the message, and wantAttr is another part of the record. %d is the profile ID.
+		wantMsg, wantAttr string
+	}
+	tests := map[string]testCase{
+		"show, watch count fails": {
+			handler: func(h *identityaccesshttp.Handlers) http.HandlerFunc { return h.ProfileShowHandler },
+			env:     withPool(countFailsPool), wantCode: http.StatusInternalServerError,
+			wantLevel: "ERROR", wantMsg: "failed to load profile %d: ", wantAttr: `"path":"/profile/path"`,
+		},
+		"edit, session renewal fails": {
+			handler: func(h *identityaccesshttp.Handlers) http.HandlerFunc { return h.ProfileEditHandler },
+			env:     env, cookieStore: unsavable, wantCode: http.StatusInternalServerError,
+			wantLevel: "ERROR", wantMsg: "failed to renew session of profile %d: failed to save session: ", wantAttr: `"path":"/profile/path"`,
+		},
+	}
+	for name, handler := range map[string]func(*identityaccesshttp.Handlers) http.HandlerFunc{
+		"show":      func(h *identityaccesshttp.Handlers) http.HandlerFunc { return h.ProfileShowHandler },
+		"edit page": func(h *identityaccesshttp.Handlers) http.HandlerFunc { return h.ProfileEditPageHandler },
+		"edit":      func(h *identityaccesshttp.Handlers) http.HandlerFunc { return h.ProfileEditHandler },
+	} {
+		tests[name+", database failure"] = testCase{
+			handler: handler, env: databaseDown, wantCode: http.StatusInternalServerError,
+			wantLevel: "ERROR", wantMsg: "failed to load profile %d: ", wantAttr: `"path":"/profile/path"`,
+		}
+		tests[name+", unreadable session"] = testCase{
+			handler: handler, env: env, cookieStore: unreadable, wantCode: http.StatusInternalServerError,
+			wantLevel: "ERROR", wantMsg: "failed to read session: ", wantAttr: `"path":"/profile/path"`,
+		}
+		tests[name+", missing profile"] = testCase{
+			handler: handler, env: env, profileID: missingID, wantCode: http.StatusSeeOther,
+			wantLevel: "ERROR", wantMsg: "session has no usable profile, logging user out", wantAttr: `"error":"failed to load profile %d: `,
+		}
+		tests[name+", undecodable cookie"] = testCase{
+			handler: handler, env: env, garbage: true, wantCode: http.StatusSeeOther,
+		}
+	}
+
+	i := 0
+	for name, tc := range tests {
+		i++
+		email := fmt.Sprintf("ingrid%d@example.com", i)
+		profile := env.createProfile(t, email)
+
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+
+			profileID := cmp.Or(tc.profileID, profile.ID)
+			form := url.Values{
+				"firstName": {"Ingrid"}, "lastName": {"Bergman"}, "email": {email},
+				"currentPassword": {profileEditPassword}, "newPassword": {"1NewPassword"}, "confirmPassword": {"1NewPassword"},
+			}
+			login := httptest.NewRecorder()
+			err := env.sessionStore.SetProfileSessionValues(ctx, login, httptest.NewRequest(http.MethodPost, "/login", nil), profile.Account.ID, 1, profileID, "Ingrid Bergman", email)
+			testhelpers.Ok(t, err, "failed to create session")
+			cookie := login.Result().Cookies()[0]
+			if tc.garbage {
+				cookie.Value = "stale*cookie"
+			}
+			req := httptest.NewRequest(http.MethodPost, "/profile/path", strings.NewReader(form.Encode()))
+			req.Header.Set("Content-Type", "application/x-www-form-urlencoded")
+			req.AddCookie(cookie)
+
+			var buf bytes.Buffer
+			logger := slog.New(slog.NewJSONHandler(&buf, &slog.HandlerOptions{Level: slog.LevelDebug}))
+			env := *tc.env
+			env.sessionStore = newTestSessionStore(web.NewSessionAccessor(cmp.Or(tc.cookieStore, env.cookieStore), logger), &fakeRevoker{})
+			rec := httptest.NewRecorder()
+			tc.handler(env.newHandlers(t, logger))(rec, req)
+
+			testhelpers.Equals(t, tc.wantCode, rec.Code)
+			logs := buf.String()
+			for _, secret := range []string{"example.com", "Ingrid", "Bergman", profileEditPassword, "1NewPassword", cookie.Value} {
+				testhelpers.Assert(t, !strings.Contains(logs, secret), "expected %q not to be logged, got %s", secret, logs)
+			}
+			if tc.garbage {
+				testhelpers.Assert(t, !strings.Contains(logs, `"level":"ERROR"`), "expected no error records, got %s", logs)
+				testhelpers.Assert(t, strings.Contains(logs, `"level":"INFO","msg":"could not decode existing session cookie`), "expected the reason to be logged, got %s", logs)
+				return
+			}
+
+			var records []string
+			for _, record := range recordsAboveDebug(logs) {
+				// A successful password change is logged before the session is renewed.
+				if !strings.Contains(record, `"msg":"req to update profile"`) && !strings.Contains(record, `"msg":"updated profile"`) {
+					records = append(records, record)
+				}
+			}
+			testhelpers.Assert(t, len(records) == 1, "expected one record of the failure, got %s", logs)
+			for _, want := range []string{fmt.Sprintf(`"level":%q,"msg":"%s`, tc.wantLevel, tc.wantMsg), tc.wantAttr} {
+				want = strings.ReplaceAll(want, "%d", strconv.Itoa(profileID))
+				testhelpers.Assert(t, strings.Contains(records[0], want), "expected a record with %s, got %s", want, records[0])
+			}
+		})
+	}
+}
+
+func TestAuthenticateMiddleware_LogsProfileFailureOnce(t *testing.T) {
+	t.Parallel()
+
+	env := newProfileEditEnv(t, "identityaccess_http_middleware_failure_logs_schema")
+	profile := env.createProfile(t, "ingrid@example.com")
+
+	var buf bytes.Buffer
+	logger := slog.New(slog.NewJSONHandler(&buf, &slog.HandlerOptions{Level: slog.LevelDebug}))
+	renderer, err := web.NewRenderer(logger, env.sessionStore.SessionAccessor, env.loader)
+	testhelpers.Ok(t, err, "failed to create renderer")
+
+	// The session check succeeds, but the query for the profile fails.
+	middleware := identityaccesshttp.NewAuthMiddlewares(
+		logger, env.sessionStore,
+		&identityaccess.Authenticator{ProfileRepository: store.NewProfileRepository(env.connPool)},
+		renderer,
+		identityaccess.NewProfileService(store.NewProfileRepository(newClosedPool(t)), nil),
+		nil,
+	)
+
+	login := httptest.NewRecorder()
+	err = env.sessionStore.SetProfileSessionValues(context.Background(), login, httptest.NewRequest(http.MethodPost, "/login", nil),
+		profile.Account.ID, profile.Account.SessionVersion, profile.ID, "Jane Doe", "ingrid@example.com")
+	testhelpers.Ok(t, err, "failed to create session")
+
+	called := false
+	rec := httptest.NewRecorder()
+	middleware.AuthenticateMiddleware()(func(http.ResponseWriter, *http.Request) { called = true })(rec, followUpRequest(http.MethodGet, "/some/path", login))
+
+	assertServerError(t, rec, called)
+	records := recordsAboveDebug(buf.String())
+	testhelpers.Assert(t, len(records) == 1, "expected one record above debug level, got %s", &buf)
+	for _, want := range []string{fmt.Sprintf(`"level":"ERROR","msg":"failed to load profile %d: `, profile.ID), `"path":"/some/path"`} {
+		testhelpers.Assert(t, strings.Contains(records[0], want), "expected a record with %s, got %s", want, records[0])
+	}
+	testhelpers.Assert(t, !strings.Contains(buf.String(), "ingrid@example.com"), "expected the email not to be logged, got %s", &buf)
 }

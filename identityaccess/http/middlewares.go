@@ -104,7 +104,6 @@ func (a *AuthMiddlewares) AuthenticateMiddleware() func(http.HandlerFunc) http.H
 				return
 			}
 			if err != nil {
-				logger.ErrorContext(ctx, "error fetching profile", slog.Any("error", err))
 				a.renderer.ServerError(w, req, err)
 				return
 			}
@@ -137,7 +136,7 @@ func (a *AuthMiddlewares) getProfileFromSession(r *http.Request) (*identityacces
 
 	profile, err := a.profilesService.GetProfileByID(ctx, profileID)
 	if err != nil {
-		return nil, fmt.Errorf("coudl not get profile with id: %d: %w", profileID, err)
+		return nil, fmt.Errorf("failed to load profile %d: %w", profileID, err)
 	}
 
 	return profile, nil

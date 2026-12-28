@@ -2,6 +2,7 @@ package http
 
 import (
 	"errors"
+	"fmt"
 	"log/slog"
 	"net/http"
 	"strconv"
@@ -27,7 +28,7 @@ func (h *Handlers) ProfileShowHandler(w http.ResponseWriter, r *http.Request) {
 
 	pageData, err := h.profileAggregatorService.GetProfilePageData(ctx, logger, profileID)
 	if err != nil {
-		h.handleFailedToLoadProfile(w, r, logger.With("profileID", profileID), err)
+		h.handleFailedToLoadProfile(w, r, logger, fmt.Errorf("failed to load profile %d: %w", profileID, err))
 		return
 	}
 
@@ -135,7 +136,7 @@ func (h *Handlers) ProfileEditHandler(w http.ResponseWriter, r *http.Request) {
 	if req.NewPassword != "" {
 		err = h.setProfileSession(w, r, profile)
 		if err != nil {
-			h.renderer.ServerError(w, r, err)
+			h.renderer.ServerError(w, r, fmt.Errorf("failed to renew session of profile %d: %w", profile.ID, err))
 			return
 		}
 	}
@@ -197,14 +198,18 @@ func parseEditProfileForm(r *http.Request) identityaccess.ProfileUpdateReq {
 }
 
 // handleFailedToLoadProfile logs the user out and sends them to the login page when their profile does not exist. Logging
-// in again does not help with any other error, so those are server errors.
+// in again does not help with any other error, so those are server errors. Each error is logged once, so err must name the
+// profile if its ID is known.
 func (h *Handlers) handleFailedToLoadProfile(w http.ResponseWriter, r *http.Request, logger *slog.Logger, err error) {
 	ctx := r.Context()
-	logger.ErrorContext(ctx, "failed to load profile", slog.Any("error", err))
-
 	if !errors.Is(err, store.ErrNoRecord) && !errors.Is(err, web.ErrFailedToGetProfileIDFromSession) && !errors.Is(err, web.ErrUndecodableSession) {
 		h.renderer.ServerError(w, r, err)
 		return
+	}
+
+	// Logging out logs why a cookie could not be decoded.
+	if !errors.Is(err, web.ErrUndecodableSession) {
+		logger.ErrorContext(ctx, "session has no usable profile, logging user out", slog.Any("error", err))
 	}
 
 	if err := h.Logout(w, r); err != nil {
@@ -216,7 +221,7 @@ func (h *Handlers) handleFailedToLoadProfile(w http.ResponseWriter, r *http.Requ
 	web.Redirect(w, r, "/login")
 }
 
-// getProfileFromSession retrieves the profile from the session.
+// getProfileFromSession retrieves the profile from the session. Its error names the profile if the session has one.
 func (h *Handlers) getProfileFromSession(r *http.Request) (*identityaccess.Profile, error) {
 	ctx, span, _ := metrics.SpanFromContext(r.Context(), "identityaccess.http.Handlers.getProfileFromSession")
 	defer span.End()
@@ -227,7 +232,7 @@ func (h *Handlers) getProfileFromSession(r *http.Request) (*identityaccess.Profi
 
 	profile, err := h.profileService.GetProfileByID(ctx, profileID)
 	if err != nil {
-		return nil, err
+		return nil, fmt.Errorf("failed to load profile %d: %w", profileID, err)
 	}
 
 	return profile, nil

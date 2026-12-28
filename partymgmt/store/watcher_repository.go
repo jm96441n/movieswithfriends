@@ -84,7 +84,7 @@ func (p *WatcherRepository) GetWatchedMoviesCountForMember(ctx context.Context, 
 	var count int
 	err := p.db.QueryRow(ctx, getWatchedMoviesCountForWatcher, idMember).Scan(&count)
 	if err != nil {
-		logger.ErrorContext(ctx, "failed to get watched movies count", "error", err)
+		logger.DebugContext(ctx, "failed to get watched movies count", slog.Any("error", err))
 		return 0, err
 	}
 
