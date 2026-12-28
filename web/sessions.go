@@ -20,7 +20,7 @@ import (
 const sessionName = "moviesWithFriendsCookie"
 
 // SessionMaxAge is how long a session cookie works after it was last saved. Saving signs the cookie with the current time,
-// so a session that is in use does not expire.
+// and every page the user opens saves it, so a session that is in use does not expire.
 const SessionMaxAge = 30 * 24 * time.Hour
 
 type SessionAccessor struct {

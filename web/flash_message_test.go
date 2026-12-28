@@ -38,6 +38,38 @@ func TestFlashMessager_RepeatedMessages(t *testing.T) {
 	testhelpers.Equals(t, []any{"first"}, data.InfoFlashes)
 }
 
+func TestBaseTemplateData_FlashesOnlyForFullPages(t *testing.T) {
+	t.Parallel()
+
+	tests := map[string]struct {
+		headers []string
+		want    []any
+	}{
+		"browser request":      {want: []any{"message"}},
+		"htmx request":         {headers: []string{"HX-Request"}},
+		"htmx history request": {headers: []string{"HX-Request", "HX-History-Restore-Request"}, want: []any{"message"}},
+		"htmx boosted request": {headers: []string{"HX-Request", "HX-Boosted"}, want: []any{"message"}},
+	}
+	for name, tc := range tests {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+
+			logger := slog.New(slog.DiscardHandler)
+			cookieStore := web.NewCookieStore([]byte("test-key"))
+			req := httptest.NewRequest(http.MethodGet, "/", nil)
+			for _, header := range tc.headers {
+				req.Header.Set(header, "true")
+			}
+			web.NewFlashMessager(logger, cookieStore).SetInfoFlashMessage(httptest.NewRecorder(), req, "message")
+
+			rec := httptest.NewRecorder()
+			data := web.NewBaseTemplateDataFactory(web.NewSessionAccessor(cookieStore, logger))(req, rec, "/")
+			testhelpers.Equals(t, tc.want, data.InfoFlashes)
+			testhelpers.Equals(t, len(tc.want), len(rec.Result().Cookies()))
+		})
+	}
+}
+
 func TestBaseTemplateData_FlashesWithUnusableSession(t *testing.T) {
 	t.Parallel()
 

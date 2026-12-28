@@ -977,6 +977,65 @@ func TestGetPaginatedWatchHistoryHandler_Page(t *testing.T) {
 	}
 }
 
+func TestProfileFragments_KeepFlashMessagesForNextPage(t *testing.T) {
+	t.Parallel()
+
+	const message = "a pending message"
+	env := newProfileEditEnv(t, "identityaccess_http_profile_flash_schema")
+	logger := slog.New(slog.DiscardHandler)
+	handlers := env.newHandlers(t, logger)
+	sessionCookies := env.sessionCookies(t, env.createProfile(t, "jane@example.com").ID)
+
+	tests := map[string]struct {
+		handler http.HandlerFunc
+		target  string
+	}{
+		"watch history": {handler: handlers.GetPaginatedWatchHistoryHandler, target: "/profile/watched"},
+		// The profile page requests itself after an accepted invitation, and only takes the stats and the history from it.
+		"reloaded parts of the profile": {handler: handlers.ProfileShowHandler, target: "/profile"},
+	}
+	for name, tc := range tests {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+
+			setReq := httptest.NewRequest(http.MethodGet, "/", nil)
+			for _, c := range sessionCookies {
+				setReq.AddCookie(c)
+			}
+			rec := httptest.NewRecorder()
+			web.NewFlashMessager(logger, env.cookieStore).SetInfoFlashMessage(rec, setReq, message)
+			cookies := rec.Result().Cookies()
+
+			// send makes the request like a browser, which keeps its cookies unless the response replaces them.
+			send := func(handler http.HandlerFunc, target string, htmx bool) *httptest.ResponseRecorder {
+				req := httptest.NewRequest(http.MethodGet, target, nil)
+				if htmx {
+					req.Header.Set("HX-Request", "true")
+				}
+				for _, c := range cookies {
+					req.AddCookie(c)
+				}
+				rec := httptest.NewRecorder()
+				handler(rec, req)
+				testhelpers.Equals(t, http.StatusOK, rec.Code)
+				if replaced := rec.Result().Cookies(); len(replaced) > 0 {
+					cookies = replaced
+				}
+				return rec
+			}
+
+			if got := len(send(tc.handler, tc.target, true).Result().Cookies()); got != 0 {
+				t.Errorf("expected the htmx response not to set cookies, got %d", got)
+			}
+			for i, want := range []int{1, 0} {
+				if got := strings.Count(send(handlers.ProfileShowHandler, "/profile", false).Body.String(), message); got != want {
+					t.Errorf("expected the message %d times on page %d after the htmx request, got %d", want, i+1, got)
+				}
+			}
+		})
+	}
+}
+
 func TestProfileShowHandler_Parties(t *testing.T) {
 	t.Parallel()
 

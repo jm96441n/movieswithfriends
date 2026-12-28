@@ -15,6 +15,7 @@ import (
 	"testing"
 	"testing/fstest"
 
+	"github.com/gorilla/sessions"
 	"github.com/jackc/pgx/v5/pgxpool"
 	sdktrace "go.opentelemetry.io/otel/sdk/trace"
 	"go.opentelemetry.io/otel/sdk/trace/tracetest"
@@ -391,6 +392,8 @@ type partyApp struct {
 	errorLog         *bytes.Buffer
 	infoLog          *bytes.Buffer
 	flash            *recordingFlash
+	// cookieStore reads the session that holds the messages shown on pages. Those in flash are only recorded.
+	cookieStore *sessions.CookieStore
 }
 
 func newPartyApp(t *testing.T, conn *pgxpool.Pool) partyApp {
@@ -432,8 +435,11 @@ func newPartyApp(t *testing.T, conn *pgxpool.Pool) partyApp {
 
 	partyRepo := store.NewPartyRepository(conn)
 	flash := &recordingFlash{}
+	cookieStore := web.NewCookieStore([]byte("test-key"))
+	newBaseTemplateData := web.NewBaseTemplateDataFactory(web.NewSessionAccessor(cookieStore, logger))
 	return partyApp{
 		flash:            flash,
+		cookieStore:      cookieStore,
 		tmdbMovieLookups: lookups,
 		errorLog:         errorLog,
 		infoLog:          infoLog,
@@ -443,8 +449,10 @@ func newPartyApp(t *testing.T, conn *pgxpool.Pool) partyApp {
 				Logger:        logger,
 				FlashMessager: flash,
 				SessionStore:  fixedSession{idProfile: idWatcher},
-				NewBaseTemplateData: func(*http.Request, http.ResponseWriter, string) web.BaseTemplateData {
-					return web.BaseTemplateData{IsAuthenticated: true}
+				NewBaseTemplateData: func(r *http.Request, w http.ResponseWriter, path string) web.BaseTemplateData {
+					data := newBaseTemplateData(r, w, path)
+					data.IsAuthenticated = true
+					return data
 				},
 				MoviesService:      partymgmt.NewMovieService(tmdbClient, store.NewMoviesRepository(conn)),
 				PartyService:       partymgmt.NewPartyService(logger, partyRepo),

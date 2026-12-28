@@ -60,12 +60,16 @@ func NewBaseTemplateDataFactory(sessionStore *SessionAccessor) func(*http.Reques
 			email = r.Context().Value(EmailContextKey).(string)
 		}
 
-		flashes := sessionStore.getFlashes(r.Context(), r, w)
+		// Reading the messages removes them, so those that this response cannot show are left for the next page.
+		var pending flashes
+		if showsFlashMessages(r) {
+			pending = sessionStore.getFlashes(r.Context(), r, w)
+		}
 
 		return BaseTemplateData{
-			ErrorFlashes:    flashes.errorFlashes,
-			InfoFlashes:     flashes.infoFlashes,
-			WarningFlashes:  flashes.warningFlashes,
+			ErrorFlashes:    pending.errorFlashes,
+			InfoFlashes:     pending.infoFlashes,
+			WarningFlashes:  pending.warningFlashes,
 			CurrentPagePath: path,
 			CurrentYear:     2025,
 			IsAuthenticated: authed,
