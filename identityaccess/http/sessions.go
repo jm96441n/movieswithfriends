@@ -18,12 +18,6 @@ func (h *Handlers) LoginShowHandler(w http.ResponseWriter, r *http.Request) {
 // LoginHandler processes login form submission and authenticates the user.
 func (h *Handlers) LoginHandler(w http.ResponseWriter, r *http.Request) {
 	logger := h.logger.With("handler", "LoginHandler")
-	err := r.ParseForm()
-	if err != nil {
-		// ServerError logs the error.
-		h.renderer.ServerError(w, r, fmt.Errorf("failed to parse login form: %w", err))
-		return
-	}
 
 	profile, err := h.authenticator.Authenticate(r.Context(), logger, r.PostFormValue("email"), r.PostFormValue("password"))
 	if err != nil {

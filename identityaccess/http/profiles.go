@@ -69,14 +69,7 @@ func (h *Handlers) ProfileEditHandler(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	req, err := parseEditProfileForm(r)
-	if err != nil {
-		h.flashMessager.SetErrorFlashMessage(w, r, "There was an error editing your profile, please try again")
-		templateData := h.NewProfilesTemplateData(r, w, "/profile")
-		templateData.SetProfile(profile)
-		h.renderer.Render(w, r, http.StatusBadRequest, "profiles/edit.gohtml", templateData)
-		return
-	}
+	req := parseEditProfileForm(r)
 
 	logger.InfoContext(ctx, "req to update profile", slog.Int("profileID", profile.ID))
 
@@ -190,9 +183,8 @@ func (h *Handlers) GetPaginatedWatchHistoryHandler(w http.ResponseWriter, r *htt
 }
 
 // parseEditProfileForm parses the profile edit form data.
-func parseEditProfileForm(r *http.Request) (identityaccess.ProfileUpdateReq, error) {
-	r.ParseForm()
-	req := identityaccess.ProfileUpdateReq{
+func parseEditProfileForm(r *http.Request) identityaccess.ProfileUpdateReq {
+	return identityaccess.ProfileUpdateReq{
 		FirstName:               r.PostFormValue("firstName"),
 		LastName:                r.PostFormValue("lastName"),
 		Email:                   r.PostFormValue("email"),
@@ -200,8 +192,6 @@ func parseEditProfileForm(r *http.Request) (identityaccess.ProfileUpdateReq, err
 		NewPassword:             r.PostFormValue("newPassword"),
 		NewPasswordConfirmation: r.PostFormValue("confirmPassword"),
 	}
-
-	return req, nil
 }
 
 // handleFailedToLoadProfile logs the user out and sends them to the login page when their profile does not exist. Logging

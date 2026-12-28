@@ -10,6 +10,7 @@ import (
 	"net/url"
 	"strings"
 	"testing"
+	"testing/fstest"
 
 	"github.com/jackc/pgx/v5/pgxpool"
 
@@ -63,10 +64,7 @@ func assertErrorResponse(t *testing.T, conn *pgxpool.Pool, session partymgmthttp
 			PartiesRepository:    partyRepo,
 			Telemetry:            &countingTelemetry{},
 		})
-		mux := http.NewServeMux()
-		for _, route := range handlers.RegisterRoutes() {
-			mux.Handle(route.Path, route.Handler)
-		}
+		routes := web.Routes(logger, fstest.MapFS{}, passthroughMiddlewares{}, handlers)
 
 		req := httptest.NewRequest(method, target, strings.NewReader(form.Encode()))
 		req.Header.Set("Content-Type", "application/x-www-form-urlencoded")
@@ -81,7 +79,7 @@ func assertErrorResponse(t *testing.T, conn *pgxpool.Pool, session partymgmthttp
 			}
 		}
 		rec := httptest.NewRecorder()
-		mux.ServeHTTP(rec, req)
+		routes.ServeHTTP(rec, req)
 
 		testhelpers.Equals(t, wantStatus, rec.Code)
 		testhelpers.Equals(t, wantLocation, rec.Header().Get("Location"))
@@ -105,6 +103,7 @@ func TestErrorResponses_WithoutDatabase(t *testing.T) {
 	working, broken := fixedSession{idProfile: 1}, brokenSession{}
 	party := url.Values{"partyID": {"1"}}
 	databaseDown := errorResponse{status: http.StatusInternalServerError}
+	unreadable := errorResponse{status: http.StatusBadRequest}
 	login := errorResponse{redirect: "/login", flash: loginError}
 	acceptAgain := errorResponse{redirect: "/parties", flash: acceptError}
 	declineAgain := errorResponse{redirect: "/parties", flash: declineError}
@@ -122,7 +121,13 @@ func TestErrorResponses_WithoutDatabase(t *testing.T) {
 		"modal, unknown type":         {working, http.MethodGet, "/movies/1/modal", nil, errorResponse{status: http.StatusBadRequest}},
 		"accept, database down":       {working, http.MethodPost, "/party_members", party, databaseDown},
 		"accept, broken session":      {broken, http.MethodPost, "/party_members", party, login},
-		"accept, unreadable form":     {working, http.MethodPost, "/party_members?partyID=%zz", nil, acceptAgain},
+		"accept, unreadable form":     {working, http.MethodPost, "/party_members?partyID=%zz", nil, unreadable},
+		"decline, unreadable form":    {working, http.MethodDelete, "/invitations?partyID=1&a=%zz", nil, unreadable},
+		"invite, unreadable form":     {working, http.MethodPost, "/invitations?a=%zz", party, unreadable},
+		"new party, unreadable form":  {working, http.MethodPost, "/parties?partyName=%zz", nil, unreadable},
+		"new movie, unreadable form":  {working, http.MethodPost, "/movies/create?tmdb_id=%zz", nil, unreadable},
+		"add movie, unreadable form":  {working, http.MethodPost, "/party_movies?party_ids[]=%zz", nil, unreadable},
+		"movies, malformed query":     {working, http.MethodGet, "/movies?a=%zz", nil, errorResponse{status: http.StatusOK}},
 		"accept, invalid party ID":    {working, http.MethodPost, "/party_members", url.Values{"partyID": {"abc"}}, acceptAgain},
 		"accept, party ID of zero":    {working, http.MethodPost, "/party_members", url.Values{"partyID": {"0"}}, acceptAgain},
 		"decline, database down":      {working, http.MethodDelete, "/invitations?partyID=1", nil, databaseDown},

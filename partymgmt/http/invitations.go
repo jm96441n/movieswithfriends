@@ -56,14 +56,6 @@ func (h *Handlers) AcceptInviteHandler(w http.ResponseWriter, r *http.Request) {
 	defer span.End()
 	logger := h.logger.With("handler", "InvitationsHandler")
 
-	err := r.ParseForm()
-	if err != nil {
-		logger.ErrorContext(ctx, "Failed to parse form", slog.Any("error", err))
-		h.flashMessager.SetErrorFlashMessage(w, r, "There was an error accepting this invite, try again.")
-		web.Redirect(w, r, "/parties")
-		return
-	}
-
 	partyID, err := parseID(r.FormValue("partyID"))
 	if err != nil {
 		logger.ErrorContext(ctx, "invalid partyID", slog.Any("error", err))

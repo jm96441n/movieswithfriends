@@ -170,10 +170,6 @@ func TestSignUpHandler_LogsFailuresOnce(t *testing.T) {
 			env: env, body: form("malformed.example.com").Encode(), wantCode: http.StatusBadRequest,
 			wantRejected: "signup rejected: invalid request",
 		},
-		"malformed form": {
-			env: env, body: "email=ingrid@example.com&firstName=%zz", wantCode: http.StatusInternalServerError,
-			wantError: "failed to parse signup form: ",
-		},
 		"database failure": {
 			env: withService(newClosedPool(t), nil), body: form("ingrid@example.com").Encode(), wantCode: http.StatusInternalServerError,
 			wantError: "failed to sign up: failed to create account: ",

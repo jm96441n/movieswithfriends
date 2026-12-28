@@ -37,8 +37,8 @@ func partyIDFromForm(name string) partyIDSource {
 	return func(r *http.Request) []string { return []string{r.FormValue(name)} }
 }
 
-// partyIDsFromForm reads any number of party IDs, including none. Handlers of these routes must use idParties, because
-// idParty panics when there are none.
+// partyIDsFromForm reads any number of party IDs, including none. It relies on web.Routes to parse the form. Handlers of
+// these routes must use idParties, because idParty panics when there are none.
 func partyIDsFromForm(name string) partyIDSource {
 	return func(r *http.Request) []string { return r.Form[name] }
 }
@@ -77,13 +77,6 @@ func (h *Handlers) checkPartyAccess(w http.ResponseWriter, r *http.Request, ids 
 	watcher, err := h.getWatcherFromSession(ctx, r)
 	if err != nil {
 		h.handleFailedToGetWatcherFromSession(ctx, logger, w, r, err)
-		return partyRequest{}, false
-	}
-
-	err = r.ParseForm()
-	if err != nil {
-		logger.ErrorContext(ctx, "failed to parse form", slog.Any("error", err))
-		h.renderer.ClientError(w, r, http.StatusBadRequest, "failed to parse form")
 		return partyRequest{}, false
 	}
 

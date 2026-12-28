@@ -73,14 +73,6 @@ func (h *Handlers) CreatePartyHandler(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	err = r.ParseForm()
-	if err != nil {
-		logger.ErrorContext(ctx, "failed to get parseForm", slog.Any("error", err))
-		h.flashMessager.SetErrorFlashMessage(w, r, "There was an error creating this party, try again.")
-		h.renderer.Render(w, r, http.StatusInternalServerError, "parties/new.gohtml", h.newPartyNewTemplateData(r, w, ""))
-		return
-	}
-
 	name := r.FormValue("partyName")
 	id, err := h.partyService.CreateParty(ctx, profileID, name)
 	switch {

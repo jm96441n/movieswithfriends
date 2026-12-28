@@ -68,13 +68,6 @@ func (h *PartyHandler) AddMovie(w http.ResponseWriter, r *http.Request) {
 	ctx := r.Context()
 	logger := h.logger.With("handler", "PartyHandler.AddMovie")
 
-	// Parse form data
-	if err := r.ParseForm(); err != nil {
-		logger.ErrorContext(ctx, "failed to parse form", slog.Any("error", err))
-		h.renderer.ClientError(w, r, http.StatusBadRequest, "Invalid form data")
-		return
-	}
-
 	partyID, _ := strconv.Atoi(r.FormValue("party_id"))
 	movieID, _ := strconv.Atoi(r.FormValue("movie_id"))
 

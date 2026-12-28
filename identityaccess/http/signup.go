@@ -31,13 +31,7 @@ func (h *Handlers) SignUpHandler(w http.ResponseWriter, r *http.Request) {
 	defer cancel()
 	defer r.Body.Close()
 
-	req, err := parseSignUpForm(r)
-	if err != nil {
-		// ServerError logs the error.
-		h.renderer.ServerError(w, r, fmt.Errorf("failed to parse signup form: %w", err))
-		return
-	}
-
+	req := parseSignUpForm(r)
 	profile, err := h.profileService.CreateProfile(ctx, logger, req)
 	if err != nil {
 		var signupErr *identityaccess.SignupValidationError
@@ -83,16 +77,11 @@ func (h *Handlers) SignUpHandler(w http.ResponseWriter, r *http.Request) {
 }
 
 // parseSignUpForm extracts signup data from the HTTP request form.
-func parseSignUpForm(r *http.Request) (identityaccess.SignupReq, error) {
-	err := r.ParseForm()
-	if err != nil {
-		return identityaccess.SignupReq{}, err
-	}
-
+func parseSignUpForm(r *http.Request) identityaccess.SignupReq {
 	return identityaccess.SignupReq{
 		Email:     r.PostFormValue("email"),
 		Password:  r.PostFormValue("password"),
 		FirstName: r.PostFormValue("firstName"),
 		LastName:  r.PostFormValue("lastName"),
-	}, nil
+	}
 }

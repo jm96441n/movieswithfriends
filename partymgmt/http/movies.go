@@ -55,13 +55,6 @@ func (h *Handlers) MoviesIndexHandler(w http.ResponseWriter, r *http.Request) {
 func (h *Handlers) MoviesCreateHandler(w http.ResponseWriter, r *http.Request) {
 	ctx := r.Context()
 	logger := h.logger.With(slog.Any("handler", "MoviesCreateHandler"))
-	err := r.ParseForm()
-	if err != nil {
-		logger.ErrorContext(ctx, "failed to parse form", slog.Any("error", err))
-		h.flashMessager.SetErrorFlashMessage(w, r, "There was an error navigating to this movie, try again.")
-		http.Redirect(w, r, "/movies", http.StatusSeeOther)
-		return
-	}
 
 	idParams := r.FormValue("tmdb_id")
 

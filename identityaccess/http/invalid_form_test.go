@@ -143,3 +143,56 @@ func TestRoutes_InvalidText(t *testing.T) {
 		})
 	}
 }
+
+// TestRoutes_MalformedForm sends forms that cannot be parsed, next to fields that would be accepted without the rest.
+func TestRoutes_MalformedForm(t *testing.T) {
+	t.Parallel()
+
+	env := newProfileEditEnv(t, "identityaccess_http_malformed_form_schema")
+	profile := env.createProfile(t, "malformed-form@example.com")
+	session := httptest.NewRecorder()
+	err := env.sessionStore.SetProfileSessionValues(t.Context(), session, httptest.NewRequest(http.MethodGet, "/login", nil), 0, 0, profile.ID, "", "")
+	testhelpers.Ok(t, err, "failed to create session")
+	cookies := session.Result().Cookies()
+
+	login := url.Values{"email": {profile.Account.Email}, "password": {profileEditPassword}}.Encode()
+	signup := url.Values{"email": {"new@example.com"}, "password": {profileEditPassword}, "firstName": {"Submitted"}, "lastName": {"Doe"}}.Encode()
+	edit := url.Values{
+		"email": {profile.Account.Email}, "firstName": {"Submitted"}, "lastName": {"Doe"}, "currentPassword": {profileEditPassword},
+	}.Encode()
+
+	for name, tc := range map[string]struct{ target, body string }{
+		"login, only a malformed email":    {"/login", "email=%zz"},
+		"login, body":                      {"/login", login + "&extra=100%Secret"},
+		"login, query":                     {"/login?password=100%Secret", login},
+		"signup, only a malformed email":   {"/signup", "email=%zz"},
+		"signup, body":                     {"/signup", signup + "&extra=100%Secret"},
+		"signup, query":                    {"/signup?password=100%Secret", signup},
+		"profile edit, malformed password": {"/profile", edit + "&newPassword=%zz"},
+		"profile edit, query":              {"/profile?newPassword=100%Secret", edit},
+	} {
+		t.Run(name, func(t *testing.T) {
+			var buf bytes.Buffer
+			logger := slog.New(slog.NewJSONHandler(&buf, nil))
+			req := httptest.NewRequest(http.MethodPost, tc.target, strings.NewReader(tc.body))
+			req.Header.Set("Content-Type", "application/x-www-form-urlencoded")
+			for _, c := range cookies {
+				req.AddCookie(c)
+			}
+			rec := httptest.NewRecorder()
+			web.Routes(logger, fstest.MapFS{}, passthroughMiddlewares{}, env.newHandlers(t, logger)).ServeHTTP(rec, req)
+
+			testhelpers.Equals(t, http.StatusBadRequest, rec.Code)
+			logs := buf.String()
+			testhelpers.Assert(t, strings.Count(logs, "\n") == 1 && strings.Contains(logs, `"level":"WARN"`), "expected one warning, got %s", logs)
+			for _, secret := range []string{"%Se", "%zz", "Submitted", profileEditPassword, "example.com"} {
+				testhelpers.Assert(t, !strings.Contains(logs, secret), "expected %q not to be logged, got %s", secret, logs)
+			}
+
+			var count int
+			err := env.connPool.QueryRow(t.Context(), "select count(*) from profiles where first_name = 'Submitted'").Scan(&count)
+			testhelpers.Ok(t, err, "failed to count profiles")
+			testhelpers.Equals(t, 0, count)
+		})
+	}
+}

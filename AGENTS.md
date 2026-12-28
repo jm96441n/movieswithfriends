@@ -138,7 +138,7 @@ import (
   func (h *Handler) Handle(w http.ResponseWriter, r *http.Request) (int, error)
   ```
 - Use middleware for auth, telemetry, recovery
-- Parse forms with `r.ParseForm()`
+- `web.Routes` parses the query and form and rejects invalid ones (a GET with a malformed query still loads); read values with `r.FormValue`, or `r.PostFormValue` for credentials
 - Redirect with `http.Redirect(w, r, "/path", http.StatusSeeOther)`
 
 #### Templates
