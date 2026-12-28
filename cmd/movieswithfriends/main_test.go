@@ -4,15 +4,18 @@ import (
 	"bufio"
 	"bytes"
 	"context"
+	"crypto/rand"
 	"errors"
 	"fmt"
 	"io"
 	"log/slog"
 	"net"
 	"net/http"
+	"net/url"
 	"os"
 	"os/exec"
 	"slices"
+	"strconv"
 	"strings"
 	"sync"
 	"syscall"
@@ -20,14 +23,29 @@ import (
 	"time"
 
 	collogspb "go.opentelemetry.io/proto/otlp/collector/logs/v1"
+	logspb "go.opentelemetry.io/proto/otlp/logs/v1"
 	"google.golang.org/grpc"
 )
 
 // runMainEnv makes the test binary behave like the real one, so tests can check its exit code and output.
 const runMainEnv = "MOVIESWITHFRIENDS_TEST_RUN_MAIN"
 
+// panicEnv makes main panic during startup, when it generates a session key.
+const panicEnv = "MOVIESWITHFRIENDS_TEST_PANIC"
+
+type panickingReader struct{}
+
+func (panickingReader) Read([]byte) (int, error) {
+	password := os.Getenv("DB_MIGRATION_PASSWORD")
+	panic(fmt.Sprintf("test panic, raw=%s escaped=%s quoted=%s",
+		password, url.QueryEscape(password), strings.Trim(strconv.Quote(password), `"`)))
+}
+
 func TestMain(m *testing.M) {
 	if os.Getenv(runMainEnv) != "" {
+		if os.Getenv(panicEnv) != "" {
+			rand.Reader = panickingReader{}
+		}
 		main()
 		return
 	}
@@ -80,6 +98,56 @@ func TestFatalStartupErrors(t *testing.T) {
 			t.Parallel()
 			test(t)
 		})
+	}
+}
+
+func TestStartupPanic(t *testing.T) {
+	t.Parallel()
+
+	const (
+		// The stack must lead to the code that panicked, not just to where the panic was recovered.
+		panickingFunc = "panickingReader.Read"
+		wantMsg       = "panic: test panic, raw=[redacted] escaped=[redacted] quoted=[redacted]"
+	)
+	// One password starts with the other, and must still be hidden completely.
+	env := []string{panicEnv + "=1", "DB_PASSWORD=hunter", `DB_MIGRATION_PASSWORD=hunter/2 "hunter`}
+
+	tests := map[string]func(t *testing.T){
+		"reaches the collector once, without secrets": func(t *testing.T) {
+			t.Parallel()
+			collector, endpoint := startLogCollector(t)
+
+			stdout, _, _ := runMainExpectingExit(t, 2, append(env, "COLLECTOR_ENDPOINT="+endpoint)...)
+			assertLoggedOnce(t, stdout, wantMsg)
+			if strings.Contains(stdout, "hunter") {
+				t.Fatalf("expected no password on stdout, got:\n%s", stdout)
+			}
+
+			count := 0
+			for _, record := range collector.logRecords() {
+				if strings.Contains(record.String(), "hunter") {
+					t.Fatalf("expected no password in the exported logs, got %s", record)
+				}
+				if record.GetBody().GetStringValue() == wantMsg && strings.Contains(record.String(), panickingFunc) {
+					count++
+				}
+			}
+			if count != 1 {
+				t.Fatalf("expected the collector to receive %q with its stack once, got logs %q", wantMsg, collector.logBodies())
+			}
+		},
+		"is printed to stderr when the collector never answers": func(t *testing.T) {
+			t.Parallel()
+
+			_, stderr, _ := runMainExpectingExit(t, 2, append(env, "COLLECTOR_ENDPOINT="+listen(t).Addr().String())...)
+			if !strings.Contains(stderr, "panic: test panic") || !strings.Contains(stderr, panickingFunc) {
+				t.Fatalf("expected the panic and its stack on stderr, got:\n%s", stderr)
+			}
+		},
+	}
+
+	for name, test := range tests {
+		t.Run(name, test)
 	}
 }
 
@@ -447,6 +515,14 @@ func startMainWaitingForTMDB(t *testing.T, collectorEndpoint string) (*exec.Cmd,
 func runMain(t *testing.T, env ...string) (string, time.Duration) {
 	t.Helper()
 
+	stdout, _, elapsed := runMainExpectingExit(t, 1, env...)
+
+	return stdout, elapsed
+}
+
+func runMainExpectingExit(t *testing.T, wantCode int, env ...string) (string, string, time.Duration) {
+	t.Helper()
+
 	ctx, cancel := context.WithTimeout(t.Context(), 30*time.Second)
 	defer cancel()
 
@@ -461,11 +537,11 @@ func runMain(t *testing.T, env ...string) (string, time.Duration) {
 	elapsed := time.Since(start)
 
 	var exitErr *exec.ExitError
-	if !errors.As(err, &exitErr) || exitErr.ExitCode() != 1 {
-		t.Fatalf("expected exit code 1, got %v\nstdout: %s\nstderr: %s", err, stdout.String(), stderr.String())
+	if !errors.As(err, &exitErr) || exitErr.ExitCode() != wantCode {
+		t.Fatalf("expected exit code %d, got %v\nstdout: %s\nstderr: %s", wantCode, err, stdout.String(), stderr.String())
 	}
 
-	return stdout.String(), elapsed
+	return stdout.String(), stderr.String(), elapsed
 }
 
 func assertLoggedOnce(t *testing.T, stdout, msg string) {
@@ -479,8 +555,8 @@ func assertLoggedOnce(t *testing.T, stdout, msg string) {
 type logCollector struct {
 	collogspb.UnimplementedLogsServiceServer
 
-	mu     sync.Mutex
-	bodies []string
+	mu      sync.Mutex
+	records []*logspb.LogRecord
 }
 
 func (c *logCollector) Export(_ context.Context, req *collogspb.ExportLogsServiceRequest) (*collogspb.ExportLogsServiceResponse, error) {
@@ -489,20 +565,27 @@ func (c *logCollector) Export(_ context.Context, req *collogspb.ExportLogsServic
 
 	for _, resource := range req.GetResourceLogs() {
 		for _, scope := range resource.GetScopeLogs() {
-			for _, record := range scope.GetLogRecords() {
-				c.bodies = append(c.bodies, record.GetBody().GetStringValue())
-			}
+			c.records = append(c.records, scope.GetLogRecords()...)
 		}
 	}
 
 	return &collogspb.ExportLogsServiceResponse{}, nil
 }
 
-func (c *logCollector) logBodies() []string {
+func (c *logCollector) logRecords() []*logspb.LogRecord {
 	c.mu.Lock()
 	defer c.mu.Unlock()
 
-	return slices.Clone(c.bodies)
+	return slices.Clone(c.records)
+}
+
+func (c *logCollector) logBodies() []string {
+	var bodies []string
+	for _, record := range c.logRecords() {
+		bodies = append(bodies, record.GetBody().GetStringValue())
+	}
+
+	return bodies
 }
 
 func startLogCollector(t *testing.T) (*logCollector, string) {

@@ -16,6 +16,9 @@ import (
 	"os"
 	"os/signal"
 	"runtime/debug"
+	"slices"
+	"strconv"
+	"strings"
 	"syscall"
 	"time"
 
@@ -81,7 +84,7 @@ func main() {
 }
 
 // run sets up telemetry and serves the app until it fails or ctx is done. It returns instead of exiting so that
-// telemetry, including the log of the error itself, is flushed first. stdoutLogger is used while telemetry is
+// telemetry, including the log of the error or panic itself, is flushed first. stdoutLogger is used while telemetry is
 // unavailable.
 func run(ctx context.Context, stdoutLogger *slog.Logger, level slog.Level) error {
 	telemetry, err := setupTelemetry(ctx, stdoutLogger, level)
@@ -100,12 +103,46 @@ func run(ctx context.Context, stdoutLogger *slog.Logger, level slog.Level) error
 		}
 	}()
 
+	// Deferred after the shutdown, so that it runs first and the log is flushed.
+	defer func() {
+		if v := recover(); v != nil {
+			// The stack needs no redaction, because it shows arguments only as addresses and numbers.
+			telemetry.Logger().ErrorContext(ctx, newSecretRedactor().Replace(fmt.Sprintf("panic: %v", v)),
+				slog.String("stack", string(debug.Stack())))
+
+			// The runtime still prints the panic and its original stack to stderr, in case the export fails.
+			panic(v)
+		}
+	}()
+
 	err = serve(ctx, telemetry)
 	if err != nil {
 		telemetry.Logger().ErrorContext(ctx, err.Error())
 	}
 
 	return err
+}
+
+// newSecretRedactor returns a replacer that hides the secrets in the environment, because a panic value can contain
+// anything, such as a connection string.
+func newSecretRedactor() *strings.Replacer {
+	var secrets []string
+	for _, key := range []string{"SESSION_KEY", "DB_PASSWORD", "DB_MIGRATION_PASSWORD", "TMDB_API_KEY"} {
+		if value := os.Getenv(key); value != "" {
+			quoted := strconv.Quote(value)
+			secrets = append(secrets, value, url.QueryEscape(value), quoted[1:len(quoted)-1])
+		}
+	}
+
+	// Longest first, so that a secret that starts with another one is hidden completely.
+	slices.SortFunc(secrets, func(a, b string) int { return len(b) - len(a) })
+
+	oldnew := make([]string, 0, 2*len(secrets))
+	for _, secret := range secrets {
+		oldnew = append(oldnew, secret, "[redacted]")
+	}
+
+	return strings.NewReplacer(oldnew...)
 }
 
 func setupTelemetry(ctx context.Context, logger *slog.Logger, level slog.Level) (metrics.TelemetryProvider, error) {
