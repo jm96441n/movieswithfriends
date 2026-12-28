@@ -86,6 +86,28 @@ func (h *Handlers) RegisterRoutes() []web.Route {
 			Handler:            h.DeclineInviteHandler,
 			AuthenticatedRoute: true,
 		},
+		// Invite link routes
+		{
+			Path:               "POST /parties/{id}/invite_link",
+			Handler:            h.ownerOnly(partyIDFromPath("id"), h.createInviteLink),
+			AuthenticatedRoute: true,
+		},
+		{
+			Path:               "POST /parties/{id}/invite_link/reset",
+			Handler:            h.ownerOnly(partyIDFromPath("id"), h.resetInviteLink),
+			AuthenticatedRoute: true,
+		},
+		// These handle logged out people themselves, to bring them back to the link after logging in.
+		{
+			Path:               "GET /join",
+			Handler:            keepInviteLinkPrivate(h.ShowInviteLinkHandler),
+			AuthenticatedRoute: false,
+		},
+		{
+			Path:               "POST /join",
+			Handler:            keepInviteLinkPrivate(h.JoinByInviteLinkHandler),
+			AuthenticatedRoute: false,
+		},
 		// Notification routes
 		{
 			Path:               "GET /notifications",

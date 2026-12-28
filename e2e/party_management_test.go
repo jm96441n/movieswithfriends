@@ -33,6 +33,7 @@ func TestCreateParty(t *testing.T) {
 		"testRenameParty":                         testRenameParty(ctx, connPool, page, port),
 		"testAcceptInvitation":                    testAcceptInvitation(ctx, connPool, page, port),
 		"testInviteThenSignUp":                    testInviteThenSignUp(ctx, connPool, page, port),
+		"testInviteLink":                          testInviteLink(ctx, connPool, page, port),
 		"testOverlappingAnswers":                  testOverlappingAnswers(ctx, connPool, page, port),
 		"testDoubleClickAfterFailure":             testDoubleClickAfterFailure(ctx, connPool, page, port),
 		"testErrorOutlivesOlderRequests":          testErrorOutlivesOlderRequests(ctx, connPool, page, port),
@@ -318,6 +319,96 @@ func testInviteThenSignUp(ctx context.Context, testConn *pgxpool.Pool, page play
 		helpers.Ok(t, asserter.Locator(card(declinedName)).ToHaveCount(0), "expected the declined invitation to be gone")
 		helpers.Ok(t, button(acceptedName, "Accept").Click(), "could not accept")
 		helpers.Ok(t, asserter.Locator(card(acceptedName).GetByRole("link", playwright.LocatorGetByRoleOptions{Name: "View Party"})).ToBeVisible(), "expected to be in the party")
+	}
+}
+
+// testInviteLink lets the owner share the link, and someone without an account join with it.
+func testInviteLink(ctx context.Context, testConn *pgxpool.Pool, page playwright.Page, appPort string) func(*testing.T) {
+	return func(t *testing.T) {
+		helpers.Setup(ctx, t, testConn, page)
+		owner := helpers.SeedAccountWithProfile(ctx, t, testConn, helpers.TestAccountInfo{Email: "santa@santa.com", Password: "anotherpassword", FirstName: "Santa", LastName: "Claus"})
+		partyName, partyID := helpers.SeedPartyWithUsersAndMovies(ctx, t, testConn, helpers.PartyConfig{NumMovies: 1, CurrentAccount: owner, CurrentUserOwns: true})
+		helpers.LoginAs(t, page, owner)
+		helpers.Ok(t, page.Context().GrantPermissions([]string{"clipboard-read", "clipboard-write"}), "could not allow using the clipboard")
+
+		asserter := playwright.NewPlaywrightAssertions()
+		partyURL := fmt.Sprintf("http://localhost:%s/parties/%d", appPort, partyID)
+		_, err := page.Goto(partyURL + "#inviteModal")
+		helpers.Ok(t, err, "could not goto party page")
+		dialog := page.GetByRole("dialog")
+		button := func(name string) playwright.Locator {
+			return dialog.GetByRole("button", playwright.LocatorGetByRoleOptions{Name: name})
+		}
+		address := dialog.GetByLabel("Invite Link", playwright.LocatorGetByLabelOptions{Exact: playwright.Bool(true)})
+		status := dialog.GetByRole("status")
+		linkRegex := regexp.MustCompile(fmt.Sprintf(`^http://localhost:%s/join\?token=\w{26}$`, appPort))
+
+		helpers.Ok(t, button("Create Invite Link").Click(), "could not create the link")
+		helpers.Ok(t, asserter.Locator(address).ToHaveValue(linkRegex), "expected the whole link")
+		helpers.Ok(t, asserter.Locator(address).ToBeFocused(), "expected the focus to move to the link")
+		oldLink, err := address.InputValue()
+		helpers.Ok(t, err, "could not read the link")
+
+		// Inviting someone by email replaces the other part of the dialog.
+		helpers.FillInField(t, helpers.FormField{Label: "Email Address", Value: "rudolph@santa.com"}, page)
+		helpers.Ok(t, button("Send Invite").Click(), "could not send the invite")
+		helpers.Ok(t, asserter.Locator(dialog.GetByText("rudolph@santa.com")).ToBeVisible(), "expected the pending invite")
+		helpers.Ok(t, asserter.Locator(address).ToHaveValue(oldLink), "expected the link to stay")
+
+		page.Once("dialog", func(confirm playwright.Dialog) { _ = confirm.Accept() })
+		helpers.Ok(t, button("Reset Link").Click(), "could not reset the link")
+		helpers.Ok(t, asserter.Locator(status).ToHaveText("This is the new link. The old one no longer works."), "expected a confirmation")
+		helpers.Ok(t, asserter.Locator(address).ToHaveValue(linkRegex), "expected the whole new link")
+		link, err := address.InputValue()
+		helpers.Ok(t, err, "could not read the new link")
+		helpers.Assert(t, link != oldLink, "expected a new link")
+
+		// The browser only has navigator.clipboard with HTTPS and on localhost.
+		_, err = page.Evaluate(`() => { window.realClipboard = navigator.clipboard }`)
+		helpers.Ok(t, err, "could not keep the clipboard")
+		for _, prepare := range []string{
+			`() => {}`,
+			`() => Object.defineProperty(navigator, 'clipboard', { value: undefined })`,
+		} {
+			_, err = page.Evaluate(`() => realClipboard.writeText('something else')`)
+			helpers.Ok(t, err, "could not fill the clipboard")
+			_, err = page.Evaluate(prepare)
+			helpers.Ok(t, err, "could not change the clipboard")
+			helpers.Ok(t, button("Copy Link").Click(), "could not copy the link")
+			helpers.Ok(t, asserter.Locator(status).ToHaveText("Link copied"), "expected a confirmation")
+			copied, err := page.Evaluate(`() => realClipboard.readText()`)
+			helpers.Ok(t, err, "could not read the clipboard")
+			helpers.Equals(t, any(link), copied)
+			_, err = page.Evaluate(`() => { document.getElementById('inviteLinkStatus').textContent = '' }`)
+			helpers.Ok(t, err, "could not clear the confirmation")
+		}
+
+		buddy := helpers.NewIsolatedPage(t, page)
+		_, err = buddy.Goto(oldLink)
+		helpers.Ok(t, err, "could not open the old link")
+		helpers.Ok(t, asserter.Locator(buddy.GetByRole("heading", playwright.PageGetByRoleOptions{Name: "This invite link doesn't work"})).ToBeVisible(), "expected the old link not to work")
+
+		partyHeading := buddy.GetByRole("heading", playwright.PageGetByRoleOptions{Name: partyName, Exact: playwright.Bool(true)})
+		_, err = buddy.Goto(link)
+		helpers.Ok(t, err, "could not open the link")
+		helpers.Ok(t, asserter.Locator(partyHeading).ToBeVisible(), "expected the name of the party")
+		helpers.Ok(t, buddy.GetByRole("main").GetByRole("link", playwright.LocatorGetByRoleOptions{Name: "Sign Up"}).Click(), "could not go to the signup page")
+		helpers.FillInField(t, helpers.FormField{Label: "First Name", Value: "Buddy"}, buddy)
+		helpers.FillInField(t, helpers.FormField{Label: "Last Name", Value: "TheElf"}, buddy)
+		helpers.FillInField(t, helpers.FormField{Label: "Email", Value: "buddy@santa.com"}, buddy)
+		helpers.FillInField(t, helpers.FormField{Label: "Password", Value: "1Password"}, buddy)
+		helpers.Ok(t, buddy.Locator("button:has-text('Create Account')").Click(), "could not create the account")
+		helpers.Ok(t, asserter.Locator(buddy.GetByText("Successfully signed up! Please log in.")).ToBeVisible(), "expected to be signed up")
+		helpers.FillInField(t, helpers.FormField{Label: "Email Address", Value: "buddy@santa.com"}, buddy)
+		helpers.FillInField(t, helpers.FormField{Label: "Password", Value: "1Password"}, buddy)
+		helpers.Ok(t, buddy.Locator("button:has-text('Sign In')").Click(), "could not log in")
+
+		helpers.Ok(t, asserter.Page(buddy).ToHaveURL(link), "expected to be back at the link")
+		helpers.Ok(t, asserter.Locator(partyHeading).ToBeVisible(), "expected the name of the party")
+		helpers.Ok(t, buddy.GetByRole("button", playwright.PageGetByRoleOptions{Name: "Join Party"}).Click(), "could not join")
+		helpers.Ok(t, asserter.Page(buddy).ToHaveURL(partyURL), "expected the party page")
+		helpers.InfoFlashMessageShouldBe(t, buddy, asserter, fmt.Sprintf("You joined %s!", partyName))
+		helpers.Ok(t, asserter.Locator(buddy.GetByRole("heading", playwright.PageGetByRoleOptions{Name: "Buddy TheElf"})).ToBeVisible(), "expected to be a member")
 	}
 }
 

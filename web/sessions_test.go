@@ -7,6 +7,8 @@ import (
 	"net/http/httptest"
 	"strings"
 	"testing"
+	"testing/synctest"
+	"time"
 
 	"github.com/jm96441n/movieswithfriends/web"
 )
@@ -186,4 +188,44 @@ func TestSessionAccessor_UndecodableCookie(t *testing.T) {
 			}
 		})
 	}
+}
+
+func TestSessionAccessor_ReturnPath(t *testing.T) {
+	t.Parallel()
+
+	// In a bubble, so that time passes at once.
+	synctest.Test(t, func(t *testing.T) {
+		accessor := web.NewSessionAccessor(web.NewCookieStore([]byte("test-key")), slog.New(slog.DiscardHandler))
+
+		// next returns a request with the last cookie of the response.
+		next := func(rec *httptest.ResponseRecorder) *http.Request {
+			req := httptest.NewRequest(http.MethodPost, "/login", nil)
+			for _, cookie := range rec.Result().Cookies() {
+				req.AddCookie(cookie)
+			}
+			return req
+		}
+
+		for wait, want := range map[time.Duration]string{0: "/join", 59 * time.Minute: "/join", time.Hour: "", 24 * time.Hour: ""} {
+			set := httptest.NewRecorder()
+			if err := accessor.SetReturnPath(set, httptest.NewRequest(http.MethodGet, "/join", nil), "/join"); err != nil {
+				t.Fatalf("failed to set the path: %v", err)
+			}
+			time.Sleep(wait)
+
+			taken := httptest.NewRecorder()
+			if got := accessor.TakeReturnPath(taken, next(set)); got != want {
+				t.Errorf("after %s: expected %q, got %q", wait, want, got)
+			}
+			if got := accessor.TakeReturnPath(httptest.NewRecorder(), next(taken)); got != "" {
+				t.Errorf("after %s: expected the path to work once, got %q", wait, got)
+			}
+		}
+
+		undecodable := httptest.NewRequest(http.MethodPost, "/login", nil)
+		undecodable.AddCookie(&http.Cookie{Name: "moviesWithFriendsCookie", Value: "stale"})
+		if got := accessor.TakeReturnPath(httptest.NewRecorder(), undecodable); got != "" {
+			t.Errorf("expected no path from an undecodable cookie, got %q", got)
+		}
+	})
 }

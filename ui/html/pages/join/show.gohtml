@@ -1,0 +1,39 @@
+{{/* The title has no party name, because link previews show it to everyone in a chat. */}}
+{{ define "title" }}Join a Party{{ end }}
+{{ define "main" }}
+  <div class="container py-5">
+    <div class="row justify-content-center">
+      <div class="col-lg-5">
+        <div class="card border-0 shadow-sm">
+          <div class="card-body p-4 text-center">
+            <div class="display-6 text-primary mb-2">
+              <i aria-hidden="true" class="fas fa-film"></i>
+            </div>
+            <p class="text-muted mb-1">You're invited to join</p>
+            <h1 class="h2 mb-3 text-break">{{ .PartyName }}</h1>
+            {{ if .IsAuthenticated }}
+              <p class="text-muted mb-4">
+                Add movies together and let the app pick what to watch next.
+              </p>
+              <form action="/join" method="POST" class="d-grid">
+                <input type="hidden" name="token" value="{{ .Token }}" />
+                <button type="submit" class="btn btn-primary">
+                  <i aria-hidden="true" class="fas fa-user-plus me-2"></i>Join Party
+                </button>
+              </form>
+            {{ else }}
+              <p class="text-muted mb-4">
+                Log in or sign up first. After you log in, you can join the
+                party.
+              </p>
+              <div class="d-grid gap-2">
+                <a href="/login" class="btn btn-primary">Log In</a>
+                <a href="/signup" class="btn btn-outline-primary">Sign Up</a>
+              </div>
+            {{ end }}
+          </div>
+        </div>
+      </div>
+    </div>
+  </div>
+{{ end }}

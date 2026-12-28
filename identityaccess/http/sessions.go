@@ -1,6 +1,7 @@
 package http
 
 import (
+	"cmp"
 	"errors"
 	"fmt"
 	"log/slog"
@@ -48,7 +49,7 @@ func (h *Handlers) LoginHandler(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 
-	http.Redirect(w, r, "/profile", http.StatusSeeOther)
+	http.Redirect(w, r, cmp.Or(h.sessionStore.TakeReturnPath(w, r), "/profile"), http.StatusSeeOther)
 }
 
 // setProfileSession logs the request's session in as the given profile.

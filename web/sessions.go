@@ -23,6 +23,9 @@ const sessionName = "moviesWithFriendsCookie"
 // and every page the user opens saves it, so a session that is in use does not expire.
 const SessionMaxAge = 30 * 24 * time.Hour
 
+// returnPathMaxAge is long enough to sign up first, but keeps a forgotten path from surprising someone at a later login.
+const returnPathMaxAge = time.Hour
+
 type SessionAccessor struct {
 	sessionStore *sessions.CookieStore
 	logger       *slog.Logger
@@ -237,4 +240,48 @@ func (s *SessionAccessor) SetProfileSessionValues(ctx context.Context, w http.Re
 	session.Values["email"] = email
 
 	return saveSession(w, r, session)
+}
+
+// SetReturnPath remembers the page that the next login opens. The path must be one of the app and must not be chosen by the
+// client, because the login redirects to it without checking it. The caller must log the error it returns.
+func (s *SessionAccessor) SetReturnPath(w http.ResponseWriter, r *http.Request, path string) error {
+	ctx, span, _ := metrics.SpanFromContext(r.Context(), "setReturnPath")
+	defer span.End()
+
+	session, err := s.sessionStore.Get(r, sessionName)
+	if err != nil {
+		// stale/undecodable cookie: Get returns a fresh session we can still use
+		s.logger.InfoContext(ctx, "could not decode existing session cookie, starting fresh session", slog.Any("error", err))
+	}
+
+	session.Values["returnPath"] = path
+	session.Values["returnPathExpiresAt"] = time.Now().Add(returnPathMaxAge).Unix()
+
+	return saveSession(w, r, session)
+}
+
+// TakeReturnPath returns the path of SetReturnPath and forgets it. It returns an empty string when there is none or it is
+// too old.
+func (s *SessionAccessor) TakeReturnPath(w http.ResponseWriter, r *http.Request) string {
+	ctx, span, _ := metrics.SpanFromContext(r.Context(), "takeReturnPath")
+	defer span.End()
+
+	// Without a readable cookie the session is a new one, which has no path.
+	session, _ := s.sessionStore.Get(r, sessionName)
+	path, ok := session.Values["returnPath"].(string)
+	if !ok {
+		return ""
+	}
+	expiresAt, _ := session.Values["returnPathExpiresAt"].(int64)
+
+	delete(session.Values, "returnPath")
+	delete(session.Values, "returnPathExpiresAt")
+	if err := saveSession(w, r, session); err != nil {
+		s.logger.ErrorContext(ctx, "failed to forget the return path", slog.Any("error", err))
+	}
+
+	if time.Now().Unix() >= expiresAt {
+		return ""
+	}
+	return path
 }

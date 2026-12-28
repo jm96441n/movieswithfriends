@@ -107,8 +107,11 @@ func (h *Handlers) showParty(w http.ResponseWriter, r *http.Request, req partyRe
 
 	currentWatcherIsOwner := req.idWatcher == party.IDOwner
 
-	// Only the owner can invite people, so other members do not get to see the pending invitations.
-	var modalData InviteModalTemplateData
+	// Only the owner can invite people, so other members do not get to see the pending invitations and the invite link.
+	var (
+		modalData  InviteModalTemplateData
+		inviteLink inviteLinkTemplateData
+	)
 	if currentWatcherIsOwner {
 		invites, err := h.invitationsService.GetInvitationsForParty(ctx, id)
 		if err != nil {
@@ -118,11 +121,20 @@ func (h *Handlers) showParty(w http.ResponseWriter, r *http.Request, req partyRe
 		}
 		modalData.PendingInvites = invites
 		modalData.PartyID = id
+
+		inviteLink.PartyID = id
+		inviteLink.Token, err = h.partyService.GetInviteToken(ctx, id)
+		if err != nil {
+			logger.ErrorContext(ctx, "failed to get invite link", slog.Any("error", err))
+			h.renderer.ServerError(w, r, err)
+			return
+		}
 	}
 
 	templateData := h.NewPartiesTemplateData(r, w, "/parties")
 	templateData.Party = party
 	templateData.ModalData = modalData
+	templateData.InviteLink = inviteLink
 	templateData.CurrentWatcherIsOwner = currentWatcherIsOwner
 
 	h.renderer.Render(w, r, http.StatusOK, "parties/show.gohtml", templateData)
@@ -180,7 +192,7 @@ func (h *Handlers) selectMovieForParty(w http.ResponseWriter, r *http.Request, p
 	ctx := r.Context()
 	logger := h.logger.With("handler", "selectMovieForParty")
 
-	partyPath := fmt.Sprintf("/parties/%d", party.idParty())
+	partyPath := partyPath(party.idParty())
 
 	err := h.partiesRepository.SelectMovieForParty(ctx, party.idParty())
 	if errors.Is(err, store.ErrNoMovieToPick) {

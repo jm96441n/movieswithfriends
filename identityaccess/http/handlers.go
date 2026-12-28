@@ -29,6 +29,8 @@ type sessionStore interface {
 	GetSessionVersionFromSession(ctx context.Context, r *http.Request) (int, error)
 	GetSessionIDFromSession(ctx context.Context, r *http.Request) (string, error)
 	SetProfileSessionValues(ctx context.Context, w http.ResponseWriter, r *http.Request, accountID, sessionVersion, profileID int, fullName, email string) error
+	// TakeReturnPath returns the page to open after logging in, or an empty string, and forgets it.
+	TakeReturnPath(w http.ResponseWriter, r *http.Request) string
 	// ClearSession only affects this browser. Use Logout to end a session that is still valid.
 	ClearSession(w http.ResponseWriter, r *http.Request) error
 	Logout(w http.ResponseWriter, r *http.Request) error

@@ -46,6 +46,8 @@ var noPartyRoutes = map[string]string{
 	"POST /parties":            "no party yet",
 	"DELETE /invitations":      "for invited people, tested in TestDeclineInviteHandler",
 	"POST /party_members":      "for invited people, tested in TestAcceptInviteHandler",
+	"GET /join":                "for people with the link, tested in TestInviteLink",
+	"POST /join":               "for people with the link, tested in TestInviteLink",
 	"GET /notifications":       "the user's own notifications",
 	"GET /notifications/count": "the user's own notifications",
 }
@@ -103,6 +105,14 @@ var partyRoutes = map[string]partyRouteTest{
 		request: func(_ partyFixture, idParty int) (string, url.Values) {
 			return "/invitations", url.Values{"email": {"olive@example.com"}, "partyID": {fmt.Sprint(idParty)}}
 		},
+		wantOwner: http.StatusOK, wantMember: http.StatusForbidden,
+	},
+	"POST /parties/{id}/invite_link": {
+		request:   noForm("/parties/%d/invite_link"),
+		wantOwner: http.StatusOK, wantMember: http.StatusForbidden,
+	},
+	"POST /parties/{id}/invite_link/reset": {
+		request:   noForm("/parties/%d/invite_link/reset"),
 		wantOwner: http.StatusOK, wantMember: http.StatusForbidden,
 	},
 }

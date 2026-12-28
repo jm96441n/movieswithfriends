@@ -44,6 +44,8 @@ type renderer interface {
 type SessionStore interface {
 	GetProfileIDFromSession(ctx context.Context, r *http.Request) (int, error)
 	Logout(w http.ResponseWriter, r *http.Request) error
+	// SetReturnPath makes the next login open the path. It must not be chosen by the client.
+	SetReturnPath(w http.ResponseWriter, r *http.Request, path string) error
 }
 
 type flashMessager interface {
@@ -84,6 +86,8 @@ func NewHandlers(cfg Config) *Handlers {
 		telemetry:            cfg.Telemetry,
 	}
 }
+
+func partyPath(idParty int) string { return fmt.Sprintf("/parties/%d", idParty) }
 
 // parseID parses an ID from a request. IDs are positive and 32-bit in the database, so anything else cannot exist.
 func parseID(rawID string) (int, error) {

@@ -373,11 +373,7 @@
             </div>
             {{ template "invite_modal" $.ModalData }}
 
-            <div class="modal-footer">
-              <a href="#" class="text-muted text-decoration-none">
-                <i aria-hidden="true" class="fas fa-link me-2"></i>Copy Invite Link
-              </a>
-            </div>
+            {{ template "invite_link" $.InviteLink }}
           </div>
         </div>
       </div>

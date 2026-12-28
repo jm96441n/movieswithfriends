@@ -9,6 +9,7 @@ document.addEventListener('DOMContentLoaded', () => {
   addHtmxRedirectListener()
   addHtmxErrorAlertListener()
   addNotificationMenuListeners()
+  addInviteLinkListeners()
   openInviteDialogFromLink()
 })
 
@@ -52,6 +53,56 @@ function openInviteDialogFromLink() {
   history.replaceState(history.state, '', location.pathname + location.search)
   // A click, so that Bootstrap moves the focus to the button when the dialog is closed
   document.querySelector('[data-bs-target="#inviteModal"]')?.click()
+}
+
+function addInviteLinkListeners() {
+  showInviteLinkAddress()
+
+  document.body.addEventListener('htmx:afterSwap', function (evt) {
+    if (evt.detail.target.id !== 'invite-link') {
+      return
+    }
+    showInviteLinkAddress()
+    // The clicked button is gone, and the focus with it
+    const input = document.getElementById('inviteLinkAddress')
+    // Selecting the text does not move the focus in every browser
+    input?.focus()
+    input?.select()
+  })
+
+  // On the document, because htmx replaces the button
+  document.addEventListener('click', async function (evt) {
+    if (!evt.target.closest('#copyInviteLink')) {
+      return
+    }
+    const status = document.getElementById('inviteLinkStatus')
+    // Screen readers only announce a change
+    status.textContent = ''
+    status.textContent = (await copyInviteLink())
+      ? 'Link copied'
+      : 'Could not copy the link. Select it and copy it yourself.'
+  })
+}
+
+// Only the browser knows the address under which people reach the app
+function showInviteLinkAddress() {
+  const input = document.getElementById('inviteLinkAddress')
+  if (input) {
+    input.value = location.origin + input.dataset.path
+  }
+}
+
+async function copyInviteLink() {
+  const input = document.getElementById('inviteLinkAddress')
+  try {
+    await navigator.clipboard.writeText(input.value)
+    return true
+  } catch {
+    // Without HTTPS there is no clipboard, and the browser can refuse access to it. This older way may still work
+    input.focus()
+    input.select()
+    return document.execCommand('copy')
+  }
 }
 
 function addAddPartyModalAfterSwapListener() {

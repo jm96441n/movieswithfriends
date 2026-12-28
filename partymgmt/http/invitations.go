@@ -90,7 +90,7 @@ func (h *Handlers) AcceptInviteHandler(w http.ResponseWriter, r *http.Request) {
 	// Accepting again as a member is harmless, but there is nothing new to report.
 	if joined {
 		h.telemetry.IncreseInvitationAcceptedCounter(ctx, logger)
-		h.notifyPartyOwner(ctx, r, logger, partyID, "accepted")
+		h.notifyPartyOwner(ctx, r, logger, partyID, "accepted your invitation to")
 	}
 
 	parties, invites, err := watcher.GetPartiesAndInvitedParties(ctx, h.partyService)
@@ -142,7 +142,7 @@ func (h *Handlers) DeclineInviteHandler(w http.ResponseWriter, r *http.Request) 
 	// Without an invitation there is nothing to report, but the user still gets their current list back.
 	if declined {
 		h.telemetry.IncreaseInvitationDeclinedCounter(ctx, logger)
-		h.notifyPartyOwner(ctx, r, logger, partyID, "declined")
+		h.notifyPartyOwner(ctx, r, logger, partyID, "declined your invitation to")
 	}
 
 	parties, invites, err := watcher.GetPartiesAndInvitedParties(ctx, h.partyService)
@@ -156,8 +156,8 @@ func (h *Handlers) DeclineInviteHandler(w http.ResponseWriter, r *http.Request) 
 	h.renderer.RenderPartial(w, r, http.StatusOK, "partials/party_list.gohtml", templateData)
 }
 
-// notifyPartyOwner notifies the party owner that the current user accepted or
-// declined their invite. Failures are logged but do not fail the request.
+// notifyPartyOwner tells the party owner what the current user did. The action is
+// followed by the name of the party. Failures are logged but do not fail the request.
 func (h *Handlers) notifyPartyOwner(ctx context.Context, r *http.Request, logger *slog.Logger, partyID int, action string) {
 	idOwner, partyName, err := h.partiesRepository.GetPartyOwnerAndName(ctx, partyID)
 	if err != nil {
@@ -170,7 +170,7 @@ func (h *Handlers) notifyPartyOwner(ctx context.Context, r *http.Request, logger
 		actorName = "Someone"
 	}
 
-	err = h.notificationsService.CreateNotification(ctx, idOwner, fmt.Sprintf("%s %s your invitation to %s", actorName, action, partyName))
+	err = h.notificationsService.CreateNotification(ctx, idOwner, fmt.Sprintf("%s %s %s", actorName, action, partyName))
 	if err != nil {
 		logger.ErrorContext(ctx, "failed to create owner notification", slog.Any("error", err))
 	}

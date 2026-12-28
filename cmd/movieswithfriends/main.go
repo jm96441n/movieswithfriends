@@ -527,6 +527,7 @@ func createConnPool(ctx context.Context, host string, dbname string, creds DBCre
 		return nil, fmt.Errorf("create connection pool: %w", err)
 	}
 
+	// Without the query parameters, because they contain secrets such as the tokens of invite links.
 	cfg.ConnConfig.Tracer = otelpgx.NewTracer()
 	db, err := pgxpool.NewWithConfig(ctx, cfg)
 	if err != nil {

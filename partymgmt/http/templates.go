@@ -43,11 +43,29 @@ type InviteModalTemplateData struct {
 
 func (InviteModalTemplateData) MaxEmailLength() int { return identityaccess.MaxEmailLength }
 
+// inviteLinkTemplateData holds the data for the invite link in the invite dialog.
+type inviteLinkTemplateData struct {
+	PartyID int
+	// Token is empty when the party has no invite link.
+	Token    string
+	WasReset bool
+}
+
+func (d inviteLinkTemplateData) Path() string { return inviteLinkPath(d.Token) }
+
+// joinTemplateData holds the data for the page of an invite link.
+type joinTemplateData struct {
+	PartyName string
+	Token     string
+	web.BaseTemplateData
+}
+
 type PartiesTemplateData struct {
 	Party                 partymgmt.Party
 	CurrentWatcherIsOwner bool
 	Members               []partymgmt.PartyMember
 	ModalData             InviteModalTemplateData
+	InviteLink            inviteLinkTemplateData
 	web.BaseTemplateData
 }
 

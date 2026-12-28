@@ -70,6 +70,9 @@ func (s fixedSession) GetProfileIDFromSession(context.Context, *http.Request) (i
 	return s.idProfile, nil
 }
 func (fixedSession) Logout(http.ResponseWriter, *http.Request) error { return nil }
+func (fixedSession) SetReturnPath(http.ResponseWriter, *http.Request, string) error {
+	return nil
+}
 
 func TestDeclineInviteHandler(t *testing.T) {
 	t.Parallel()
