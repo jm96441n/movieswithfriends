@@ -151,7 +151,7 @@ func setupDB() (*pgxpool.Pool, error) {
 		return nil, fmt.Errorf("failed to create new db creds: %w", err)
 	}
 
-	connPool, err := createConnPool("0.0.0.0", os.Getenv("DB_DATABASE_NAME"), creds)
+	connPool, err := createConnPool(os.Getenv("DB_HOST"), os.Getenv("DB_DATABASE_NAME"), creds)
 	if err != nil {
 		return nil, fmt.Errorf("failed to create connection pool: %w", err)
 	}
@@ -225,8 +225,8 @@ END $$;`)
 }
 
 var (
-	ErrMissingDBUsername     = errors.New("DB_USERNAME env var is missing")
-	ErrMissingDBPassword     = errors.New("DB_PASSWORD env var is missing")
+	ErrMissingDBUsername     = errors.New("DB_MIGRATION_USER env var is missing")
+	ErrMissingDBPassword     = errors.New("DB_MIGRATION_PASSWORD env var is missing")
 	ErrMissingDBHost         = errors.New("DB_HOST env var is missing")
 	ErrMissingDBDatabaseName = errors.New("DB_DATABASE_NAME env var is missing")
 )

@@ -14,10 +14,12 @@ This document provides essential information for AI coding agents working in thi
 ```bash
 make run                    # Start app with docker-compose + hot reload
 make build-assets           # Build & minify JavaScript assets with fingerprinting
-make migrate                # Run database migrations (goose)
-make seed                   # Seed database with test data (use -drop to reset)
+make migrate                # Run database migrations (goose); the app also applies them at startup
+make seed                   # Empty the database, then fill it with test data
 make psql                   # Connect to PostgreSQL via docker
 ```
+
+`make migrate` and `make seed` use the database from `docker-compose.yml` by default. To use another one, set `DB_HOST` (`host` or `host:port`), `DB_MIGRATION_USER`, `DB_MIGRATION_PASSWORD` and `DB_DATABASE_NAME` in the environment. `make seed` deletes all data in that database, so check `DB_HOST` first.
 
 ### Testing
 ```bash
@@ -187,7 +189,7 @@ identityaccess/             # User authentication domain
 partymgmt/                  # Party management domain
   ├── http/                 # Domain HTTP handlers (parties, movies, invitations)
   └── store/                # Party repository
-migrations/migrations/      # Database migrations (23 files)
+migrations/migrations/      # Database migrations
 web/                        # Web layer (routing, middleware, rendering)
 ui/html/                    # Go templates
 ui/static/js/               # JavaScript source files
@@ -215,7 +217,7 @@ infra/                      # Local-dev support (postgres init script, otel coll
 1. Create migration: `goose -dir migrations/migrations create migration_name sql`
 2. Write up migration SQL
 3. Write down migration SQL
-4. Run migrations: `make migrate`
+4. Run migrations: `make migrate`, or restart the app, which applies them at startup
 5. Update repository layer to use new schema
 
 ### Adding Dependencies

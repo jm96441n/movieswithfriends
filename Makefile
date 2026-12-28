@@ -5,9 +5,21 @@
 setupprettier:
 	npm install --save-dev prettier prettier-plugin-go-template
 
+# The defaults match docker-compose.yml. The shell expands the variables, so that make does not print their values.
+define export_db_env
+export DB_HOST="$${DB_HOST:-localhost}" \
+	DB_MIGRATION_USER="$${DB_MIGRATION_USER:-migration_user}" \
+	DB_MIGRATION_PASSWORD="$${DB_MIGRATION_PASSWORD:-migration_password}" \
+	DB_DATABASE_NAME="$${DB_DATABASE_NAME:-movieswithfriends}"
+endef
+
+# The credentials are not in GOOSE_DBSTRING, where they would need escaping and could end up in error messages.
 .PHONY: migrate
 migrate:
-	cd migrations && GOOSE_DBSTRING="user=$$DB_USERNAME password=$$DB_PASSWORD host=$$DB_HOST sslmode=disable dbname=movieswithfriends" GOOSE_DRIVER="postgres" goose up && cd ..
+	$(export_db_env); \
+	PGUSER="$$DB_MIGRATION_USER" PGPASSWORD="$$DB_MIGRATION_PASSWORD" PGDATABASE="$$DB_DATABASE_NAME" \
+	GOOSE_DRIVER=postgres GOOSE_DBSTRING="postgres://$$DB_HOST/" \
+	goose -dir migrations/migrations -table goose_db_version up
 
 .PHONY: build-assets
 build-assets:
@@ -23,6 +35,7 @@ run:
 
 .PHONY: seed
 seed:
+	$(export_db_env); \
 	go run ./tools/seed -drop
 
 ### TESTS
