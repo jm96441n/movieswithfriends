@@ -7,9 +7,11 @@ import (
 	"strings"
 
 	"go.opentelemetry.io/contrib/instrumentation/net/http/otelhttp"
+	"go.opentelemetry.io/otel/attribute"
+	"go.opentelemetry.io/otel/trace"
 )
 
-// maxLoggedValueLength caps, in bytes, the values of rejected requests that are logged, because clients choose them.
+// maxLoggedValueLength caps, in bytes, the request values that are logged through loggableValue, because clients choose them.
 const maxLoggedValueLength = 256
 
 type Route struct {
@@ -51,7 +53,7 @@ func Routes(logger *slog.Logger, assets fs.FS, authMiddlewares AuthMiddlewares, 
 			if !r.SkipAuthentication {
 				handlerFunc = authenticatorMW(handlerFunc)
 			}
-			handlerFunc = otelhttp.NewHandler(handlerFunc, r.Path).(http.HandlerFunc)
+			handlerFunc = otelhttp.NewHandler(handlerFunc, r.Path, WithoutQueryInSpan()).(http.HandlerFunc)
 
 			router.Handle(r.Path, handlerFunc)
 		}
@@ -62,6 +64,13 @@ func Routes(logger *slog.Logger, assets fs.FS, authMiddlewares AuthMiddlewares, 
 
 	// Compresses outside the handlers of the routes, so their telemetry records sizes before compression.
 	return compress(handler)
+}
+
+// WithoutQueryInSpan blanks the query that otelhttp records on the span of a request, because a hand-built request can put
+// a password in it. Every otelhttp handler needs this option.
+func WithoutQueryInSpan() otelhttp.Option {
+	// Span options are applied after the attributes of the request, and the last value of an attribute wins.
+	return otelhttp.WithSpanOptions(trace.WithAttributes(attribute.String("url.query", "")))
 }
 
 // newCrossOriginProtection responds to rejected requests like the default does, but also logs them.

@@ -90,9 +90,9 @@ func parseSignUpForm(r *http.Request) (identityaccess.SignupReq, error) {
 	}
 
 	return identityaccess.SignupReq{
-		Email:     r.FormValue("email"),
-		Password:  r.FormValue("password"),
-		FirstName: r.FormValue("firstName"),
-		LastName:  r.FormValue("lastName"),
+		Email:     r.PostFormValue("email"),
+		Password:  r.PostFormValue("password"),
+		FirstName: r.PostFormValue("firstName"),
+		LastName:  r.PostFormValue("lastName"),
 	}, nil
 }

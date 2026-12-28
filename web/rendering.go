@@ -102,15 +102,13 @@ func (rr *Renderer) RenderPartial(w http.ResponseWriter, r *http.Request, status
 	buf.WriteTo(w)
 }
 
-// ServerError logs the error and returns a 500 Internal Server Error response.
+// ServerError logs the error and returns a 500 Internal Server Error response. The query is not logged, because a
+// hand-built request can put a password in it.
 func (rr *Renderer) ServerError(w http.ResponseWriter, r *http.Request, err error) {
-	method := r.Method
-	uri := r.URL.RequestURI()
-
 	ctx, span, _ := metrics.SpanFromContext(r.Context(), "serverError")
 	defer span.End()
 
-	rr.logger.ErrorContext(ctx, err.Error(), slog.String("method", method), slog.String("uri", uri))
+	rr.logger.ErrorContext(ctx, err.Error(), slog.String("method", r.Method), slog.String("path", loggableValue(r.URL.Path)))
 	http.Error(w, http.StatusText(http.StatusInternalServerError), http.StatusInternalServerError)
 }
 

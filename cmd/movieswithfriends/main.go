@@ -432,6 +432,7 @@ func newServer(ctx context.Context, telemetry metrics.TelemetryProvider) (*http.
 			otelhttp.WithMessageEvents(otelhttp.ReadEvents),
 			otelhttp.WithMeterProvider(telemetry.MeterProvider()),
 			otelhttp.WithTracerProvider(telemetry.TracerProvider()),
+			web.WithoutQueryInSpan(),
 		),
 		ErrorLog:     slog.NewLogLogger(logger.Handler(), slog.LevelError),
 		IdleTimeout:  time.Minute,

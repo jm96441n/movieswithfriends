@@ -3,12 +3,18 @@ package web_test
 import (
 	"bytes"
 	"encoding/json"
+	"errors"
+	"fmt"
 	"log/slog"
 	"net/http"
 	"net/http/httptest"
 	"strings"
 	"testing"
 	"testing/fstest"
+
+	"go.opentelemetry.io/contrib/instrumentation/net/http/otelhttp"
+	sdktrace "go.opentelemetry.io/otel/sdk/trace"
+	"go.opentelemetry.io/otel/sdk/trace/tracetest"
 
 	"github.com/jm96441n/movieswithfriends/testhelpers"
 	"github.com/jm96441n/movieswithfriends/web"
@@ -116,6 +122,48 @@ func TestRoutes_CrossOriginLogLimitsValues(t *testing.T) {
 	testhelpers.Equals(t, "/?"+long[:254], record["path"])
 	testhelpers.Equals(t, "https://"+long[:248], record["origin"])
 	testhelpers.Equals(t, long[:256], record["secFetchSite"])
+}
+
+type failingRoutes struct{ renderer *web.Renderer }
+
+func (f failingRoutes) RegisterRoutes() []web.Route {
+	return []web.Route{{Path: "POST /login", Handler: func(w http.ResponseWriter, r *http.Request) {
+		f.renderer.ServerError(w, r, errors.New("broken"))
+	}}}
+}
+
+// TestRoutes_QueryIsNotRecorded wraps the routes in a second otelhttp handler like the app does.
+func TestRoutes_QueryIsNotRecorded(t *testing.T) {
+	t.Parallel()
+
+	var buf bytes.Buffer
+	logger := slog.New(slog.NewJSONHandler(&buf, nil))
+	renderer, err := web.NewRenderer(logger, nil, nil)
+	testhelpers.Ok(t, err, "failed to create renderer")
+
+	exporter := tracetest.NewInMemoryExporter()
+	handler := otelhttp.NewHandler(
+		web.Routes(logger, fstest.MapFS{}, passthroughMiddlewares{}, failingRoutes{renderer}), "app",
+		otelhttp.WithTracerProvider(sdktrace.NewTracerProvider(sdktrace.WithSyncer(exporter))),
+		web.WithoutQueryInSpan(),
+	)
+
+	rec := httptest.NewRecorder()
+	handler.ServeHTTP(rec, httptest.NewRequest(http.MethodPost, "/login?password=1Secret", nil))
+	testhelpers.Equals(t, http.StatusInternalServerError, rec.Code)
+
+	testhelpers.Equals(t, map[string]string{
+		"level": "ERROR", "msg": "broken", "method": http.MethodPost, "path": "/login",
+	}, parseLogRecord(t, buf.Bytes()))
+
+	var names []string
+	for _, span := range exporter.GetSpans() {
+		names = append(names, span.Name)
+		recorded := fmt.Sprintf("%v %v", span.Attributes, span.Events)
+		testhelpers.Assert(t, !strings.Contains(recorded, "1Secret"), "expected span %q not to contain the query, got %s", span.Name, recorded)
+	}
+	// Both otelhttp handlers name their span after the route.
+	testhelpers.Equals(t, []string{"serverError", "POST /login", "POST /login"}, names)
 }
 
 // failingAuthentication rejects every request that needs to look up the user.

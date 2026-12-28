@@ -217,6 +217,99 @@ func TestLoginHandler_LogsFailuresOnce(t *testing.T) {
 	}
 }
 
+// TestCredentialFormsIgnoreQuery moves one field at a time from the body of a valid submission to its query, so a handler
+// that reads that field from the query would succeed.
+func TestCredentialFormsIgnoreQuery(t *testing.T) {
+	t.Parallel()
+
+	env := newProfileEditEnv(t, "identityaccess_http_query_credentials_schema")
+	handlers := env.newHandlers(t, slog.New(slog.DiscardHandler))
+	loginProfile := env.createProfile(t, "query-login@example.com")
+	editProfile := env.createProfile(t, "query-edit@example.com")
+
+	session := httptest.NewRecorder()
+	err := env.sessionStore.SetProfileSessionValues(context.Background(), session, httptest.NewRequest(http.MethodGet, "/login", nil), 0, 0, editProfile.ID, "", "")
+	testhelpers.Ok(t, err, "failed to create session")
+	// Read once here, because Result is not safe for concurrent use.
+	cookies := session.Result().Cookies()
+
+	type result struct {
+		code     int
+		location string
+	}
+
+	for name, tc := range map[string]struct {
+		handler  http.HandlerFunc
+		path     string
+		form     map[string]string
+		rejected result
+		accepted result
+	}{
+		"login": {
+			handler:  handlers.LoginHandler,
+			path:     "/login",
+			form:     map[string]string{"email": loginProfile.Account.Email, "password": profileEditPassword},
+			rejected: result{http.StatusSeeOther, "/login"},
+			accepted: result{http.StatusSeeOther, "/profile"},
+		},
+		"signup": {
+			handler: handlers.SignUpHandler,
+			path:    "/signup",
+			form: map[string]string{
+				"email": "query-signup@example.com", "password": profileEditPassword, "firstName": "Jane", "lastName": "Doe",
+			},
+			rejected: result{http.StatusBadRequest, ""},
+			accepted: result{http.StatusSeeOther, "/login"},
+		},
+		"profile edit": {
+			handler: handlers.ProfileEditHandler,
+			path:    "/profile",
+			form: map[string]string{
+				"email": editProfile.Account.Email, "firstName": "Changed", "lastName": "Doe",
+				"currentPassword": profileEditPassword, "newPassword": "2Password", "confirmPassword": "2Password",
+			},
+			rejected: result{http.StatusBadRequest, ""},
+			accepted: result{http.StatusSeeOther, "/profile"},
+		},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+
+			// submit sends the form with queryField in the query and the other fields in the body.
+			submit := func(queryField string) result {
+				query, body := url.Values{}, url.Values{}
+				for field, value := range tc.form {
+					if field == queryField {
+						query.Set(field, value)
+					} else {
+						body.Set(field, value)
+					}
+				}
+
+				req := httptest.NewRequest(http.MethodPost, tc.path+"?"+query.Encode(), strings.NewReader(body.Encode()))
+				req.Header.Set("Content-Type", "application/x-www-form-urlencoded")
+				for _, cookie := range cookies {
+					req.AddCookie(cookie)
+				}
+				rec := httptest.NewRecorder()
+				tc.handler(rec, req)
+				return result{rec.Code, rec.Header().Get("Location")}
+			}
+
+			for field := range tc.form {
+				if got := submit(field); got != tc.rejected {
+					t.Errorf("expected %s in the query to be ignored and lead to %+v, got %+v", field, tc.rejected, got)
+				}
+			}
+
+			// Last, because it changes the data. It proves that only the moved field caused the rejections.
+			if got := submit(""); got != tc.accepted {
+				t.Errorf("expected the form in the body to lead to %+v, got %+v", tc.accepted, got)
+			}
+		})
+	}
+}
+
 // recordsAboveDebug returns the JSON log records with a level above debug.
 func recordsAboveDebug(logs string) []string {
 	var records []string

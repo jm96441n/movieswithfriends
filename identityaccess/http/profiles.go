@@ -193,12 +193,12 @@ func (h *Handlers) GetPaginatedWatchHistoryHandler(w http.ResponseWriter, r *htt
 func parseEditProfileForm(r *http.Request) (identityaccess.ProfileUpdateReq, error) {
 	r.ParseForm()
 	req := identityaccess.ProfileUpdateReq{
-		FirstName:               r.FormValue("firstName"),
-		LastName:                r.FormValue("lastName"),
-		Email:                   r.FormValue("email"),
-		CurrentPassword:         r.FormValue("currentPassword"),
-		NewPassword:             r.FormValue("newPassword"),
-		NewPasswordConfirmation: r.FormValue("confirmPassword"),
+		FirstName:               r.PostFormValue("firstName"),
+		LastName:                r.PostFormValue("lastName"),
+		Email:                   r.PostFormValue("email"),
+		CurrentPassword:         r.PostFormValue("currentPassword"),
+		NewPassword:             r.PostFormValue("newPassword"),
+		NewPasswordConfirmation: r.PostFormValue("confirmPassword"),
 	}
 
 	return req, nil

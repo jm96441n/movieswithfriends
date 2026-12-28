@@ -25,7 +25,7 @@ func (h *Handlers) LoginHandler(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	profile, err := h.authenticator.Authenticate(r.Context(), logger, r.FormValue("email"), r.FormValue("password"))
+	profile, err := h.authenticator.Authenticate(r.Context(), logger, r.PostFormValue("email"), r.PostFormValue("password"))
 	if err != nil {
 		if errors.Is(err, identityaccess.ErrInvalidCredentials) {
 			h.flashMessager.SetErrorFlashMessage(w, r, "Email/Password combination is incorrect")
