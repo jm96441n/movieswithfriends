@@ -70,6 +70,8 @@ func Routes(logger *slog.Logger, assets fs.FS, authMiddlewares AuthMiddlewares, 
 // keepPrivatePagesOutOfCaches stops browsers from storing responses to logged in users, because going back would show them
 // after logging out. It has to run after authentication. No-cache is not enough: browsers do not check a stored page again
 // when they go back to it. Clear-Site-Data on logout is not either, because Chromium still restores pages it kept in memory.
+// Browsers cannot go back to a page that answers a POST without storing it, so forms that only logged in users get need the
+// data-page-url attribute.
 func keepPrivatePagesOutOfCaches(next http.HandlerFunc) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
 		if IsAuthenticated(r.Context()) {

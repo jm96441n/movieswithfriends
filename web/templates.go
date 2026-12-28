@@ -4,8 +4,6 @@ import (
 	"context"
 	"log/slog"
 	"net/http"
-
-	"github.com/jm96441n/movieswithfriends/metrics"
 )
 
 const (
@@ -80,8 +78,6 @@ func NewBaseTemplateDataFactory(sessionStore *SessionAccessor) func(*http.Reques
 }
 
 func IsAuthenticated(ctx context.Context) bool {
-	ctx, span, _ := metrics.SpanFromContext(ctx, "isAuthenticated")
-	defer span.End()
 	isAuthenticated := ctx.Value(IsAuthenticatedContextKey)
 	if isAuthenticated == nil {
 		return false

@@ -13,7 +13,12 @@
 
         <div class="card border-0 shadow-sm">
           <div class="card-body p-4">
-            <form action="/parties/{{ .PartyID }}/edit" method="POST" novalidate>
+            <form
+              action="/parties/{{ .PartyID }}/edit"
+              method="POST"
+              data-page-url="/parties/{{ .PartyID }}/edit"
+              novalidate
+            >
               <div class="mb-4">
                 <label for="partyName" class="form-label">Party Name</label>
                 <input

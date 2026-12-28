@@ -164,7 +164,7 @@ func TestRoutes_QueryIsNotRecorded(t *testing.T) {
 		testhelpers.Assert(t, !strings.Contains(recorded, "1Secret"), "expected span %q not to contain the query, got %s", span.Name, recorded)
 	}
 	// Both otelhttp handlers name their span after the route.
-	testhelpers.Equals(t, []string{"isAuthenticated", "serverError", "POST /login", "POST /login"}, names)
+	testhelpers.Equals(t, []string{"serverError", "POST /login", "POST /login"}, names)
 }
 
 // failingAuthentication rejects every request that needs to look up the user.

@@ -1,5 +1,6 @@
 document.addEventListener('DOMContentLoaded', () => {
-  forgetPagesOfLoggedInUser()
+  addForgetPagesListener()
+  reopenRejectedFormOnBack()
   addFormValidationEventListener()
   addEditedFieldListener()
   addEventListenerForPasswordVisibilityToggle()
@@ -13,6 +14,15 @@ document.addEventListener('DOMContentLoaded', () => {
 
 // htmx keeps copies of pages in localStorage, and going back would show them after the user has logged out or their login
 // has expired. Without a copy, htmx requests the page again
+function addForgetPagesListener() {
+  forgetPagesOfLoggedInUser()
+  // Going back can replace a page of the user with one without a login, and htmx saves the old one first
+  document.body.addEventListener(
+    'htmx:historyRestore',
+    forgetPagesOfLoggedInUser
+  )
+}
+
 function forgetPagesOfLoggedInUser() {
   if (document.querySelector('form[action="/logout"]')) {
     return
@@ -21,6 +31,15 @@ function forgetPagesOfLoggedInUser() {
     localStorage.removeItem('htmx-history-cache')
   } catch {
     // The browser blocks storage, so htmx has not saved anything either
+  }
+}
+
+// A form with errors is the response to a POST, which the browser may not store. Going back to it would show an error of the
+// browser, so its place in the history gets the address of the form instead
+function reopenRejectedFormOnBack() {
+  const form = document.querySelector('form[data-page-url]')
+  if (form) {
+    history.replaceState(history.state, '', form.dataset.pageUrl)
   }
 }
 

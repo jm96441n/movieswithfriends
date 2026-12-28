@@ -3,6 +3,7 @@ package e2e_test
 import (
 	"context"
 	"regexp"
+	"strings"
 	"testing"
 
 	"github.com/mxschmitt/playwright-go"
@@ -122,6 +123,14 @@ func TestBrowserBack(t *testing.T) {
 		helpers.Ok(t, asserter.Locator(page.Locator("body")).Not().ToContainText("Buddy"), "expected no name of the user")
 	}
 
+	// savedPages returns the copies of pages that htmx keeps, or nothing if it has none.
+	savedPages := func(t *testing.T, page playwright.Page) string {
+		t.Helper()
+		saved, err := page.Evaluate(`() => localStorage.getItem("htmx-history-cache") ?? ""`)
+		helpers.Ok(t, err, "could not read the history of htmx")
+		return saved.(string)
+	}
+
 	// These cover the HTTP cache only, because playwright turns off the cache that keeps whole pages in memory (bfcache).
 	// The search page works without a login, but shows the name of a logged in user.
 	for path, wantPath := range map[string]string{"/profile": "/login", "/parties/": "/login", "/movies": "/movies"} {
@@ -161,6 +170,64 @@ func TestBrowserBack(t *testing.T) {
 		expectNoName(t, page)
 	})
 
+	// The other tab still shows a page of the user, which htmx saves when it goes back.
+	t.Run("to an earlier search after logging out in another tab", func(t *testing.T) {
+		page := newPage(t)
+		logIn(t, page)
+		_, err := page.Goto(baseURL + "/movies")
+		helpers.Ok(t, err, "could not go to the search page")
+		search(t, page, "matrix")
+		search(t, page, "heat")
+
+		otherTab, err := page.Context().NewPage()
+		helpers.Ok(t, err, "could not open another tab")
+		_, err = otherTab.Goto(baseURL + "/profile")
+		helpers.Ok(t, err, "could not go to the profile")
+		logOut(t, otherTab)
+
+		_, err = page.GoBack()
+		helpers.Ok(t, err, "could not go back")
+		expectSearchPage(t, page, "matrix")
+		expectNoName(t, page)
+		helpers.Equals(t, "", savedPages(t, page))
+
+		_, err = page.GoForward()
+		helpers.Ok(t, err, "could not go forward")
+		expectSearchPage(t, page, "heat")
+		expectNoName(t, page)
+	})
+
+	t.Run("to a rejected form while logged in", func(t *testing.T) {
+		page := newPage(t)
+		logIn(t, page)
+		_, err := page.Goto(baseURL + "/parties/new")
+		helpers.Ok(t, err, "could not go to the new party form")
+		helpers.FillInField(t, helpers.FormField{Label: "Party Name", Value: "Elves"}, page)
+		helpers.Ok(t, page.GetByRole("button", playwright.PageGetByRoleOptions{Name: "Create Party"}).Click(), "could not create the party")
+		helpers.Ok(t, asserter.Page(page).ToHaveURL(regexp.MustCompile(`/parties/\d+$`)), "expected the party page")
+		partyPath := strings.TrimPrefix(page.URL(), baseURL)
+
+		for _, form := range []struct{ path, field, button string }{
+			{"/parties/new", "Party Name", "Create Party"},
+			{partyPath + "/edit", "Party Name", "Save Changes"},
+			{"/profile/edit", "First Name", "Save Changes"},
+		} {
+			_, err := page.Goto(baseURL + form.path)
+			helpers.Ok(t, err, "could not go to %s", form.path)
+			helpers.FillInField(t, helpers.FormField{Label: form.field, Value: ""}, page)
+			helpers.Ok(t, page.GetByRole("button", playwright.PageGetByRoleOptions{Name: form.button}).Click(), "could not submit the form")
+			helpers.Ok(t, asserter.Locator(page.Locator("main .is-invalid").First()).ToBeVisible(), "expected the form with an error")
+			helpers.Ok(t, asserter.Page(page).ToHaveURL(baseURL+form.path), "expected the address of the form")
+
+			_, err = page.Goto(baseURL + "/movies")
+			helpers.Ok(t, err, "could not leave the form")
+			_, err = page.GoBack(backOptions)
+			helpers.Ok(t, err, "could not go back to the form")
+			helpers.Ok(t, asserter.Page(page).ToHaveURL(baseURL+form.path), "expected to be back on the form")
+			helpers.Ok(t, asserter.Locator(page.GetByRole("button", playwright.PageGetByRoleOptions{Name: form.button})).ToBeVisible(), "expected the form")
+		}
+	})
+
 	t.Run("to a search while logged in", func(t *testing.T) {
 		page := newPage(t)
 		logIn(t, page)
@@ -171,6 +238,7 @@ func TestBrowserBack(t *testing.T) {
 
 		_, err = page.Goto(baseURL + "/profile")
 		helpers.Ok(t, err, "could not leave the search page")
+		helpers.Assert(t, strings.Contains(savedPages(t, page), "search=matrix"), "expected htmx to keep its copies while logged in")
 		_, err = page.GoBack(backOptions)
 		helpers.Ok(t, err, "could not go back to the last search")
 		expectSearchPage(t, page, "heat")
