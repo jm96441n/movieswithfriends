@@ -8,8 +8,13 @@ import (
 	"log"
 	"log/slog"
 	"math/rand"
+	"net"
+	"net/netip"
 	"net/url"
 	"os"
+	"slices"
+	"strconv"
+	"strings"
 	"time"
 
 	"github.com/jackc/pgx/v5/pgxpool"
@@ -21,16 +26,30 @@ import (
 
 // TODO: add subcommands to nuke the DB and make seeding configurable (maybe with a file)
 func main() {
-	var shouldDrop bool
-	flag.BoolVar(&shouldDrop, "drop", false, "drop the database before seeding")
+	var shouldDrop, allowRemoteDrop bool
+	flag.BoolVar(&shouldDrop, "drop", false, "delete all data in the database before seeding")
+	flag.BoolVar(&allowRemoteDrop, "allow-remote-drop", false, "let -drop delete the data of a database on a host that is not local")
 	flag.Parse()
 
-	connPool, err := setupDB()
+	cfg, err := dbConfigFromEnv()
 	if err != nil {
 		log.Fatalf("failed to setup db: %v", err)
 	}
 
+	if shouldDrop && !allowRemoteDrop {
+		err = checkHostsAreLocal(cfg)
+		if err != nil {
+			log.Fatalf("refusing to delete all data in database %q: %v (to delete it anyway, add the flag -allow-remote-drop)", cfg.ConnConfig.Database, err)
+		}
+	}
+
+	connPool, err := createConnPool(cfg)
+	if err != nil {
+		log.Fatalf("failed to setup db: failed to create connection pool: %v", err)
+	}
+
 	if shouldDrop {
+		log.Printf("deleting all data in database %q on %s", cfg.ConnConfig.Database, strings.Join(hostAddrs(cfg), ", "))
 		err = dropDB(context.Background(), connPool)
 		if err != nil {
 			log.Fatalf("failed to drop db: %v", err)
@@ -135,7 +154,7 @@ type DBCreds struct {
 	Password string
 }
 
-func setupDB() (*pgxpool.Pool, error) {
+func dbConfigFromEnv() (*pgxpool.Config, error) {
 	dbUser := os.Getenv("DB_MIGRATION_USER")
 	if dbUser == "" {
 		return nil, ErrMissingDBUsername
@@ -151,11 +170,7 @@ func setupDB() (*pgxpool.Pool, error) {
 		return nil, fmt.Errorf("failed to create new db creds: %w", err)
 	}
 
-	connPool, err := createConnPool(os.Getenv("DB_HOST"), os.Getenv("DB_DATABASE_NAME"), creds)
-	if err != nil {
-		return nil, fmt.Errorf("failed to create connection pool: %w", err)
-	}
-	return connPool, nil
+	return newDBConfig(os.Getenv("DB_HOST"), os.Getenv("DB_DATABASE_NAME"), creds)
 }
 
 func newDBCreds(username, pw string) (DBCreds, error) {
@@ -172,7 +187,7 @@ func newDBCreds(username, pw string) (DBCreds, error) {
 	}, nil
 }
 
-func createConnPool(host string, dbname string, creds DBCreds) (*pgxpool.Pool, error) {
+func newDBConfig(host string, dbname string, creds DBCreds) (*pgxpool.Config, error) {
 	if host == "" {
 		return nil, ErrMissingDBHost
 	}
@@ -181,14 +196,65 @@ func createConnPool(host string, dbname string, creds DBCreds) (*pgxpool.Pool, e
 		return nil, ErrMissingDBDatabaseName
 	}
 
-	ctx, cancel := context.WithTimeout(context.Background(), time.Second*2)
-	defer cancel()
+	// pgx would take part of a URL, with its password, as the database name, which the tool prints
+	if strings.Contains(host, "@") || strings.Contains(host, "://") {
+		return nil, ErrDBHostIsURL
+	}
 
 	connString := fmt.Sprintf("postgres://%s@%s/%s", url.UserPassword(creds.Username, creds.Password), host, url.PathEscape(dbname))
 	cfg, err := pgxpool.ParseConfig(connString)
 	if err != nil {
-		return nil, fmt.Errorf("create connection pool: %w", err)
+		return nil, fmt.Errorf("failed to parse db config: %w", err)
 	}
+	return cfg, nil
+}
+
+// checkHostsAreLocal returns ErrRemoteHost if cfg can connect to a host that is not local. It reads the parsed config and
+// not DB_HOST, because DB_HOST can hold several hosts or a query that replaces the host.
+func checkHostsAreLocal(cfg *pgxpool.Config) error {
+	if !isLocalHost(cfg.ConnConfig.Host) {
+		return fmt.Errorf("%w: %q", ErrRemoteHost, cfg.ConnConfig.Host)
+	}
+	for _, fallback := range cfg.ConnConfig.Fallbacks {
+		if !isLocalHost(fallback.Host) {
+			return fmt.Errorf("%w: %q", ErrRemoteHost, fallback.Host)
+		}
+	}
+	return nil
+}
+
+func isLocalHost(host string) bool {
+	// pgx takes a host that starts with a slash as the directory of a unix socket
+	if strings.EqualFold(host, "localhost") || strings.HasPrefix(host, "/") {
+		return true
+	}
+	ip, err := netip.ParseAddr(host)
+	if err != nil {
+		return false
+	}
+	ip = ip.Unmap()
+	return ip.IsLoopback() || ip.IsUnspecified()
+}
+
+// hostAddrs lists each host and port that cfg can connect to, without the duplicates that pgx adds to retry without TLS.
+func hostAddrs(cfg *pgxpool.Config) []string {
+	addrs := []string{hostAddr(cfg.ConnConfig.Host, cfg.ConnConfig.Port)}
+	for _, fallback := range cfg.ConnConfig.Fallbacks {
+		addr := hostAddr(fallback.Host, fallback.Port)
+		if !slices.Contains(addrs, addr) {
+			addrs = append(addrs, addr)
+		}
+	}
+	return addrs
+}
+
+func hostAddr(host string, port uint16) string {
+	return net.JoinHostPort(host, strconv.Itoa(int(port)))
+}
+
+func createConnPool(cfg *pgxpool.Config) (*pgxpool.Pool, error) {
+	ctx, cancel := context.WithTimeout(context.Background(), time.Second*2)
+	defer cancel()
 
 	db, err := pgxpool.NewWithConfig(ctx, cfg)
 	if err != nil {
@@ -229,4 +295,6 @@ var (
 	ErrMissingDBPassword     = errors.New("DB_MIGRATION_PASSWORD env var is missing")
 	ErrMissingDBHost         = errors.New("DB_HOST env var is missing")
 	ErrMissingDBDatabaseName = errors.New("DB_DATABASE_NAME env var is missing")
+	ErrDBHostIsURL           = errors.New("DB_HOST must be host or host:port, without a scheme, username or password")
+	ErrRemoteHost            = errors.New("host is not local")
 )

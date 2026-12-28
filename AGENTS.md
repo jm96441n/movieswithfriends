@@ -19,7 +19,7 @@ make seed                   # Empty the database, then fill it with test data
 make psql                   # Connect to PostgreSQL via docker
 ```
 
-`make migrate` and `make seed` use the database from `docker-compose.yml` by default. To use another one, set `DB_HOST` (`host` or `host:port`), `DB_MIGRATION_USER`, `DB_MIGRATION_PASSWORD` and `DB_DATABASE_NAME` in the environment. `make seed` deletes all data in that database, so check `DB_HOST` first.
+`make migrate` and `make seed` use the database from `docker-compose.yml` by default. To use another one, set `DB_HOST` (`host` or `host:port`), `DB_MIGRATION_USER`, `DB_MIGRATION_PASSWORD` and `DB_DATABASE_NAME` in the environment. `make seed` deletes all data in that database, so it refuses a host that is not local (`localhost`, a loopback address, `0.0.0.0` or a unix socket). To empty and seed a remote database, set all four variables and run `go run ./tools/seed -drop -allow-remote-drop`. A tunnel to a remote database counts as local, so check `DB_HOST` first.
 
 ### Testing
 ```bash
