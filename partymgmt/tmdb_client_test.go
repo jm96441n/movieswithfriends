@@ -10,6 +10,8 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"strings"
+	"sync"
+	"sync/atomic"
 	"testing"
 	"testing/synctest"
 	"time"
@@ -122,15 +124,23 @@ func TestTMDBClient_LoadGenres_KeepsFailing(t *testing.T) {
 	tests := map[string]struct {
 		failure      roundTripFunc
 		wantAttempts int
-		wantTimeout  bool
+		wantErr      string
+		wantTime     time.Duration
 	}{
 		"unavailable": {
 			failure: func(*http.Request) (*http.Response, error) {
 				return newResponse(http.StatusServiceUnavailable, tmdbErrorBody), nil
 			},
 			wantAttempts: 5,
+			wantErr:      "status 503",
+			wantTime:     15 * time.Second,
 		},
-		"never answers": {failure: neverAnswer, wantAttempts: 1, wantTimeout: true},
+		"never answers": {
+			failure:      neverAnswer,
+			wantAttempts: 1,
+			wantErr:      context.DeadlineExceeded.Error(),
+			wantTime:     genresTimeLimit,
+		},
 		"rate limited for a minute": {
 			failure: func(*http.Request) (*http.Response, error) {
 				res := newResponse(http.StatusTooManyRequests, tmdbErrorBody)
@@ -138,7 +148,7 @@ func TestTMDBClient_LoadGenres_KeepsFailing(t *testing.T) {
 				return res, nil
 			},
 			wantAttempts: 1,
-			wantTimeout:  true,
+			wantErr:      "status 429",
 		},
 	}
 	for name, tc := range tests {
@@ -157,15 +167,10 @@ func TestTMDBClient_LoadGenres_KeepsFailing(t *testing.T) {
 				if err == nil {
 					t.Fatal("expected an error")
 				}
-				if got := errors.Is(err, context.DeadlineExceeded); got != tc.wantTimeout {
-					t.Errorf("expected context.DeadlineExceeded: %t, got error %q", tc.wantTimeout, err)
+				if !strings.Contains(err.Error(), tc.wantErr) {
+					t.Errorf("expected %q in error %q", tc.wantErr, err)
 				}
-				elapsed := time.Since(start)
-				if tc.wantTimeout {
-					testhelpers.Equals(t, genresTimeLimit, elapsed)
-				} else if elapsed >= genresTimeLimit {
-					t.Errorf("expected all retries within %s, took %s", genresTimeLimit, elapsed)
-				}
+				testhelpers.Equals(t, tc.wantTime, time.Since(start))
 				assertNoTMDBKey(t, err, log)
 			})
 			testhelpers.Equals(t, tc.wantAttempts, attempts)
@@ -388,8 +393,8 @@ func TestTMDBClient_KeepsFailing(t *testing.T) {
 	calls := map[string]struct {
 		do        func(ctx context.Context, client *partymgmt.TMDBClient) error
 		timeLimit time.Duration
-		// noRetry means that only a request without an answer takes all the time.
-		noRetry bool
+		// retryTime is how long the retries take that fit into timeLimit, if every attempt fails at once.
+		retryTime time.Duration
 	}{
 		"movie": {
 			do: func(ctx context.Context, client *partymgmt.TMDBClient) error {
@@ -397,6 +402,7 @@ func TestTMDBClient_KeepsFailing(t *testing.T) {
 				return err
 			},
 			timeLimit: movieTimeLimit,
+			retryTime: 3 * time.Second,
 		},
 		"search": {
 			do: func(ctx context.Context, client *partymgmt.TMDBClient) error {
@@ -404,6 +410,7 @@ func TestTMDBClient_KeepsFailing(t *testing.T) {
 				return err
 			},
 			timeLimit: searchTimeLimit,
+			retryTime: time.Second,
 		},
 		"trailer": {
 			do: func(ctx context.Context, client *partymgmt.TMDBClient) error {
@@ -411,27 +418,36 @@ func TestTMDBClient_KeepsFailing(t *testing.T) {
 				return err
 			},
 			timeLimit: trailerTimeLimit,
-			noRetry:   true,
 		},
 	}
-	failures := map[string]roundTripFunc{
-		"unavailable": func(r *http.Request) (*http.Response, error) {
-			return newResponse(http.StatusServiceUnavailable, tmdbErrorBody), nil
+	failures := map[string]struct {
+		fail    roundTripFunc
+		wantErr string
+		// noAnswer means that the first attempt takes all the time.
+		noAnswer bool
+		// noRetry means that no retry fits, whatever the call.
+		noRetry bool
+	}{
+		"unavailable": {
+			fail: func(*http.Request) (*http.Response, error) {
+				return newResponse(http.StatusServiceUnavailable, tmdbErrorBody), nil
+			},
+			wantErr: "status 503",
 		},
-		"no connection": func(*http.Request) (*http.Response, error) {
-			return nil, errors.New("connection refused")
+		"no connection": {
+			fail:    func(*http.Request) (*http.Response, error) { return nil, errors.New("connection refused") },
+			wantErr: "connection refused",
 		},
-		"never answers": neverAnswer,
-		"rate limited for a minute": func(r *http.Request) (*http.Response, error) {
-			res := newResponse(http.StatusTooManyRequests, tmdbErrorBody)
-			res.Header.Set("Retry-After", "60")
-			return res, nil
+		"never answers": {fail: neverAnswer, wantErr: context.DeadlineExceeded.Error(), noAnswer: true},
+		"rate limited for a minute": {
+			fail: func(*http.Request) (*http.Response, error) {
+				res := newResponse(http.StatusTooManyRequests, tmdbErrorBody)
+				res.Header.Set("Retry-After", "60")
+				return res, nil
+			},
+			wantErr: "status 429",
+			noRetry: true,
 		},
-	}
-	causes := map[string]string{
-		"unavailable":               "status 503",
-		"no connection":             "connection refused",
-		"rate limited for a minute": "status 429",
 	}
 	for callName, call := range calls {
 		for failureName, failure := range failures {
@@ -439,23 +455,39 @@ func TestTMDBClient_KeepsFailing(t *testing.T) {
 				t.Parallel()
 
 				client, log := newTMDBTestClient(t, http.NotFound, http.NotFound)
-				client.SetTransport(failure)
+				var bodies []*closeRecorder
+				client.SetTransport(roundTripFunc(func(r *http.Request) (*http.Response, error) {
+					res, err := failure.fail(r)
+					if res != nil {
+						body := &closeRecorder{ReadCloser: res.Body}
+						bodies = append(bodies, body)
+						res.Body = body
+					}
+					return res, err
+				}))
 				synctest.Test(t, func(t *testing.T) {
 					start := time.Now()
 					err := call.do(t.Context(), client)
-					if cause := causes[failureName]; call.noRetry && cause != "" {
-						if err == nil || !strings.Contains(err.Error(), cause) {
-							t.Errorf("expected %q in error %v", cause, err)
-						}
-						assertNoTMDBKey(t, err, log)
-						testhelpers.Equals(t, time.Duration(0), time.Since(start))
-						return
+					if err == nil || !strings.Contains(err.Error(), failure.wantErr) {
+						t.Errorf("expected %q in error %v", failure.wantErr, err)
 					}
-					if !errors.Is(err, context.DeadlineExceeded) {
-						t.Errorf("expected context.DeadlineExceeded, got %v", err)
+					if got := errors.Is(err, context.DeadlineExceeded); got != failure.noAnswer {
+						t.Errorf("expected context.DeadlineExceeded: %t, got error %v", failure.noAnswer, err)
 					}
-					testhelpers.Equals(t, call.timeLimit, time.Since(start))
+					assertNoTMDBKey(t, err, log)
+					wantTime := call.retryTime
+					if failure.noAnswer {
+						wantTime = call.timeLimit
+					} else if failure.noRetry {
+						wantTime = 0
+					}
+					testhelpers.Equals(t, wantTime, time.Since(start))
 				})
+				for i, body := range bodies {
+					if !body.closed {
+						t.Errorf("expected response body %d to be closed", i)
+					}
+				}
 				// The caller logs the error.
 				if strings.Contains(log.String(), "level=ERROR") {
 					t.Errorf("expected no logged errors, got %s", log)
@@ -464,6 +496,83 @@ func TestTMDBClient_KeepsFailing(t *testing.T) {
 			})
 		}
 	}
+}
+
+func TestTMDBClient_Search_RetryAfter(t *testing.T) {
+	t.Parallel()
+
+	client, _ := newTMDBTestClient(t, http.NotFound, http.NotFound)
+	attempts := 0
+	client.SetTransport(roundTripFunc(func(*http.Request) (*http.Response, error) {
+		attempts++
+		if attempts > 1 {
+			return newResponse(http.StatusOK, `{"results":[`+heatBody+`]}`), nil
+		}
+		res := newResponse(http.StatusServiceUnavailable, tmdbErrorBody)
+		res.Header.Set("Retry-After", "2")
+		return res, nil
+	}))
+	synctest.Test(t, func(t *testing.T) {
+		start := time.Now()
+		result, err := client.Search(t.Context(), "heat", 1)
+		testhelpers.Ok(t, err, "expected the retry to succeed")
+		testhelpers.Equals(t, 1, len(result.Movies))
+		testhelpers.Equals(t, 2*time.Second, time.Since(start))
+	})
+}
+
+// Without a wait between them, all retries fit into the time limit.
+func TestTMDBClient_Search_RetriesUsedUp(t *testing.T) {
+	t.Parallel()
+
+	client, log := newTMDBTestClient(t, http.NotFound, http.NotFound)
+	var bodies []*closeRecorder
+	client.SetTransport(roundTripFunc(func(*http.Request) (*http.Response, error) {
+		res := newResponse(http.StatusServiceUnavailable, tmdbErrorBody)
+		res.Header.Set("Retry-After", "0")
+		body := &closeRecorder{ReadCloser: res.Body}
+		bodies = append(bodies, body)
+		res.Body = body
+		return res, nil
+	}))
+	synctest.Test(t, func(t *testing.T) {
+		_, err := client.Search(t.Context(), "heat", 1)
+		if err == nil || !strings.Contains(err.Error(), "status 503") {
+			t.Errorf("expected the status in error %v", err)
+		}
+		assertNoTMDBKey(t, err, log)
+	})
+	testhelpers.Equals(t, 5, len(bodies))
+	for i, body := range bodies {
+		if !body.closed {
+			t.Errorf("expected response body %d to be closed", i)
+		}
+	}
+}
+
+// The requests share the client, but each must count only its own attempts.
+func TestTMDBClient_Search_ConcurrentRetries(t *testing.T) {
+	t.Parallel()
+
+	const searches = 5
+	client, _ := newTMDBTestClient(t, http.NotFound, http.NotFound)
+	var attempts atomic.Int32
+	client.SetTransport(roundTripFunc(func(*http.Request) (*http.Response, error) {
+		attempts.Add(1)
+		return newResponse(http.StatusServiceUnavailable, tmdbErrorBody), nil
+	}))
+	synctest.Test(t, func(t *testing.T) {
+		var wg sync.WaitGroup
+		for range searches {
+			wg.Go(func() {
+				if _, err := client.Search(t.Context(), "heat", 1); err == nil {
+					t.Error("expected an error")
+				}
+			})
+		}
+		wg.Wait()
+	})
+	testhelpers.Equals(t, int32(2*searches), attempts.Load())
 }
 
 func TestTMDBClient_CanceledByUser(t *testing.T) {
@@ -565,6 +674,16 @@ func (f roundTripFunc) RoundTrip(r *http.Request) (*http.Response, error) { retu
 
 func newResponse(status int, body string) *http.Response {
 	return &http.Response{StatusCode: status, Header: http.Header{}, Body: io.NopCloser(strings.NewReader(body))}
+}
+
+type closeRecorder struct {
+	io.ReadCloser
+	closed bool
+}
+
+func (r *closeRecorder) Close() error {
+	r.closed = true
+	return r.ReadCloser.Close()
 }
 
 // neverAnswer waits for the client to give up. It fails after a minute, so that a missing time limit fails the test.

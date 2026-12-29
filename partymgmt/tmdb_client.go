@@ -26,8 +26,8 @@ const (
 	movieTimeout = 5 * time.Second
 	// trailerTimeout leaves time for one retry, unless the movie request used up most of movieTimeout.
 	trailerTimeout = 3 * time.Second
-	// trailerLookupTimeout limits a GetTrailer call. It is too short for a retry, because the page is complete without the
-	// trailer.
+	// trailerLookupTimeout limits a GetTrailer call. It is too short for a retry, unless TMDB asks for one at once,
+	// because the page is complete without the trailer.
 	trailerLookupTimeout = time.Second
 )
 
@@ -85,14 +85,19 @@ func NewTMDBClient(ctx context.Context, baseURL, apiKey string, logger *slog.Log
 	httpClient := retryablehttp.NewClient()
 	httpClient.Logger = retryLogger{logger}
 	httpClient.CheckRetry = func(ctx context.Context, res *http.Response, err error) (bool, error) {
-		// Without time for a retry, waiting for it would only delay the caller and hide why the request failed. The default
-		// policy handles a deadline that has passed.
-		if deadline, ok := ctx.Deadline(); ok {
-			if left := time.Until(deadline); left > 0 && left <= httpClient.RetryWaitMin {
-				return false, nil
-			}
+		retry, policyErr := retryablehttp.DefaultRetryPolicy(ctx, res, err)
+		failed := ctx.Value(failedAttemptsKey{}).(*int)
+		wait := httpClient.Backoff(httpClient.RetryWaitMin, httpClient.RetryWaitMax, *failed, res)
+		*failed++
+		// After the last attempt, asking for another retry would replace TMDB's status with a "giving up" error.
+		if *failed > httpClient.RetryMax {
+			retry = false
 		}
-		return retryablehttp.DefaultRetryPolicy(ctx, res, err)
+		// Without time for a retry, waiting for it would only delay the caller and hide why the request failed.
+		if deadline, ok := ctx.Deadline(); ok && retry && time.Until(deadline) <= wait {
+			return false, nil
+		}
+		return retry, policyErr
 	}
 	client := &TMDBClient{
 		client:     httpClient,
@@ -107,6 +112,10 @@ func NewTMDBClient(ctx context.Context, baseURL, apiKey string, logger *slog.Log
 	}
 	return client, nil
 }
+
+// failedAttemptsKey is the context key for the number of failed attempts of one request, an *int. newRequest sets it, because
+// CheckRetry needs the number to know the next wait, and gets only the request's context.
+type failedAttemptsKey struct{}
 
 // retryLogger logs failed attempts as info. The caller gets an error in the end and decides how to log it.
 type retryLogger struct{ *slog.Logger }
@@ -252,6 +261,7 @@ func (t *TMDBClient) getJSON(ctx context.Context, url string, result any) (int, 
 }
 
 func (t *TMDBClient) newRequest(ctx context.Context, method, url string) (*retryablehttp.Request, error) {
+	ctx = context.WithValue(ctx, failedAttemptsKey{}, new(int))
 	req, err := retryablehttp.NewRequestWithContext(ctx, method, url, nil)
 	if err != nil {
 		return nil, err
