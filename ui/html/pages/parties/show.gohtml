@@ -264,7 +264,14 @@
       </div>
 
       <div class="row g-4">
-        <!-- Unwatched Movies -->
+        <!-- Unwatched Movies: the 10 added last, and the others behind a button -->
+        {{ $unwatched := .UnwatchedMovies }}
+        {{ $recent := $unwatched }}
+        {{ $older := slice $unwatched 0 0 }}
+        {{ if gt (len $unwatched) 10 }}
+          {{ $recent = slice $unwatched 0 10 }}
+          {{ $older = slice $unwatched 10 }}
+        {{ end }}
         <div class="col-lg-6" id="unwatched-movies">
           <div class="card border-0 shadow-sm h-100">
             <div class="card-header py-3">
@@ -272,24 +279,8 @@
             </div>
             <div class="card-body p-0">
               <div class="list-group list-group-flush">
-                {{ range .UnwatchedMovies }}
-                  <a
-                    href="/movies/{{ .ID }}"
-                    class="text-decoration-none text-body"
-                  >
-                    <div class="list-group-item unwatched-movie">
-                      <div class="d-flex align-items-center">
-                        <div class="flex-grow-1 text-break">
-                          <h6 class="mb-1">{{ .Title }}</h6>
-                          <small class="text-muted">
-                            Added by {{ .AddedBy.FirstName }} •
-                            {{ formatFullDate .AddedOn }}
-                          </small>
-                        </div>
-                        <i aria-hidden="true" class="fas fa-chevron-right text-muted small"></i>
-                      </div>
-                    </div>
-                  </a>
+                {{ range $recent }}
+                  {{ template "unwatched_movie" . }}
                 {{ else }}
                   <div class="mwf-empty">
                     <i aria-hidden="true" class="fas fa-film d-block mb-2"></i>
@@ -297,6 +288,28 @@
                     <a href="/movies" class="btn btn-outline-primary"
                       >Add Movies</a
                     >
+                  </div>
+                {{ end }}
+                {{ with $older }}
+                  <div class="d-grid">
+                    <button
+                      type="button"
+                      class="list-group-item list-group-item-action mwf-show-more text-center collapsed"
+                      data-bs-toggle="collapse"
+                      data-bs-target="#older-unwatched-movies"
+                      aria-expanded="false"
+                      aria-controls="older-unwatched-movies"
+                    >
+                      <span class="mwf-show-more-closed">Show all {{ len $unwatched }}</span>
+                      <span class="mwf-show-more-open">Show fewer</span>
+                    </button>
+                  </div>
+                  <div class="collapse" id="older-unwatched-movies">
+                    <div class="list-group list-group-flush">
+                      {{ range . }}
+                        {{ template "unwatched_movie" . }}
+                      {{ end }}
+                    </div>
                   </div>
                 {{ end }}
               </div>
@@ -391,4 +404,24 @@
       </div>
     {{ end }}
   {{ end }}
+{{ end }}
+
+{{ define "unwatched_movie" }}
+  <a
+    href="/movies/{{ .ID }}"
+    class="text-decoration-none text-body"
+  >
+    <div class="list-group-item unwatched-movie">
+      <div class="d-flex align-items-center">
+        <div class="flex-grow-1 text-break">
+          <h6 class="mb-1">{{ .Title }}</h6>
+          <small class="text-muted">
+            Added by {{ .AddedBy.FirstName }} •
+            {{ formatFullDate .AddedOn }}
+          </small>
+        </div>
+        <i aria-hidden="true" class="fas fa-chevron-right text-muted small"></i>
+      </div>
+    </div>
+  </a>
 {{ end }}

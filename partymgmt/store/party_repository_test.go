@@ -604,6 +604,10 @@ func TestGetMoviesForParty_Order(t *testing.T) {
 	for n := 2; n <= 12; n++ {
 		addedLongAgo = append(addedLongAgo, movie{watched, day(n), day(n)})
 	}
+	var manyUnwatched []movie
+	for n := 1; n <= 12; n++ {
+		manyUnwatched = append(manyUnwatched, movie{unwatched, day(n), nil})
+	}
 
 	tests := map[string]struct {
 		movies []movie
@@ -613,6 +617,10 @@ func TestGetMoviesForParty_Order(t *testing.T) {
 		"the last watched movies, even if added long ago": {
 			movies: addedLongAgo,
 			want:   map[store.WatchStatusEnum][]int{watched: {0, 11, 10, 9, 8, 7, 6, 5, 4, 3}},
+		},
+		"all unwatched movies": {
+			movies: manyUnwatched,
+			want:   map[store.WatchStatusEnum][]int{unwatched: {11, 10, 9, 8, 7, 6, 5, 4, 3, 2, 1, 0}},
 		},
 		"equal and missing watch dates": {
 			movies: []movie{

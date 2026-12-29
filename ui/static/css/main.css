@@ -441,6 +441,25 @@ a > .list-group-item:hover {
   background-color: rgba(var(--mwf-primary-rgb), 0.06);
 }
 
+/* Row that shows and hides the rest of a list */
+.mwf-show-more {
+  padding-top: 0.75rem;
+  padding-bottom: 0.75rem;
+  color: var(--mwf-accent);
+  font-weight: 500;
+}
+
+.mwf-show-more:hover,
+.mwf-show-more:focus {
+  background-color: rgba(var(--mwf-primary-rgb), 0.06);
+  color: var(--mwf-accent-strong);
+}
+
+.mwf-show-more.collapsed .mwf-show-more-open,
+.mwf-show-more:not(.collapsed) .mwf-show-more-closed {
+  display: none;
+}
+
 /* Eyebrow label above feature content (e.g. party's selected movie) */
 .mwf-eyebrow {
   color: var(--mwf-accent);

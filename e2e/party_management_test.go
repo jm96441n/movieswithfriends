@@ -26,6 +26,7 @@ func TestCreateParty(t *testing.T) {
 		"testLengthLimits":                        testLengthLimits(ctx, connPool, page, port),
 		"testPartyPageShowsActivity":              testPartyPageShowsActivity(ctx, connPool, page, port),
 		"testPartyPageAccess":                     testPartyPageAccess(ctx, connPool, page, port),
+		"testShowAllUnwatchedMovies":              testShowAllUnwatchedMovies(ctx, connPool, page, port),
 		"testPickMovie":                           testPickMovie(ctx, connPool, page, port),
 		"testSelectedMovieDetails":                testSelectedMovieDetails(ctx, connPool, page, port),
 		"testLongWordsFitOnPhones":                testLongWordsFitOnPhones(ctx, connPool, page, port),
@@ -822,6 +823,47 @@ func testPickMovie(ctx context.Context, testConn *pgxpool.Pool, page playwright.
 		helpers.Ok(t, button("Pick Another").Click(), "could not pick another movie")
 		helpers.Ok(t, asserter.Locator(page.GetByRole("alert").Filter(playwright.LocatorFilterOptions{HasText: "There are no unwatched movies left to pick from."})).ToBeVisible(), "expected a message")
 		helpers.Ok(t, asserter.Locator(page.GetByText("Nothing to Pick From")).ToBeVisible(), "expected the party page")
+	}
+}
+
+func testShowAllUnwatchedMovies(ctx context.Context, testConn *pgxpool.Pool, page playwright.Page, appPort string) func(*testing.T) {
+	return func(t *testing.T) {
+		helpers.Setup(ctx, t, testConn, page)
+		account := helpers.SeedAccountWithProfile(ctx, t, testConn, helpers.TestAccountInfo{Email: "buddy@santa.com", Password: "anotherpassword", FirstName: "Buddy", LastName: "TheElf"})
+		_, partyID := helpers.SeedPartyWithUsersAndMovies(ctx, t, testConn, helpers.PartyConfig{NumMovies: 14, CurrentAccount: account})
+		helpers.LoginAs(t, page, account)
+
+		_, err := page.Goto(fmt.Sprintf("http://localhost:%s/parties/%d", appPort, partyID))
+		helpers.Ok(t, err, "could not goto party page")
+
+		asserter := playwright.NewPlaywrightAssertions()
+		card := page.Locator("#unwatched-movies")
+		movie := func(title string) playwright.Locator {
+			return card.GetByRole("link", playwright.LocatorGetByRoleOptions{Name: title + " Added by"})
+		}
+		button := func(name string, expanded bool) playwright.Locator {
+			return card.GetByRole("button", playwright.LocatorGetByRoleOptions{Name: name, Exact: playwright.Bool(true), Expanded: playwright.Bool(expanded)})
+		}
+
+		helpers.Ok(t, asserter.Locator(card.GetByRole("link")).ToHaveCount(10), "expected the 10 movies added last")
+		helpers.Ok(t, asserter.Locator(movie("Movie 4")).ToBeVisible(), "expected the last of the 10 movies")
+
+		// The next stop after the button is the first movie that it reveals.
+		helpers.Ok(t, button("Show all 14", false).Press("Enter"), "could not open the rest of the list")
+		helpers.Ok(t, asserter.Locator(button("Show fewer", true)).ToBeFocused(), "expected the focus to stay on the button")
+		helpers.Ok(t, asserter.Locator(card.GetByRole("link")).ToHaveCount(14), "expected all movies")
+		helpers.Ok(t, page.Keyboard().Press("Tab"), "could not press Tab")
+		helpers.Ok(t, asserter.Locator(movie("Movie 3")).ToBeFocused(), "expected the focus on the first revealed movie")
+
+		// Bootstrap ignores the button until the list has finished opening.
+		helpers.Ok(t, asserter.Locator(page.Locator("#older-unwatched-movies.show")).ToBeVisible(), "expected the list to finish opening")
+		helpers.Ok(t, button("Show fewer", true).Click(), "could not close the rest of the list")
+		helpers.Ok(t, asserter.Locator(button("Show all 14", false)).ToBeVisible(), "expected the first label again")
+		helpers.Ok(t, asserter.Locator(card.GetByRole("link")).ToHaveCount(10), "expected the rest to be hidden again")
+
+		helpers.Ok(t, button("Show all 14", false).Click(), "could not open the rest of the list")
+		helpers.Ok(t, movie("Movie 0").Click(), "could not open the movie added first")
+		helpers.Ok(t, asserter.Locator(page.GetByRole("heading", playwright.PageGetByRoleOptions{Name: "Movie 0", Level: playwright.Int(1)})).ToBeVisible(), "expected the page of the movie")
 	}
 }
 

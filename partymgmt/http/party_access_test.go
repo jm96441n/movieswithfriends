@@ -10,6 +10,7 @@ import (
 	"net/url"
 	"regexp"
 	"slices"
+	"strconv"
 	"strings"
 	"sync/atomic"
 	"testing"
@@ -688,6 +689,66 @@ func TestPartyPage_SaysWhenWatchHistoryIsCut(t *testing.T) {
 			testhelpers.Equals(t, tc.wantRows, len(watchedRow.FindAllString(history, -1)))
 			testhelpers.Equals(t, tc.wantNote, note.FindString(history))
 			testhelpers.Assert(t, !note.MatchString(before), "expected the note only in the watch history")
+		})
+	}
+}
+
+func TestPartyPage_UnwatchedMoviesBehindButton(t *testing.T) {
+	t.Parallel()
+
+	ctx := context.Background()
+	connPool := testhelpers.SetupConnPool(ctx, t, "partymgmt_http_long_watchlist_schema")
+	app := newPartyApp(t, connPool)
+	row := regexp.MustCompile(`<a\s+href="/movies/(\d+)"[^>]*>\s*<div class="list-group-item unwatched-movie">`)
+	button := regexp.MustCompile(`<button[^>]*\sdata-bs-target="#older-unwatched-movies"[^>]*>`)
+
+	tests := map[string]struct {
+		unwatched  int
+		wantHidden int
+		wantButton string
+	}{
+		"all of them fit": {10, 0, ""},
+		"one is hidden":   {11, 1, "Show all 11"},
+		"more are hidden": {14, 4, "Show all 14"},
+	}
+
+	for name, tc := range tests {
+		t.Run(name, func(t *testing.T) {
+			f := seedPartyFixture(ctx, t, connPool)
+			// The movie added last comes first.
+			want := []string{strconv.Itoa(f.idUnwatched)}
+			for i := 1; i < tc.unwatched; i++ {
+				var idMovie int
+				err := connPool.QueryRow(ctx, `insert into movies (title, poster_url, tmdb_id, overview, tagline)
+					values ($1, '', $2, '', '') returning id_movie`, fmt.Sprintf("Waiting %d", i), nextTMDBID()).Scan(&idMovie)
+				testhelpers.Ok(t, err, "failed to insert movie")
+				err = store.NewPartyRepository(connPool).AddMovieToParties(ctx, []int{f.idParty}, idMovie, f.idMember)
+				testhelpers.Ok(t, err, "failed to add movie")
+				want = append([]string{strconv.Itoa(idMovie)}, want...)
+			}
+
+			rec := app.send(f.idMember, http.MethodGet, fmt.Sprintf("/parties/%d", f.idParty), nil, false)
+			testhelpers.Equals(t, http.StatusOK, rec.Code)
+			body := rec.Body.String()
+
+			movies := func(html string) []string {
+				ids := []string{}
+				for _, match := range row.FindAllStringSubmatch(html, -1) {
+					ids = append(ids, match[1])
+				}
+				return ids
+			}
+			testhelpers.Equals(t, want, movies(body))
+
+			visible, hidden, found := strings.Cut(body, `<div class="collapse" id="older-unwatched-movies">`)
+			testhelpers.Equals(t, tc.wantHidden > 0, found)
+			testhelpers.Equals(t, tc.wantHidden, len(movies(hidden)))
+			testhelpers.Equals(t, tc.wantButton, regexp.MustCompile(`Show all \d+`).FindString(visible))
+			tag := button.FindString(visible)
+			testhelpers.Equals(t, found, tag != "")
+			if found {
+				testhelpers.Assert(t, strings.Contains(tag, `aria-expanded="false"`) && strings.Contains(tag, `aria-controls="older-unwatched-movies"`), "expected the state and the list in %s", tag)
+			}
 		})
 	}
 }
