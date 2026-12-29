@@ -154,15 +154,21 @@ func comparePassword(hash []byte, password string) error {
 // incorrect password. Its cost must be the one hashPassword uses.
 const dummyPasswordHash = "$2a$10$FvVyYdSoC3xBo1Vv08ZgDetmm4BUopomKtMArDxQtdBbZ5NIrM4y6"
 
+// Authenticator checks credentials and sessions. It must not be copied, and all logins must use the same one, because it
+// counts the failed logins.
 type Authenticator struct {
 	ProfileRepository *store.ProfileRepository
+
+	attempts loginAttempts
 
 	// compare replaces comparePassword in tests.
 	compare func(hash []byte, password string) error
 }
 
-// Authenticate returns the profile with the given email and password, or ErrInvalidCredentials if there is none. It logs
-// why credentials were rejected, because the error does not always say so. Any other error is left for the caller to log.
+// Authenticate returns the profile with the given email and password, or ErrInvalidCredentials if there is none. After
+// too many failures with the email it returns a *TooManyFailedLoginsError without checking the password. It logs both,
+// because the error does not always say why credentials were rejected. Any other error is left for the caller to log, and
+// does not count as a failure.
 func (a *Authenticator) Authenticate(ctx context.Context, logger *slog.Logger, email, password string) (*Profile, error) {
 	ctx, span, _ := metrics.SpanFromContext(ctx, "authenticator.Authenticate")
 	defer span.End()
@@ -173,6 +179,12 @@ func (a *Authenticator) Authenticate(ctx context.Context, logger *slog.Logger, e
 	}
 
 	email = NormalizeEmail(email)
+	attempt, retryAfter := a.attempts.start(email)
+	if retryAfter > 0 {
+		logger.WarnContext(ctx, "login refused: too many failed logins with the email", slog.Duration("retryAfter", retryAfter))
+		return nil, &TooManyFailedLoginsError{RetryAfter: retryAfter}
+	}
+
 	res, err := a.ProfileRepository.GetProfileByEmail(ctx, email)
 	if err != nil {
 		if errors.Is(err, store.ErrNoRecord) {
@@ -181,6 +193,7 @@ func (a *Authenticator) Authenticate(ctx context.Context, logger *slog.Logger, e
 			logger.InfoContext(ctx, "login rejected: account not found")
 			return nil, ErrInvalidCredentials
 		}
+		a.attempts.takeBack(attempt)
 		return nil, fmt.Errorf("failed to find profile by email: %w", err)
 	}
 
@@ -193,9 +206,11 @@ func (a *Authenticator) Authenticate(ctx context.Context, logger *slog.Logger, e
 			logger.InfoContext(ctx, "login rejected: incorrect password", slog.Int("profileID", profile.ID))
 			return nil, fmt.Errorf("%w: %s", ErrInvalidCredentials, err)
 		}
+		a.attempts.takeBack(attempt)
 		return nil, fmt.Errorf("failed to compare password of profile %d: %w", profile.ID, err)
 	}
 
+	a.attempts.clear(email)
 	return profile, nil
 }
 

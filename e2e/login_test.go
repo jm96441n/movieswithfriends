@@ -26,6 +26,7 @@ func TestLogin(t *testing.T) {
 		"testLoginShowPasswordButton":                     testLoginShowPasswordButton(ctx, connPool, page, port),
 		"testLoginIsSuccessful":                           testLoginIsSuccessful(ctx, connPool, page, port),
 		"testLoginFailsWhenUsernameOrPasswordIsIncorrect": testLoginFailsWhenUsernameOrPasswordIsIncorrect(ctx, connPool, page, port),
+		"testLoginIsRefusedAfterTooManyFailures":          testLoginIsRefusedAfterTooManyFailures(ctx, connPool, page, port),
 		"testLoginFailsWithFormValidations":               testLoginFailsWithFormValidations(ctx, connPool, page, port),
 		"testLogoutShowsMessageAndEndsSession":            testLogoutShowsMessageAndEndsSession(ctx, connPool, page, port),
 		"testLogoutEndsCopiesOfTheSession":                testLogoutEndsCopiesOfTheSession(ctx, connPool, page, port),
@@ -163,6 +164,35 @@ func testLoginFailsWhenUsernameOrPasswordIsIncorrect(ctx context.Context, testCo
 				helpers.Ok(t, locatorChecker.Locator(markedFields).ToHaveCount(0), "expected no field to be marked as wrong")
 			})
 		}
+	}
+}
+
+func testLoginIsRefusedAfterTooManyFailures(ctx context.Context, testConn *pgxpool.Pool, page playwright.Page, appPort string) func(*testing.T) {
+	return func(t *testing.T) {
+		helpers.Setup(ctx, t, testConn, page)
+		// no other test uses this email, because the app keeps counting its failures
+		helpers.SeedAccountWithProfile(ctx, t, testConn, helpers.TestAccountInfo{Email: "limited@santa.com", Password: "anotherpassword", FirstName: "Buddy", LastName: "TheElf"})
+
+		_, err := page.Goto(fmt.Sprintf("http://localhost:%s/login", appPort))
+		helpers.Ok(t, err, "could not goto login page")
+
+		alert := playwright.NewPlaywrightAssertions().Locator(page.Locator(".alert-danger"))
+		signIn := func(password string) {
+			t.Helper()
+			helpers.FillInField(t, helpers.FormField{Label: "Email Address", Value: "limited@santa.com"}, page)
+			helpers.FillInField(t, helpers.FormField{Label: "Password", Value: password}, page)
+			_, err := page.ExpectNavigation(func() error { return page.Locator("button:has-text('Sign In')").Click() })
+			helpers.Ok(t, err, "could not submit the login form")
+		}
+
+		for range 10 {
+			signIn("WRONG")
+			helpers.Ok(t, alert.ToContainText("Email/Password combination is incorrect"), "expected the password to be rejected")
+		}
+
+		signIn("anotherpassword")
+		helpers.Ok(t, alert.ToContainText(regexp.MustCompile(`Too many failed attempts for this email\. Try again in \d+ minutes\.`)), "expected the login to be refused")
+		helpers.Ok(t, playwright.NewPlaywrightAssertions().Page(page).ToHaveURL(loginURL), "expected to stay on the login page")
 	}
 }
 

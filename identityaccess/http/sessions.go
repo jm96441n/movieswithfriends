@@ -5,7 +5,9 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
+	"math"
 	"net/http"
+	"time"
 
 	"github.com/jm96441n/movieswithfriends/identityaccess"
 	"github.com/jm96441n/movieswithfriends/metrics"
@@ -24,6 +26,13 @@ func (h *Handlers) LoginHandler(w http.ResponseWriter, r *http.Request) {
 	if err != nil {
 		if errors.Is(err, identityaccess.ErrInvalidCredentials) {
 			h.flashMessager.SetErrorFlashMessage(w, r, "Email/Password combination is incorrect")
+			http.Redirect(w, r, "/login", http.StatusSeeOther)
+			return
+		}
+
+		var tooManyErr *identityaccess.TooManyFailedLoginsError
+		if errors.As(err, &tooManyErr) {
+			h.flashMessager.SetErrorFlashMessage(w, r, tooManyFailedLoginsMessage(tooManyErr.RetryAfter))
 			http.Redirect(w, r, "/login", http.StatusSeeOther)
 			return
 		}
@@ -50,6 +59,15 @@ func (h *Handlers) LoginHandler(w http.ResponseWriter, r *http.Request) {
 	}
 
 	http.Redirect(w, r, cmp.Or(h.sessionStore.TakeReturnPath(w, r), "/profile"), http.StatusSeeOther)
+}
+
+// tooManyFailedLoginsMessage rounds the wait up to whole minutes, so that it never promises a login too early.
+func tooManyFailedLoginsMessage(retryAfter time.Duration) string {
+	wait := "1 minute"
+	if minutes := int(math.Ceil(retryAfter.Minutes())); minutes > 1 {
+		wait = fmt.Sprintf("%d minutes", minutes)
+	}
+	return fmt.Sprintf("Too many failed attempts for this email. Try again in %s.", wait)
 }
 
 // setProfileSession logs the request's session in as the given profile.

@@ -217,6 +217,58 @@ func TestLoginHandler_LogsFailuresOnce(t *testing.T) {
 	}
 }
 
+func TestLoginHandler_TooManyFailures(t *testing.T) {
+	t.Parallel()
+
+	env := newProfileEditEnv(t, "identityaccess_http_login_limit_schema")
+	known := env.createProfile(t, "limited@example.com").Account.Email
+	other := env.createProfile(t, "not-limited@example.com").Account.Email
+
+	var buf bytes.Buffer
+	handlers := env.newHandlers(t, slog.New(slog.NewJSONHandler(&buf, &slog.HandlerOptions{Level: slog.LevelDebug})))
+	logIn := func(email, password string) *httptest.ResponseRecorder {
+		form := url.Values{"email": {email}, "password": {password}}
+		req := httptest.NewRequest(http.MethodPost, "/login", strings.NewReader(form.Encode()))
+		req.Header.Set("Content-Type", "application/x-www-form-urlencoded")
+		rec := httptest.NewRecorder()
+		handlers.LoginHandler(rec, req)
+		return rec
+	}
+
+	for _, email := range []string{known, "limited-unknown@example.com"} {
+		for range identityaccess.MaxFailedLogins {
+			assertLoginRedirect(t, logIn(email, "1WrongPassword"), web.FlashErrorKey, "Email/Password combination is incorrect")
+		}
+
+		buf.Reset()
+		// The correct password of the known email.
+		rec := logIn(strings.ToUpper(email), profileEditPassword)
+		assertLoginRedirect(t, rec, web.FlashErrorKey, "Too many failed attempts for this email. Try again in 15 minutes.")
+
+		logs := buf.String()
+		records := recordsAboveDebug(logs)
+		testhelpers.Assert(t, len(records) == 1, "expected one record above debug level, got %s", logs)
+		testhelpers.Assert(t, strings.Contains(records[0], `"level":"WARN","msg":"login refused: too many failed logins with the email"`), "expected a warning, got %s", records[0])
+		testhelpers.Assert(t, !strings.Contains(strings.ToLower(logs), email), "expected the email not to be logged, got %s", logs)
+	}
+
+	testhelpers.Equals(t, "/profile", logIn(other, profileEditPassword).Header().Get("Location"))
+}
+
+func TestTooManyFailedLoginsMessage(t *testing.T) {
+	t.Parallel()
+
+	for retryAfter, want := range map[time.Duration]string{
+		time.Nanosecond:                  "1 minute",
+		time.Minute:                      "1 minute",
+		time.Minute + time.Nanosecond:    "2 minutes",
+		14*time.Minute + time.Second:     "15 minutes",
+		identityaccess.FailedLoginWindow: "15 minutes",
+	} {
+		testhelpers.Equals(t, "Too many failed attempts for this email. Try again in "+want+".", identityaccesshttp.TooManyFailedLoginsMessage(retryAfter))
+	}
+}
+
 // TestCredentialFormsIgnoreQuery moves one field at a time from the body of a valid submission to its query, so a handler
 // that reads that field from the query would succeed.
 func TestCredentialFormsIgnoreQuery(t *testing.T) {

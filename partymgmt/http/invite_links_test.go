@@ -364,6 +364,20 @@ func TestInviteLink(t *testing.T) {
 			testhelpers.Equals(t, http.StatusOK, visitor.get(t, party.link).status)
 			testhelpers.Equals(t, "/profile", visitor.logIn(t, "signup-visitor@example.com", testPassword).location())
 		},
+		"a login that is refused after too many failures keeps the link": func(t *testing.T) {
+			party := app.newLinkedParty(t, "Refused")
+			app.createAccount(t, "refused-visitor@example.com")
+			app.createAccount(t, "refused-visitor-2@example.com")
+			visitor := app.newBrowser(t)
+			visitor.get(t, party.link)
+			for range identityaccess.MaxFailedLogins {
+				testhelpers.Equals(t, "/login", visitor.logIn(t, "refused-visitor@example.com", "1Mistyped").location())
+			}
+
+			testhelpers.Equals(t, "/login", visitor.logIn(t, "refused-visitor@example.com", testPassword).location())
+			testhelpers.Assert(t, strings.Contains(visitor.get(t, "/login").body, "Too many failed attempts for this email."), "expected the login to be refused")
+			testhelpers.Equals(t, party.link, visitor.logIn(t, "refused-visitor-2@example.com", testPassword).location())
+		},
 		"logging out forgets the link": func(t *testing.T) {
 			party := app.newLinkedParty(t, "Logout")
 			app.createAccount(t, "logout-visitor@example.com")
