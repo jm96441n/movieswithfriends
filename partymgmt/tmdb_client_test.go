@@ -9,6 +9,7 @@ import (
 	"log/slog"
 	"net/http"
 	"net/http/httptest"
+	"net/url"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -233,6 +234,108 @@ func TestTMDBClient_Search(t *testing.T) {
 	testhelpers.Equals(t, 2, result.Page)
 	testhelpers.Equals(t, 1, len(result.Movies))
 	testhelpers.Equals(t, "Heat", result.Movies[0].Title)
+}
+
+// The search term is in the URL, which net/http and the retry client put into errors and logs.
+func TestTMDBClient_Search_KeepsTermPrivate(t *testing.T) {
+	t.Parallel()
+
+	const term = `private "search" & term?`
+	tests := map[string]struct {
+		transport roundTripFunc
+		// cancelAfter is when the user cancels the search, unless it is 0.
+		cancelAfter time.Duration
+		// wantErr and wantLog are what must be left. Without wantErr, the search succeeds.
+		wantErr   []string
+		wantErrIs error
+		wantLog   []string
+	}{
+		"success": {
+			transport: func(*http.Request) (*http.Response, error) { return newResponse(http.StatusOK, "{}"), nil },
+			wantLog:   []string{"/search/movie"},
+		},
+		"no connection": {
+			transport: func(*http.Request) (*http.Response, error) { return nil, errors.New("connection refused") },
+			wantErr:   []string{"/search/movie", "2 attempt(s)", "connection refused"},
+			wantLog:   []string{"/search/movie", "connection refused", "remaining=4"},
+		},
+		"unavailable": {
+			transport: func(*http.Request) (*http.Response, error) {
+				return newResponse(http.StatusServiceUnavailable, tmdbErrorBody), nil
+			},
+			wantErr: []string{"status 503"},
+			wantLog: []string{"/search/movie (status: 503)", "remaining=4"},
+		},
+		"nested URL error": {
+			transport: func(r *http.Request) (*http.Response, error) {
+				return nil, &url.Error{Op: "proxy", URL: r.URL.String(), Err: errors.New("proxy failed")}
+			},
+			wantErr: []string{"/search/movie", "proxy failed"},
+			wantLog: []string{"/search/movie", "proxy failed"},
+		},
+		"invalid redirect": {
+			transport: func(r *http.Request) (*http.Response, error) {
+				res := newResponse(http.StatusFound, "")
+				res.Header.Set("Location", ":"+r.URL.String())
+				return res, nil
+			},
+			wantErr: []string{"failed to parse Location header"},
+			wantLog: []string{"failed to parse Location header"},
+		},
+		"never answers": {
+			transport: neverAnswer,
+			wantErr:   []string{"/search/movie", "1 attempt(s)"},
+			wantErrIs: context.DeadlineExceeded,
+			wantLog:   []string{"/search/movie", "request failed"},
+		},
+		"canceled": {
+			transport:   neverAnswer,
+			cancelAfter: time.Second,
+			wantErr:     []string{"/search/movie", "1 attempt(s)"},
+			wantErrIs:   context.Canceled,
+			wantLog:     []string{"/search/movie", "request failed"},
+		},
+	}
+	for name, tc := range tests {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+
+			client, log := newTMDBTestClient(t, http.NotFound, http.NotFound)
+			log.Reset()
+			client.SetTransport(tc.transport)
+			service := partymgmt.NewMovieService(client, nil)
+			logger := slog.New(slog.NewTextHandler(log, nil))
+			synctest.Test(t, func(t *testing.T) {
+				ctx, cancel := context.WithCancel(t.Context())
+				defer cancel()
+				if tc.cancelAfter > 0 {
+					time.AfterFunc(tc.cancelAfter, cancel)
+				}
+
+				_, err := service.SearchMovies(ctx, logger, term)
+				if tc.wantErr == nil {
+					testhelpers.Ok(t, err, "failed to search")
+					testhelpers.Equals(t, 1, strings.Count(log.String(), "level=INFO"))
+					testhelpers.Assert(t, strings.Contains(log.String(), "count=0"), "expected the number of results in %s", log)
+				} else if err == nil {
+					t.Fatal("expected an error")
+				}
+				for _, want := range tc.wantErr {
+					testhelpers.Assert(t, strings.Contains(err.Error(), want), "expected %q in error %q", want, err)
+				}
+				testhelpers.Assert(t, tc.wantErrIs == nil || errors.Is(err, tc.wantErrIs), "expected %v, got %v", tc.wantErrIs, err)
+				for _, want := range tc.wantLog {
+					testhelpers.Assert(t, strings.Contains(log.String(), want), "expected %q in log %s", want, log)
+				}
+				// Every way to escape the term keeps its words.
+				for _, word := range []string{"private", "term"} {
+					testhelpers.Assert(t, !strings.Contains(log.String(), word), "expected no search term in log %s", log)
+					testhelpers.Assert(t, err == nil || !strings.Contains(err.Error(), word), "expected no search term in error %v", err)
+				}
+				assertNoTMDBKey(t, err, log)
+			})
+		})
+	}
 }
 
 func TestTMDBClient_Search_RequestFails(t *testing.T) {

@@ -9,6 +9,7 @@ import (
 	"log/slog"
 	"net/http"
 	"net/url"
+	"regexp"
 	"strings"
 	"time"
 
@@ -117,10 +118,42 @@ func NewTMDBClient(ctx context.Context, baseURL, apiKey string, logger *slog.Log
 // CheckRetry needs the number to know the next wait, and gets only the request's context.
 type failedAttemptsKey struct{}
 
-// retryLogger logs failed attempts as info. The caller gets an error in the end and decides how to log it.
+// retryLogger logs failed attempts as info. The caller gets an error in the end and decides how to log it. It leaves out the
+// queries of URLs, like errorWithoutQueries.
 type retryLogger struct{ *slog.Logger }
 
-func (l retryLogger) Error(msg string, keysAndValues ...any) { l.Info(msg, keysAndValues...) }
+func (l retryLogger) Error(msg string, keysAndValues ...any) {
+	l.Info(msg, withoutQueries(keysAndValues)...)
+}
+
+func (l retryLogger) Debug(msg string, keysAndValues ...any) {
+	l.Logger.Debug(msg, withoutQueries(keysAndValues)...)
+}
+
+func withoutQueries(values []any) []any {
+	cleaned := make([]any, len(values))
+	for i, value := range values {
+		switch value := value.(type) {
+		case string:
+			cleaned[i] = urlQuery.ReplaceAllString(value, "")
+		case error:
+			cleaned[i] = errorWithoutQueries{value}
+		default:
+			cleaned[i] = value
+		}
+	}
+	return cleaned
+}
+
+// urlQuery matches the query of a URL inside a longer text.
+var urlQuery = regexp.MustCompile(`\?[^\s"]*`)
+
+// errorWithoutQueries leaves the queries of URLs out of the message, because they contain what users search for.
+type errorWithoutQueries struct{ error }
+
+func (e errorWithoutQueries) Error() string { return urlQuery.ReplaceAllString(e.error.Error(), "") }
+
+func (e errorWithoutQueries) Unwrap() error { return e.error }
 
 func (t *TMDBClient) GetGenre(genreID int) (Genre, error) {
 	if genre, ok := t.genreCache.genres[genreID]; ok {
@@ -228,8 +261,9 @@ func (t *TMDBClient) findTrailer(ctx context.Context, id int) (string, error) {
 	return "", nil
 }
 
-// getJSON decodes the response into result. Any status other than 200 is an error. The error leaves out the response body,
-// because errors are logged and the body is not ours. The returned status is 0 if there was no response.
+// getJSON decodes the response into result. Any status other than 200 is an error. The error leaves out the response body
+// and the query of the URL, because errors are logged, the body is not ours and the query can be private. The returned status
+// is 0 if there was no response.
 func (t *TMDBClient) getJSON(ctx context.Context, url string, result any) (int, error) {
 	req, err := t.newRequest(ctx, http.MethodGet, url)
 	if err != nil {
@@ -238,7 +272,7 @@ func (t *TMDBClient) getJSON(ctx context.Context, url string, result any) (int, 
 
 	res, err := t.client.Do(req)
 	if err != nil {
-		return 0, err
+		return 0, errorWithoutQueries{err}
 	}
 	defer res.Body.Close()
 

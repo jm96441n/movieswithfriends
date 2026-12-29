@@ -7,12 +7,16 @@ import (
 	"log/slog"
 	"net/http"
 	"strings"
+	"unicode/utf8"
 
 	"github.com/jm96441n/movieswithfriends/partymgmt"
 	"github.com/jm96441n/movieswithfriends/web"
 )
 
-// MoviesIndexHandler handles the movies index page with optional search functionality.
+// maxSearchLength is the number of characters in a search term. Almost all movie titles are shorter.
+const maxSearchLength = 200
+
+// MoviesIndexHandler handles the movies index page with optional search functionality. A term that is too long finds nothing.
 func (h *Handlers) MoviesIndexHandler(w http.ResponseWriter, r *http.Request) {
 	ctx := r.Context()
 	logger := h.logger.With(slog.Any("handler", "MoviesIndexHandler"))
@@ -28,7 +32,7 @@ func (h *Handlers) MoviesIndexHandler(w http.ResponseWriter, r *http.Request) {
 	term := strings.TrimSpace(queryParams.Get("search"))
 
 	// An empty term is what htmx sends when the user clears the search box.
-	if term != "" {
+	if term != "" && utf8.RuneCountInString(term) <= maxSearchLength {
 		movies, err := h.moviesService.SearchMovies(ctx, logger, term)
 		if err != nil {
 			if errors.Is(ctx.Err(), context.Canceled) {

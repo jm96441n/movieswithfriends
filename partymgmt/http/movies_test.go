@@ -9,6 +9,7 @@ import (
 	"regexp"
 	"slices"
 	"strings"
+	"sync/atomic"
 	"testing"
 
 	"github.com/jackc/pgx/v5/pgxpool"
@@ -123,6 +124,46 @@ func TestMoviesIndexHandler_NoResults(t *testing.T) {
 			testhelpers.Equals(t, tc.wantErrors, strings.Count(app.errorLog.String(), "level=ERROR"))
 			testhelpers.Equals(t, 0, len(app.flash.errors))
 		})
+	}
+}
+
+func TestMoviesIndexHandler_LongSearch(t *testing.T) {
+	t.Parallel()
+
+	// The search does not use the database.
+	connPool, err := pgxpool.New(context.Background(), "postgres://localhost/unused")
+	testhelpers.Ok(t, err, "failed to create pool")
+	t.Cleanup(connPool.Close)
+
+	// Two bytes per character, because the limit counts characters.
+	longest := strings.Repeat("é", 200)
+	tests := map[string]struct {
+		term         string
+		wantSearches int64
+	}{
+		"longest":              {longest, 1},
+		"longest, with spaces": {" " + longest + " ", 1},
+		"too long":             {longest + "é", 0},
+	}
+	for name, tc := range tests {
+		for _, htmx := range []bool{false, true} {
+			t.Run(fmt.Sprintf("%s, htmx %t", name, htmx), func(t *testing.T) {
+				t.Parallel()
+
+				var searches atomic.Int64
+				app := newPartyAppWithTMDB(t, connPool, func(w http.ResponseWriter, _ *http.Request) {
+					searches.Add(1)
+					fmt.Fprint(w, "{}")
+				})
+				rec := app.send(1, http.MethodGet, "/movies?search="+url.QueryEscape(tc.term), nil, htmx)
+
+				testhelpers.Equals(t, http.StatusOK, rec.Code)
+				testhelpers.Equals(t, tc.wantSearches, searches.Load())
+				testhelpers.Assert(t, strings.Contains(rec.Body.String(), "No movies found for &ldquo;"+tc.term+"&rdquo;"), "expected no results in %s", rec.Body)
+				testhelpers.Assert(t, htmx || strings.Contains(rec.Body.String(), `value="`+tc.term+`"`), "expected the term in the search box in %s", rec.Body)
+				testhelpers.Assert(t, !strings.Contains(app.infoLog.String(), "é"), "expected no search term in log %s", app.infoLog)
+			})
+		}
 	}
 }
 
