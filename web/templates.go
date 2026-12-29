@@ -17,7 +17,6 @@ type contextKey string
 const (
 	IsAuthenticatedContextKey = contextKey("isAuthenticated")
 	FullNameContextKey        = contextKey("fullName")
-	CurrentPartyIDContextKey  = contextKey("currentPartyID")
 	EmailContextKey           = contextKey("email")
 )
 
@@ -27,7 +26,6 @@ type BaseTemplateData struct {
 	InfoFlashes     []interface{}
 	WarningFlashes  []interface{}
 	IsAuthenticated bool
-	CurrentYear     int
 	FullName        string
 	UserEmail       string
 }
@@ -69,7 +67,6 @@ func NewBaseTemplateDataFactory(sessionStore *SessionAccessor) func(*http.Reques
 			InfoFlashes:     pending.infoFlashes,
 			WarningFlashes:  pending.warningFlashes,
 			CurrentPagePath: path,
-			CurrentYear:     2025,
 			IsAuthenticated: authed,
 			FullName:        fullName,
 			UserEmail:       email,

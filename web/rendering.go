@@ -182,12 +182,6 @@ func partialDirExist(filesystem fs.FS, dir string) bool {
 	return err == nil
 }
 
-var nonsidebarPaths = map[string]struct{}{
-	"/login":  {},
-	"/signup": {},
-	"/":       {},
-}
-
 // countNoun returns the count with its noun, such as "1 movie" or "2 movies". The noun is the
 // singular of one that takes an s in the plural.
 func countNoun(count int, noun string) string {
@@ -288,10 +282,6 @@ func (rr *Renderer) templFunctions() template.FuncMap {
 			}
 
 			return pages
-		},
-		"showSidebar": func(path string) bool {
-			_, ok := nonsidebarPaths[path]
-			return !ok
 		},
 		"assetPath": rr.assetPath,
 		"movieWatched": func(id int, tmdbIDS map[int]struct{}) bool {

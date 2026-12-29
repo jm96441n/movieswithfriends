@@ -18,11 +18,10 @@ type AddMovieToPartiesModalTemplateData struct {
 }
 
 type MoviesTemplateData struct {
-	Movies                   []partymgmt.TMDBMovie
-	Movie                    partymgmt.Movie
-	MovieAddedToCurrentParty bool
-	SearchValue              string
-	SearchFailed             bool
+	Movies       []partymgmt.TMDBMovie
+	Movie        partymgmt.Movie
+	SearchValue  string
+	SearchFailed bool
 	web.BaseTemplateData
 }
 
