@@ -165,7 +165,7 @@ func TestPartyRoutes_Access(t *testing.T) {
 
 					testhelpers.Assert(t, denied.Code == http.StatusNotFound, "%s: expected 404, got %d", name, denied.Code)
 					testhelpers.Equals(t, missing.Code, denied.Code)
-					testhelpers.Equals(t, missing.Header(), denied.Header())
+					testhelpers.Equals(t, app.timelessHeader(t, missing), app.timelessHeader(t, denied))
 					testhelpers.Equals(t, missing.Body.String(), denied.Body.String())
 					testhelpers.Equals(t, !htmx, strings.Contains(denied.Body.String(), "<html"))
 				}
@@ -498,6 +498,31 @@ func (a partyApp) send(idWatcher int, method, target string, form url.Values, ht
 	rec := httptest.NewRecorder()
 	a.handlerFor(idWatcher).ServeHTTP(rec, req)
 	return rec
+}
+
+var cookieExpires = regexp.MustCompile(`; Expires=[^;]+`)
+
+// timelessHeader returns the header of the response without the parts of the session cookie that depend on the current
+// time: the value is replaced by the decoded session, and the date in Expires is removed.
+func (a partyApp) timelessHeader(t *testing.T, rec *httptest.ResponseRecorder) http.Header {
+	t.Helper()
+
+	const sessionName = "moviesWithFriendsCookie"
+	header := rec.Header().Clone()
+	for i, line := range header["Set-Cookie"] {
+		cookie, err := http.ParseSetCookie(line)
+		testhelpers.Ok(t, err, "failed to parse cookie")
+		if cookie.Name != sessionName {
+			continue
+		}
+		req := httptest.NewRequest(http.MethodGet, "/", nil)
+		req.AddCookie(cookie)
+		session, err := a.cookieStore.Get(req, sessionName)
+		testhelpers.Ok(t, err, "failed to decode session")
+		line = strings.Replace(line, cookie.Value, fmt.Sprintf("%#v", session.Values), 1)
+		header["Set-Cookie"][i] = cookieExpires.ReplaceAllString(line, "; Expires")
+	}
+	return header
 }
 
 var partyFixtures, seededMovies atomic.Int64
