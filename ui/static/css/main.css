@@ -460,6 +460,20 @@ a > .list-group-item:hover {
   display: none;
 }
 
+/* On the narrowest phones, normal words can be too wide for the watch history too. The movie column still fits a word such
+   as Koyaanisqatsi, and the party column one of about ten letters. */
+@media (max-width: 359.98px) {
+  .recently-watched-movie td:first-child,
+  .recently-watched-movie td:last-child {
+    min-width: 6rem;
+    overflow-wrap: anywhere;
+  }
+
+  .recently-watched-movie td:last-child {
+    min-width: 6.5rem;
+  }
+}
+
 /* Eyebrow label above feature content (e.g. party's selected movie) */
 .mwf-eyebrow {
   color: var(--mwf-accent);

@@ -17,7 +17,11 @@
                 <div class="d-flex align-items-center">
                   <!-- <img src="https://placehold.co/48x48?text=" class="rounded me-2" alt="Movie"> -->
                   <div>
-                    <h6 class="mb-0">{{ .Title }}</h6>
+                    <h6
+                      class="mb-0 {{ if hasLongWord .Title }}text-break{{ end }}"
+                    >
+                      {{ .Title }}
+                    </h6>
                     {{ with .Runtime }}
                       <small class="text-muted">{{ timeToDuration . }}</small>
                     {{ end }}
@@ -29,7 +33,9 @@
                   {{ formatFullDate .WatchDate }}
                 {{ end }}
               </td>
-              <td>{{ .PartyName }}</td>
+              <td {{ if hasLongWord .PartyName }}class="text-break"{{ end }}>
+                {{ .PartyName }}
+              </td>
               <!-- TODO: uncomment when we add ratings
                                   <td>
                                       <div class="text-warning">

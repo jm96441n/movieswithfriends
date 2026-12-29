@@ -112,6 +112,34 @@ func TestCountNoun(t *testing.T) {
 	}
 }
 
+func TestHasLongWord(t *testing.T) {
+	t.Parallel()
+
+	tests := map[string]struct {
+		text string
+		want bool
+	}{
+		"empty":                       {"", false},
+		"long text of short words":    {"The Lord of the Rings: The Fellowship of the Ring", false},
+		"16 characters":               {"Extraterrestrial", false},
+		"16 characters, 32 bytes":     {strings.Repeat("é", 16), false},
+		"17 characters":               {strings.Repeat("a", 17), true},
+		"long word after a short one": {"The " + strings.Repeat("a", 17), true},
+		"hyphenated words":            {"E.T. the Extra-Terrestrial", false},
+		"long word after a hyphen":    {"The-" + strings.Repeat("a", 17), true},
+	}
+
+	for name, tc := range tests {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+
+			if got := hasLongWord(tc.text); got != tc.want {
+				t.Errorf("expected %v, got %v", tc.want, got)
+			}
+		})
+	}
+}
+
 func TestFormatStringDate(t *testing.T) {
 	t.Parallel()
 

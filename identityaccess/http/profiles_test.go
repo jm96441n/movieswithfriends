@@ -910,7 +910,7 @@ func TestWatchHistory_LeavesOutMissingWatchDate(t *testing.T) {
 	testhelpers.Equals(t, http.StatusOK, rec.Code)
 
 	var got []string
-	rowRegex := regexp.MustCompile(`(?s)<h6 class="mb-0">(Movie \d)</h6>.*?</td>\s*<td>(.*?)</td>`)
+	rowRegex := regexp.MustCompile(`(?s)<h6[^>]*>\s*(Movie \d)\s*</h6>.*?</td>\s*<td>(.*?)</td>`)
 	for _, match := range rowRegex.FindAllStringSubmatch(rec.Body.String(), -1) {
 		got = append(got, match[1]+": "+strings.TrimSpace(match[2]))
 	}

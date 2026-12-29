@@ -1,4 +1,4 @@
-package e2e
+package e2e_test
 
 import (
 	"context"
@@ -20,6 +20,7 @@ func TestProfile(t *testing.T) {
 
 	tests := map[string]func(*testing.T){
 		"testCanViewProfile":                  testCanViewProfile(ctx, connPool, page, port),
+		"testWatchHistoryFitsLongWords":       testWatchHistoryFitsLongWords(ctx, connPool, page, port),
 		"testAnswerInvitationsOnProfile":      testAnswerInvitationsOnProfile(ctx, connPool, page, port),
 		"testEmailChangeShowsInvitations":     testEmailChangeShowsInvitations(ctx, connPool, page, port),
 		"testCanEditProfile":                  testCanEditProfile(ctx, connPool, page, port),
@@ -188,6 +189,58 @@ func expectSectionsLineUp(t *testing.T, page playwright.Page) {
 		} else {
 			// The stats leave the last of their four columns empty, and there are three party cards in a row.
 			expectRight("the third party card", partyCards.Nth(2))
+		}
+	}
+}
+
+// The watch history is a table, so a long word has to break instead of making the table wider than its card. Shorter words
+// stay whole, because the column of a table can otherwise get narrower than a normal word.
+func testWatchHistoryFitsLongWords(ctx context.Context, testConn *pgxpool.Pool, page playwright.Page, appPort string) func(t *testing.T) {
+	return func(t *testing.T) {
+		helpers.Setup(ctx, t, testConn, page)
+		account := helpers.SeedAccountWithProfile(ctx, t, testConn, helpers.TestAccountInfo{Email: "buddy@santa.com", Password: "anotherpassword", FirstName: "Buddy", LastName: "TheElf"})
+		helpers.SeedPartyWithUsersAndMovies(ctx, t, testConn, helpers.PartyConfig{NumMovies: 7, NumWatchedMovies: 7, MovieRuntime: 87, CurrentAccount: account, CurrentUserOwns: true})
+		helpers.LoginAs(t, page, account)
+
+		size := *page.ViewportSize() // A copy, because resizing changes the original
+		t.Cleanup(func() { _ = page.SetViewportSize(size.Width, size.Height) })
+
+		asserter := playwright.NewPlaywrightAssertions()
+		rows := page.Locator(".recently-watched-movie")
+		normalTitle := page.GetByRole("heading", playwright.PageGetByRoleOptions{Name: "Koyaanisqatsi", Exact: playwright.Bool(true)}).First()
+		expectFit := func(t *testing.T) {
+			t.Helper()
+			for _, width := range []int{320, 390, 1280} {
+				helpers.Ok(t, page.SetViewportSize(width, 844), "could not resize page")
+				expectContentInside(t, page, "#movies-table", 1)
+				lines, err := normalTitle.Evaluate(`(title) => Math.round(title.offsetHeight / parseFloat(getComputedStyle(title).lineHeight))`, nil)
+				helpers.Ok(t, err, "could not measure the title")
+				helpers.Assert(t, lines == 1, "expected a normal title on one line at %dpx, got %v lines", width, lines)
+			}
+		}
+
+		tests := []struct{ name, otherTitle, party string }{
+			{"long title", strings.Repeat("Koyaanisqatsi", 8)[:100], "Horror Club"},
+			{"long party name", "Heat", strings.Repeat("MovieNight", 7)},
+			{"both long", strings.Repeat("Koyaanisqatsi", 8)[:100], strings.Repeat("MovieNight", 7)},
+			{"normal words that are too wide together at 320px", "Heat", "Neighborhood Cinephiles"},
+		}
+		for _, test := range tests {
+			t.Run(test.name, func(t *testing.T) {
+				_, err := testConn.Exec(ctx, `UPDATE movies SET title = CASE WHEN id_movie % 2 = 0 THEN 'Koyaanisqatsi' ELSE $1 END`, test.otherTitle)
+				helpers.Ok(t, err, "failed to update the titles")
+				_, err = testConn.Exec(ctx, `UPDATE parties SET name = $1`, test.party)
+				helpers.Ok(t, err, "failed to update the party name")
+
+				_, err = page.Goto(fmt.Sprintf("http://localhost:%s/profile", appPort))
+				helpers.Ok(t, err, "could not goto profile page")
+				helpers.Ok(t, asserter.Locator(rows).ToHaveCount(5), "expected the first page")
+				expectFit(t)
+
+				helpers.Ok(t, page.Locator(".pagination").GetByText("Last").Click(), "could not open the last page")
+				helpers.Ok(t, asserter.Locator(rows).ToHaveCount(2), "expected the last page")
+				expectFit(t)
+			})
 		}
 	}
 }

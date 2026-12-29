@@ -9,10 +9,12 @@ import (
 	"net/http"
 	"path/filepath"
 	"regexp"
+	"slices"
 	"strings"
 	"time"
 	_ "time/tzdata" // for displayZone on machines without zone data
 	"unicode"
+	"unicode/utf8"
 
 	"github.com/jm96441n/movieswithfriends/metrics"
 	"github.com/jm96441n/movieswithfriends/partymgmt"
@@ -191,6 +193,16 @@ func countNoun(count int, noun string) string {
 	return fmt.Sprintf("%d %s", count, noun)
 }
 
+// hasLongWord reports whether the text has a word of more than 16 characters. Table cells with one need text-break, or the
+// word can make the table wider than a phone. Other cells must not have it, because it lets the column get narrower than
+// their words. A hyphen separates words, because browsers can break the line after it.
+func hasLongWord(text string) bool {
+	words := strings.FieldsFunc(text, func(r rune) bool { return unicode.IsSpace(r) || r == '-' })
+	return slices.ContainsFunc(words, func(word string) bool {
+		return utf8.RuneCountInString(word) > 16
+	})
+}
+
 // displayZone is the time zone in which the site shows times to everybody, whatever the zone of the server is.
 var displayZone = mustLoadLocation("America/New_York")
 
@@ -212,8 +224,9 @@ func (rr *Renderer) templFunctions() template.FuncMap {
 			}
 			return ""
 		},
-		"countNoun": countNoun,
-		"join":      strings.Join,
+		"countNoun":   countNoun,
+		"hasLongWord": hasLongWord,
+		"join":        strings.Join,
 		"joinGenres": func(genres []partymgmt.Genre) string {
 			res := ""
 			for i, g := range genres {
