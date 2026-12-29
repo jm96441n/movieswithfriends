@@ -75,7 +75,7 @@ func (rr *Renderer) Render(w http.ResponseWriter, r *http.Request, status int, p
 func (rr *Renderer) RenderPartial(w http.ResponseWriter, r *http.Request, status int, page string, data interface{}) {
 	ts, ok := rr.templateCache[page]
 
-	ctx, span, _ := metrics.SpanFromContext(r.Context(), "Application.RenderPartial")
+	ctx, span, _ := metrics.SpanFromContext(r.Context(), "Renderer.RenderPartial")
 	defer span.End()
 
 	if !ok {

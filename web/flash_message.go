@@ -23,14 +23,14 @@ func NewFlashMessager(logger *slog.Logger, sessionStore *sessions.CookieStore) *
 }
 
 func (a *FlashMessager) SetInfoFlashMessage(w http.ResponseWriter, r *http.Request, msg string) {
-	_, span, _ := metrics.SpanFromContext(r.Context(), "Application.setInfoFlashMessage")
+	_, span, _ := metrics.SpanFromContext(r.Context(), "FlashMessager.SetInfoFlashMessage")
 	defer span.End()
 
 	a.setFlashMessage(w, r, FlashInfoKey, msg)
 }
 
 func (a *FlashMessager) SetErrorFlashMessage(w http.ResponseWriter, r *http.Request, msg string) {
-	_, span, _ := metrics.SpanFromContext(r.Context(), "Application.setErrorFlashMessage")
+	_, span, _ := metrics.SpanFromContext(r.Context(), "FlashMessager.SetErrorFlashMessage")
 	defer span.End()
 	a.setFlashMessage(w, r, FlashErrorKey, msg)
 }
@@ -38,7 +38,7 @@ func (a *FlashMessager) SetErrorFlashMessage(w http.ResponseWriter, r *http.Requ
 // setFlashMessage adds the message unless it is already waiting to be shown, because several requests can fail for the same
 // reason before the next page is rendered.
 func (a *FlashMessager) setFlashMessage(w http.ResponseWriter, r *http.Request, key, msg string) {
-	ctx, span, _ := metrics.SpanFromContext(r.Context(), "Application.setFlashMessage")
+	ctx, span, _ := metrics.SpanFromContext(r.Context(), "FlashMessager.setFlashMessage")
 	defer span.End()
 
 	session, err := a.sessionStore.Get(r, sessionName)

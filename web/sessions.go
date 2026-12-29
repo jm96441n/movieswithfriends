@@ -131,7 +131,7 @@ func (s *SessionAccessor) readSession(r *http.Request) (*sessions.Session, error
 // GetProfileIDFromSession retrieves the profile ID from the session. It returns ErrFailedToGetProfileIDFromSession if the
 // session has none, and ErrUndecodableSession if the cookie cannot be decoded.
 func (s *SessionAccessor) GetProfileIDFromSession(ctx context.Context, r *http.Request) (int, error) {
-	_, span, _ := metrics.SpanFromContext(ctx, "Handlers.getProfileIDFromSession")
+	_, span, _ := metrics.SpanFromContext(ctx, "SessionAccessor.GetProfileIDFromSession")
 	defer span.End()
 
 	session, err := s.readSession(r)

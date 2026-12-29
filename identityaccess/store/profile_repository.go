@@ -192,7 +192,7 @@ func (p *ProfileRepository) CreateProfile(ctx context.Context, email, firstName,
 const insertProfileQuery = `insert into profiles (first_name, last_name, id_account) values ($1, $2, $3) returning id_profile`
 
 func (p *ProfileRepository) createProfileWithTxn(ctx context.Context, txn pgx.Tx, firstName, lastName string, accountID int) (int, error) {
-	ctx, span, _ := metrics.SpanFromContext(ctx, "profileRepository.createAccountWithTxn")
+	ctx, span, _ := metrics.SpanFromContext(ctx, "profileRepository.createProfileWithTxn")
 	defer span.End()
 	var profileID int
 

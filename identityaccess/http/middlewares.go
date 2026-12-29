@@ -126,7 +126,7 @@ func (a *AuthMiddlewares) continueLoggedOut(w http.ResponseWriter, req *http.Req
 }
 
 func (a *AuthMiddlewares) getProfileFromSession(r *http.Request) (*identityaccess.Profile, error) {
-	ctx, span, _ := metrics.SpanFromContext(r.Context(), "Application.getProfileFromSession")
+	ctx, span, _ := metrics.SpanFromContext(r.Context(), "AuthMiddlewares.getProfileFromSession")
 	defer span.End()
 	profileID, err := a.sessionStore.GetProfileIDFromSession(ctx, r)
 	if err != nil {
