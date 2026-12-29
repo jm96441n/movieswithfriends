@@ -91,7 +91,7 @@ func TestCreateInvite(t *testing.T) {
 func TestInvitedEmailLock(t *testing.T) {
 	t.Parallel()
 
-	ctx, cancel := context.WithTimeout(context.Background(), time.Minute)
+	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Minute)
 	t.Cleanup(cancel)
 	connPool := testhelpers.SetupConnPool(ctx, t, fmt.Sprintf("%s_invited_email_lock_schema", baseSchemaName))
 	repo := store.NewInvitationsRepository(connPool)

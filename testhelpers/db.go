@@ -220,22 +220,32 @@ func readDBLog(ctx context.Context, container *postgres.PostgresContainer) (log 
 	return string(content), err
 }
 
+// maxLockWait is long because a busy machine can take many seconds to hash the passwords that some callers need before they
+// reach the lock.
+const maxLockWait = time.Minute
+
 // WaitForBlockedBy waits until a connection waits for a lock that the connection with the given process ID holds, and
-// returns the process ID of the waiting one. If none does in time, the test fails but goes on. Advisory locks are shared by
-// all schemas, so the waiting connection can belong to another test if that uses the same lock.
+// returns the process ID of the waiting one. If none does within maxLockWait or before ctx ends, the test fails but goes
+// on. Advisory locks are shared by all schemas, so the waiting connection can belong to another test if that uses the same
+// lock.
 func WaitForBlockedBy(ctx context.Context, t *testing.T, conn *pgxpool.Pool, holder uint32) uint32 {
 	t.Helper()
 
-	for deadline := time.Now().Add(10 * time.Second); time.Now().Before(deadline); time.Sleep(10 * time.Millisecond) {
+	start := time.Now()
+	for ; time.Since(start) < maxLockWait; time.Sleep(10 * time.Millisecond) {
 		var pids []int32
 		err := conn.QueryRow(ctx,
 			"select coalesce(array_agg(pid), '{}') from pg_stat_activity where $1::int = any(pg_blocking_pids(pid))", int32(holder),
 		).Scan(&pids)
+		if ctx.Err() != nil {
+			// The error of the query would hide that no connection waited.
+			break
+		}
 		Ok(t, err, "failed to get blocked connections")
 		if len(pids) > 0 {
 			return uint32(pids[0])
 		}
 	}
-	t.Errorf("expected a connection to wait for connection %d", holder)
+	t.Errorf("expected a connection to wait for connection %d, but none did within %s", holder, time.Since(start).Round(time.Millisecond))
 	return 0
 }

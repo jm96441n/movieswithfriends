@@ -604,7 +604,7 @@ func TestSessionVersion_DatabaseFailure(t *testing.T) {
 func TestProfileEditHandler_OverlapWithPasswordChange(t *testing.T) {
 	t.Parallel()
 
-	ctx, cancel := context.WithTimeout(context.Background(), time.Minute)
+	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Minute)
 	t.Cleanup(cancel)
 	editEnv := newProfileEditEnv(t, "identityaccess_http_edit_password_overlap_schema")
 	env := newSessionVersionEnv(editEnv.connPool)

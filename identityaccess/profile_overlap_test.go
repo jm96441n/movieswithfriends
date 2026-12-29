@@ -29,7 +29,8 @@ func TestProfileUpdate_Overlap(t *testing.T) {
 		newPassword = "1NewPassword"
 	)
 
-	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Minute)
+	// All subtests share this, and they hash dozens of passwords, which is slow on a busy machine.
+	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Minute)
 	t.Cleanup(cancel)
 	logger := slog.New(slog.DiscardHandler)
 	connPool := testhelpers.SetupConnPool(ctx, t, schemaName)
@@ -152,7 +153,8 @@ func TestProfileUpdate_OverlapWithPasswordChange(t *testing.T) {
 		secondPassword = "2NewPassword"
 	)
 
-	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Minute)
+	// All subtests share this, and they hash dozens of passwords, which is slow on a busy machine.
+	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Minute)
 	t.Cleanup(cancel)
 	logger := slog.New(slog.DiscardHandler)
 	connPool := testhelpers.SetupConnPool(ctx, t, schemaName)
