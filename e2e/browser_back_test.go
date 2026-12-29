@@ -321,7 +321,7 @@ func TestBrowserBack(t *testing.T) {
 		// The results do not matter here, so do not ask TMDB
 		for pattern, body := range map[string]string{
 			"**/movies?search=*": `<button hx-get="/movies/1/modal" hx-target="#addToPartyModalContainer">Add to Party</button>`,
-			"**/movies/1/modal":  `<div class="modal-body">Choose a party</div>`,
+			"**/movies/1/modal":  `<form class="modal-body" hx-post="/party_movies" hx-swap="none"><button>Done</button></form>`,
 		} {
 			helpers.Ok(t, page.Route(pattern, func(route playwright.Route) {
 				_ = route.Fulfill(playwright.RouteFulfillOptions{ContentType: playwright.String("text/html"), Body: body})
@@ -461,5 +461,35 @@ func TestBrowserBack(t *testing.T) {
 		expectClosed()
 		goBack(t, page)
 		expectUsable()
+
+		// Bootstrap shows the dialog when the backdrop has faded in. Going back before that must not show it on the restored page
+		goForward(t, page)
+		_, err = page.Evaluate(`() => {
+			document.head.insertAdjacentHTML('beforeend', '<style id="slow">.modal-backdrop { transition-duration: 1s !important }</style>')
+			window.dialogEvents = []
+			for (const name of ['htmx:historyRestore', 'shown.bs.modal']) {
+				document.body.addEventListener(name, () => window.dialogEvents.push(name), { once: true })
+			}
+			document.body.addEventListener('show.bs.modal', () => history.back(), { once: true })
+		}`)
+		helpers.Ok(t, err, "could not prepare going back")
+		helpers.Ok(t, page.Locator("#search-results button").Click(), "could not click Add to Party")
+		_, err = page.WaitForFunction(`() => window.dialogEvents.join() === 'htmx:historyRestore,shown.bs.modal'`, nil)
+		helpers.Ok(t, err, "expected the page to be restored before Bootstrap has opened the dialog")
+		helpers.Ok(t, asserter.Page(page).ToHaveURL(regexp.MustCompile(`search=matrix$`)), "expected the first search")
+		_, err = page.Evaluate(`() => document.getElementById('slow').remove()`)
+		helpers.Ok(t, err, "could not restore the speed of the backdrop")
+		helpers.Ok(t, asserter.Locator(dialog).ToHaveCount(1), "expected only the dialog of the restored page")
+		expectUsable()
+
+		open()
+		helpers.Ok(t, page.Route("**/party_movies", func(route playwright.Route) {
+			_ = route.Fulfill(playwright.RouteFulfillOptions{Headers: map[string]string{"HX-Trigger": "MovieAddedToParties"}})
+		}), "could not answer Done")
+		_, err = page.ExpectRequest("**/party_movies", func() error {
+			return dialog.GetByRole("button", playwright.LocatorGetByRoleOptions{Name: "Done"}).Click()
+		})
+		helpers.Ok(t, err, "expected Done to send the form")
+		expectClosed()
 	})
 }

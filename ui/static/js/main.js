@@ -41,7 +41,21 @@ function forgetPagesOfLoggedInUser() {
 // restored elements. Closing them before htmx saves would also close them for a user who is still on the page, because a
 // late search response saves it too
 function addCloseRestoredOverlaysListener() {
+  let lastOpened = null
+  document.body.addEventListener('show.bs.modal', function (evt) {
+    lastOpened = evt.target
+  })
+
   document.body.addEventListener('htmx:historyRestore', function () {
+    // While the backdrop fades in, Bootstrap cannot cancel opening a dialog, and it puts one that is gone back on the page.
+    // Without the fade, the dialog closes again before the browser draws it
+    const old = lastOpened
+    old?.classList.remove('fade')
+    old?.addEventListener('shown.bs.modal', () => {
+      bootstrap.Modal.getInstance(old).hide()
+      old.remove()
+    })
+
     document
       .querySelectorAll('[data-bs-toggle="dropdown"].show')
       .forEach((toggle) =>
