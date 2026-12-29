@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"log/slog"
+	"net/netip"
 	"testing"
 	"time"
 
@@ -81,7 +82,7 @@ func TestProfileUpdate_Overlap(t *testing.T) {
 		second.FirstName, second.LastName = "Janet", "Doe"
 		assertSaved := func(t *testing.T, profile *identityaccess.Profile) {
 			t.Helper()
-			saved, err := auth.Authenticate(ctx, logger, tc.wantEmail, tc.wantPassword)
+			saved, err := auth.Authenticate(ctx, logger, tc.wantEmail, tc.wantPassword, netip.Prefix{})
 			testhelpers.Ok(t, err, "expected the credentials to authenticate")
 			testhelpers.Equals(t, "Janet", saved.FirstName)
 			// After a password change, the handler puts these in the session.
@@ -223,7 +224,7 @@ func TestProfileUpdate_OverlapWithPasswordChange(t *testing.T) {
 				testhelpers.Ok(t, err, "failed to save the second copy")
 			}
 
-			saved, err := auth.Authenticate(ctx, logger, firstEmail, firstPassword)
+			saved, err := auth.Authenticate(ctx, logger, firstEmail, firstPassword, netip.Prefix{})
 			testhelpers.Ok(t, err, "expected the credentials of the first save to authenticate")
 			testhelpers.Equals(t, []string{wantFirstName, wantLastName}, []string{saved.FirstName, saved.LastName})
 			testhelpers.Equals(t, 2, saved.Account.SessionVersion)

@@ -6,8 +6,11 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
+	"net/netip"
 	"regexp"
+	"runtime"
 	"strings"
+	"sync"
 	"time"
 	"unicode/utf8"
 
@@ -154,22 +157,36 @@ func comparePassword(hash []byte, password string) error {
 // incorrect password. Its cost must be the one hashPassword uses.
 const dummyPasswordHash = "$2a$10$FvVyYdSoC3xBo1Vv08ZgDetmm4BUopomKtMArDxQtdBbZ5NIrM4y6"
 
+// maxPasswordCheckWait limits how long a login waits for the password checks of others. It must stay well below the
+// WriteTimeout of the server, which does not cancel the context of the request: a login that waits longer would still use
+// the CPU, but its response could no longer be sent.
+const maxPasswordCheckWait = 5 * time.Second
+
 // Authenticator checks credentials and sessions. It must not be copied, and all logins must use the same one, because it
 // counts the failed logins.
 type Authenticator struct {
 	ProfileRepository *store.ProfileRepository
 
 	attempts loginAttempts
+	// clientAttempts counts by client network.
+	clientAttempts loginAttempts
+
+	// passwordChecks has an element for each login whose password is being checked. Use startPasswordCheck to access it.
+	passwordChecks     chan struct{}
+	initPasswordChecks sync.Once
 
 	// compare replaces comparePassword in tests.
 	compare func(hash []byte, password string) error
 }
 
 // Authenticate returns the profile with the given email and password, or ErrInvalidCredentials if there is none. After
-// too many failures with the email it returns a *TooManyFailedLoginsError without checking the password. It logs both,
-// because the error does not always say why credentials were rejected. Any other error is left for the caller to log, and
-// does not count as a failure.
-func (a *Authenticator) Authenticate(ctx context.Context, logger *slog.Logger, email, password string) (*Profile, error) {
+// too many failures with the email or from the client network it returns a *TooManyFailedLoginsError without checking the
+// password. It logs both, because the error does not always say why credentials were rejected. Any other error is left for
+// the caller to log, and does not count as a failure.
+//
+// The client network is the range of addresses that counts as one client. If it is unknown, pass the zero value, and only
+// the failures with the email are limited.
+func (a *Authenticator) Authenticate(ctx context.Context, logger *slog.Logger, email, password string, client netip.Prefix) (*Profile, error) {
 	ctx, span, _ := metrics.SpanFromContext(ctx, "authenticator.Authenticate")
 	defer span.End()
 
@@ -178,23 +195,49 @@ func (a *Authenticator) Authenticate(ctx context.Context, logger *slog.Logger, e
 		compare = comparePassword
 	}
 
+	// The client comes first, so that one that is refused cannot affect the count of the email, not even briefly.
+	var clientAttempt loginAttempt
+	if client.IsValid() {
+		var retryAfter time.Duration
+		clientAttempt, retryAfter = a.clientAttempts.start(client.String(), MaxFailedLoginsPerClient)
+		if retryAfter > 0 {
+			logger.WarnContext(ctx, "login refused: too many failed logins from the client network", slog.Duration("retryAfter", retryAfter))
+			return nil, &TooManyFailedLoginsError{RetryAfter: retryAfter, ByClient: true}
+		}
+	}
+
 	email = NormalizeEmail(email)
-	attempt, retryAfter := a.attempts.start(email)
+	attempt, retryAfter := a.attempts.start(email, MaxFailedLogins)
 	if retryAfter > 0 {
+		a.clientAttempts.takeBack(clientAttempt)
 		logger.WarnContext(ctx, "login refused: too many failed logins with the email", slog.Duration("retryAfter", retryAfter))
 		return nil, &TooManyFailedLoginsError{RetryAfter: retryAfter}
 	}
 
-	res, err := a.ProfileRepository.GetProfileByEmail(ctx, email)
-	if err != nil {
-		if errors.Is(err, store.ErrNoRecord) {
-			// Only the time this takes matters. There is no account to log in to, even if the password matches.
-			_ = compare([]byte(dummyPasswordHash), password)
-			logger.InfoContext(ctx, "login rejected: account not found")
-			return nil, ErrInvalidCredentials
-		}
+	takeBack := func() {
 		a.attempts.takeBack(attempt)
+		a.clientAttempts.takeBack(clientAttempt)
+	}
+
+	res, err := a.ProfileRepository.GetProfileByEmail(ctx, email)
+	accountNotFound := errors.Is(err, store.ErrNoRecord)
+	if err != nil && !accountNotFound {
+		takeBack()
 		return nil, fmt.Errorf("failed to find profile by email: %w", err)
+	}
+
+	endPasswordCheck, err := a.startPasswordCheck(ctx)
+	if err != nil {
+		takeBack()
+		return nil, fmt.Errorf("failed to wait for other password checks: %w", err)
+	}
+	defer endPasswordCheck()
+
+	if accountNotFound {
+		// Only the time this takes matters. There is no account to log in to, even if the password matches.
+		_ = compare([]byte(dummyPasswordHash), password)
+		logger.InfoContext(ctx, "login rejected: account not found")
+		return nil, ErrInvalidCredentials
 	}
 
 	profile := convertGetProfileResultToProfile(ctx, res)
@@ -206,12 +249,30 @@ func (a *Authenticator) Authenticate(ctx context.Context, logger *slog.Logger, e
 			logger.InfoContext(ctx, "login rejected: incorrect password", slog.Int("profileID", profile.ID))
 			return nil, fmt.Errorf("%w: %s", ErrInvalidCredentials, err)
 		}
-		a.attempts.takeBack(attempt)
+		takeBack()
 		return nil, fmt.Errorf("failed to compare password of profile %d: %w", profile.ID, err)
 	}
 
 	a.attempts.clear(email)
+	// The other failures of the client still count, or an attacker could reset them by logging in to an own account.
+	a.clientAttempts.takeBack(clientAttempt)
 	return profile, nil
+}
+
+// startPasswordCheck waits until fewer logins are checking a password than there are CPUs, so that parallel ones do not
+// pile up on them. The caller must call end after the check. It fails if ctx is done or maxPasswordCheckWait is over first.
+func (a *Authenticator) startPasswordCheck(ctx context.Context) (end func(), err error) {
+	a.initPasswordChecks.Do(func() { a.passwordChecks = make(chan struct{}, runtime.GOMAXPROCS(0)) })
+
+	ctx, cancel := context.WithTimeout(ctx, maxPasswordCheckWait)
+	defer cancel()
+
+	select {
+	case a.passwordChecks <- struct{}{}:
+		return func() { <-a.passwordChecks }, nil
+	case <-ctx.Done():
+		return nil, ctx.Err()
+	}
 }
 
 // IsSessionCurrent reports whether a session may still be used for the account. It may not once it was revoked, the

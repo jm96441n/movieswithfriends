@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"log/slog"
+	"net/netip"
 	"strconv"
 	"sync"
 	"testing"
@@ -126,17 +127,17 @@ func TestLoginAttempts(t *testing.T) {
 		"a full table replaces the email with the oldest last attempt": func(t *testing.T, f *fixture) {
 			fail(t, f, email, identityaccess.MaxFailedLogins)
 			f.now = f.now.Add(time.Second)
-			for i := range identityaccess.MaxTrackedEmails - 1 {
+			for i := range identityaccess.MaxTrackedKeys - 1 {
 				fail(t, f, strconv.Itoa(i), 1)
 			}
-			testhelpers.Equals(t, identityaccess.MaxTrackedEmails, f.Tracked())
+			testhelpers.Equals(t, identityaccess.MaxTrackedKeys, f.Tracked())
 			// The refusal does not protect the email from being replaced.
 			assertRefused(t, f, email, window-time.Second)
 
 			fail(t, f, "john@example.com", identityaccess.MaxFailedLogins)
-			testhelpers.Equals(t, identityaccess.MaxTrackedEmails, f.Tracked())
+			testhelpers.Equals(t, identityaccess.MaxTrackedKeys, f.Tracked())
 			fail(t, f, email, 1)
-			testhelpers.Equals(t, identityaccess.MaxTrackedEmails, f.Tracked())
+			testhelpers.Equals(t, identityaccess.MaxTrackedKeys, f.Tracked())
 			assertRefused(t, f, "john@example.com", window)
 		},
 	}
@@ -146,7 +147,7 @@ func TestLoginAttempts(t *testing.T) {
 			t.Parallel()
 
 			f := &fixture{now: time.Now()}
-			f.LoginAttempts = identityaccess.NewLoginAttempts(func() time.Time { return f.now })
+			f.LoginAttempts = identityaccess.NewLoginAttempts(identityaccess.MaxFailedLogins, func() time.Time { return f.now })
 			test(t, f)
 		})
 	}
@@ -185,13 +186,13 @@ func TestAuthenticator_Authenticate_LimitsFailures(t *testing.T) {
 	fail := func(t *testing.T, auth *identityaccess.Authenticator, email string, n int) {
 		t.Helper()
 		for i := range n {
-			_, err := auth.Authenticate(ctx, logger, email, "wrong")
+			_, err := auth.Authenticate(ctx, logger, email, "wrong", netip.Prefix{})
 			testhelpers.Assert(t, errors.Is(err, identityaccess.ErrInvalidCredentials), "expected invalid credentials for attempt %d, got %v", i+1, err)
 		}
 	}
 	assertRefused := func(t *testing.T, auth *identityaccess.Authenticator, email string) {
 		t.Helper()
-		_, err := auth.Authenticate(ctx, logger, email, password)
+		_, err := auth.Authenticate(ctx, logger, email, password, netip.Prefix{})
 		var tooMany *identityaccess.TooManyFailedLoginsError
 		testhelpers.Assert(t, errors.As(err, &tooMany), "expected too many failures, got %v", err)
 		testhelpers.Assert(t, tooMany.RetryAfter > 0 && tooMany.RetryAfter <= identityaccess.FailedLoginWindow, "unexpected wait %s", tooMany.RetryAfter)
@@ -212,7 +213,7 @@ func TestAuthenticator_Authenticate_LimitsFailures(t *testing.T) {
 		"a login clears the count": func(t *testing.T) {
 			auth := identityaccess.NewAuthenticatorWithCompare(repo, comparePlain)
 			fail(t, auth, email, identityaccess.MaxFailedLogins-1)
-			_, err := auth.Authenticate(ctx, logger, email, password)
+			_, err := auth.Authenticate(ctx, logger, email, password, netip.Prefix{})
 			testhelpers.Ok(t, err, "expected the login to succeed")
 			fail(t, auth, email, identityaccess.MaxFailedLogins)
 			assertRefused(t, auth, email)
@@ -225,7 +226,7 @@ func TestAuthenticator_Authenticate_LimitsFailures(t *testing.T) {
 			}{{brokenRepo, email}, {repo, "malformed@example.com"}} {
 				auth.ProfileRepository = tc.repo
 				for range identityaccess.MaxFailedLogins + 1 {
-					_, err := auth.Authenticate(ctx, logger, tc.email, password)
+					_, err := auth.Authenticate(ctx, logger, tc.email, password, netip.Prefix{})
 					var tooMany *identityaccess.TooManyFailedLoginsError
 					testhelpers.Assert(t, err != nil && !errors.As(err, &tooMany) && !errors.Is(err, identityaccess.ErrInvalidCredentials), "expected a server error, got %v", err)
 				}
@@ -249,7 +250,7 @@ func TestAuthenticator_Authenticate_LimitsFailures(t *testing.T) {
 			var wg sync.WaitGroup
 			for range identityaccess.MaxFailedLogins + refusals {
 				wg.Go(func() {
-					_, err := auth.Authenticate(ctx, logger, email, "wrong")
+					_, err := auth.Authenticate(ctx, logger, email, "wrong", netip.Prefix{})
 					errs <- err
 				})
 			}

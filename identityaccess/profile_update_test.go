@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"errors"
 	"log/slog"
+	"net/netip"
 	"slices"
 	"strings"
 	"testing"
@@ -144,7 +145,7 @@ func TestProfileUpdate(t *testing.T) {
 				testhelpers.Ok(t, err, "failed to update profile")
 			}
 
-			got, err := auth.Authenticate(ctx, logger, wantEmail, wantPassword)
+			got, err := auth.Authenticate(ctx, logger, wantEmail, wantPassword, netip.Prefix{})
 			testhelpers.Ok(t, err, "expected credentials to authenticate")
 			if got.FirstName != wantName {
 				t.Errorf("expected first name %q, got %q", wantName, got.FirstName)
@@ -191,7 +192,7 @@ func TestProfileUpdate_MalformedEmail(t *testing.T) {
 			testhelpers.Ok(t, err, "failed to create profile")
 			_, err = connPool.Exec(ctx, `update accounts set email = $1 where id_account = $2`, tc.stored, created.Account.ID)
 			testhelpers.Ok(t, err, "failed to set the stored email")
-			profile, err := auth.Authenticate(ctx, logger, tc.stored, password)
+			profile, err := auth.Authenticate(ctx, logger, tc.stored, password, netip.Prefix{})
 			testhelpers.Ok(t, err, "expected to log in with the stored email")
 			profile, err = svc.GetProfileByID(ctx, profile.ID)
 			testhelpers.Ok(t, err, "failed to get profile")
@@ -215,7 +216,7 @@ func TestProfileUpdate_MalformedEmail(t *testing.T) {
 				testhelpers.Ok(t, err, "failed to update profile")
 			}
 
-			got, err := auth.Authenticate(ctx, logger, wantEmail, wantPassword)
+			got, err := auth.Authenticate(ctx, logger, wantEmail, wantPassword, netip.Prefix{})
 			testhelpers.Ok(t, err, "expected credentials to authenticate")
 			testhelpers.Equals(t, wantName, got.FirstName)
 		})
@@ -344,7 +345,7 @@ func TestLongestPasswordWithTextAdded(t *testing.T) {
 	profile, err := svc.GetProfileByID(ctx, created.ID)
 	testhelpers.Ok(t, err, "failed to get profile")
 
-	_, err = (&identityaccess.Authenticator{ProfileRepository: repo}).Authenticate(ctx, logger, email, longest+"a")
+	_, err = (&identityaccess.Authenticator{ProfileRepository: repo}).Authenticate(ctx, logger, email, longest+"a", netip.Prefix{})
 	testhelpers.Assert(t, errors.Is(err, identityaccess.ErrInvalidCredentials), "expected invalid credentials, got %v", err)
 
 	req := identityaccess.ProfileUpdateReq{FirstName: "Jane", LastName: "Doe", Email: "new@example.com", CurrentPassword: longest + "a"}

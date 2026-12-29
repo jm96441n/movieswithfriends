@@ -7,6 +7,7 @@ import (
 	"errors"
 	"io"
 	"log/slog"
+	"net/netip"
 	"strings"
 	"testing"
 	"time"
@@ -257,7 +258,7 @@ func TestAuthenticator_Authenticate(t *testing.T) {
 	logger := slog.New(slog.NewJSONHandler(io.Discard, nil))
 	for name, tc := range testCases {
 		t.Run(name, func(tt *testing.T) {
-			_, err := authenticator.Authenticate(ctx, logger, tc.email, tc.password)
+			_, err := authenticator.Authenticate(ctx, logger, tc.email, tc.password, netip.Prefix{})
 			testhelpers.Assert(t, errors.Is(err, tc.expectedErr), "expected %v, got %v", tc.expectedErr, err)
 		})
 	}
@@ -306,7 +307,7 @@ func TestAuthenticator_Authenticate_ComparesPasswordForUnknownEmail(t *testing.T
 					return bcrypt.ErrMismatchedHashAndPassword
 				})
 
-				_, err := authenticator.Authenticate(ctx, logger, email, password)
+				_, err := authenticator.Authenticate(ctx, logger, email, password, netip.Prefix{})
 				testhelpers.Assert(t, errors.Is(err, identityaccess.ErrInvalidCredentials), "expected invalid credentials for %s, got %v", email, err)
 				testhelpers.Equals(t, []comparison{{hash, password}}, got)
 			}
@@ -316,7 +317,7 @@ func TestAuthenticator_Authenticate_ComparesPasswordForUnknownEmail(t *testing.T
 	t.Run("password that matches the dummy hash is rejected", func(t *testing.T) {
 		authenticator := identityaccess.NewAuthenticatorWithCompare(repo, func([]byte, string) error { return nil })
 
-		profile, err := authenticator.Authenticate(ctx, logger, "unknown@example.com", "1Password")
+		profile, err := authenticator.Authenticate(ctx, logger, "unknown@example.com", "1Password", netip.Prefix{})
 		testhelpers.Assert(t, err == identityaccess.ErrInvalidCredentials, "expected plain invalid credentials, got %v", err)
 		testhelpers.Assert(t, profile == nil, "expected no profile, got %v", profile)
 	})
@@ -340,7 +341,7 @@ func TestAuthenticator_Authenticate_MalformedStoredPassword(t *testing.T) {
 			seedProfile(ctx, t, connPool, email, []byte(tc.stored))
 
 			var buf bytes.Buffer
-			_, err := authenticator.Authenticate(ctx, slog.New(slog.NewJSONHandler(&buf, &slog.HandlerOptions{Level: slog.LevelDebug})), email, password)
+			_, err := authenticator.Authenticate(ctx, slog.New(slog.NewJSONHandler(&buf, &slog.HandlerOptions{Level: slog.LevelDebug})), email, password, netip.Prefix{})
 			if err == nil {
 				t.Fatal("expected an error")
 			}

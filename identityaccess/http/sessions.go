@@ -7,7 +7,7 @@ import (
 	"log/slog"
 	"math"
 	"net/http"
-	"time"
+	"net/netip"
 
 	"github.com/jm96441n/movieswithfriends/identityaccess"
 	"github.com/jm96441n/movieswithfriends/metrics"
@@ -22,7 +22,17 @@ func (h *Handlers) LoginShowHandler(w http.ResponseWriter, r *http.Request) {
 func (h *Handlers) LoginHandler(w http.ResponseWriter, r *http.Request) {
 	logger := h.logger.With("handler", "LoginHandler")
 
-	profile, err := h.authenticator.Authenticate(r.Context(), logger, r.PostFormValue("email"), r.PostFormValue("password"))
+	var client netip.Prefix
+	if h.ClientIPHeader != "" {
+		var err error
+		client, err = clientNetwork(r.Header, h.ClientIPHeader)
+		if err != nil {
+			logger.WarnContext(r.Context(), "failed logins are not limited per client for this request",
+				slog.String("header", h.ClientIPHeader), slog.Any("reason", err))
+		}
+	}
+
+	profile, err := h.authenticator.Authenticate(r.Context(), logger, r.PostFormValue("email"), r.PostFormValue("password"), client)
 	if err != nil {
 		if errors.Is(err, identityaccess.ErrInvalidCredentials) {
 			h.flashMessager.SetErrorFlashMessage(w, r, "Email/Password combination is incorrect")
@@ -32,7 +42,7 @@ func (h *Handlers) LoginHandler(w http.ResponseWriter, r *http.Request) {
 
 		var tooManyErr *identityaccess.TooManyFailedLoginsError
 		if errors.As(err, &tooManyErr) {
-			h.flashMessager.SetErrorFlashMessage(w, r, tooManyFailedLoginsMessage(tooManyErr.RetryAfter))
+			h.flashMessager.SetErrorFlashMessage(w, r, tooManyFailedLoginsMessage(tooManyErr))
 			http.Redirect(w, r, "/login", http.StatusSeeOther)
 			return
 		}
@@ -62,10 +72,13 @@ func (h *Handlers) LoginHandler(w http.ResponseWriter, r *http.Request) {
 }
 
 // tooManyFailedLoginsMessage rounds the wait up to whole minutes, so that it never promises a login too early.
-func tooManyFailedLoginsMessage(retryAfter time.Duration) string {
+func tooManyFailedLoginsMessage(err *identityaccess.TooManyFailedLoginsError) string {
 	wait := "1 minute"
-	if minutes := int(math.Ceil(retryAfter.Minutes())); minutes > 1 {
+	if minutes := int(math.Ceil(err.RetryAfter.Minutes())); minutes > 1 {
 		wait = fmt.Sprintf("%d minutes", minutes)
+	}
+	if err.ByClient {
+		return fmt.Sprintf("Too many failed logins from your network. Try again in %s.", wait)
 	}
 	return fmt.Sprintf("Too many failed attempts for this email. Try again in %s.", wait)
 }

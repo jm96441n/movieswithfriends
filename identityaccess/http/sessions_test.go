@@ -265,7 +265,10 @@ func TestTooManyFailedLoginsMessage(t *testing.T) {
 		14*time.Minute + time.Second:     "15 minutes",
 		identityaccess.FailedLoginWindow: "15 minutes",
 	} {
-		testhelpers.Equals(t, "Too many failed attempts for this email. Try again in "+want+".", identityaccesshttp.TooManyFailedLoginsMessage(retryAfter))
+		err := &identityaccess.TooManyFailedLoginsError{RetryAfter: retryAfter}
+		testhelpers.Equals(t, "Too many failed attempts for this email. Try again in "+want+".", identityaccesshttp.TooManyFailedLoginsMessage(err))
+		err.ByClient = true
+		testhelpers.Equals(t, "Too many failed logins from your network. Try again in "+want+".", identityaccesshttp.TooManyFailedLoginsMessage(err))
 	}
 }
 

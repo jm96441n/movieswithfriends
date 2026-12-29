@@ -1,3 +1,6 @@
 package http
 
-var TooManyFailedLoginsMessage = tooManyFailedLoginsMessage
+var (
+	TooManyFailedLoginsMessage = tooManyFailedLoginsMessage
+	ClientNetwork              = clientNetwork
+)
