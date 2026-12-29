@@ -10,6 +10,7 @@ document.addEventListener('DOMContentLoaded', () => {
   addListenerForMovieAddedToPartiesEvent()
   addHtmxRedirectListener()
   addHtmxErrorAlertListener()
+  addAlertCloseListener()
   addNotificationMenuListeners()
   addInviteLinkListeners()
   openInviteDialogFromLink()
@@ -388,6 +389,33 @@ function showHtmxErrorAlert(dialog) {
   // Above an open modal
   alert.style.zIndex = '1090'
   document.body.append(alert)
+}
+
+// Closing an alert removes its button, and the focus with it. Only the Close button sends this event, not alert.remove()
+function addAlertCloseListener() {
+  document.body.addEventListener('close.bs.alert', function (evt) {
+    // An open dialog keeps the focus inside, also when the alert is on the page. Its email field would open the keyboard
+    // of a phone, so the dialog itself gets the focus, as when it opens
+    const dialog =
+      evt.target.closest('.modal') ?? document.querySelector('.modal.show')
+    if (dialog) {
+      dialog.focus({ preventScroll: true })
+      return
+    }
+
+    const main = document.querySelector('main')
+    // Not in the HTML: every click on the page would then focus <main>, and Tab would start at the top again
+    main.setAttribute('tabindex', '-1')
+    main.addEventListener('blur', () => main.removeAttribute('tabindex'), {
+      once: true,
+    })
+    main.focus({ preventScroll: true })
+  })
+
+  // The copies that htmx saves can have the attribute, but not the listener that removes it
+  document.body.addEventListener('htmx:historyRestore', function () {
+    document.querySelector('main').removeAttribute('tabindex')
+  })
 }
 
 function addFormValidationEventListener() {

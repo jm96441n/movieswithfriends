@@ -337,6 +337,11 @@ func testAddMovieToPartiesShowsErrors(ctx context.Context, testConn *pgxpool.Poo
 		helpers.Ok(t, (<-lateRequests).Abort(), "could not fail the late request")
 		helpers.Ok(t, asserter.Locator(failure).ToBeInViewport(), "expected an error on the page")
 		helpers.Ok(t, asserter.Locator(modal.GetByRole("alert")).ToHaveCount(0), "expected no error in the reopened dialog")
+
+		// Closing it leaves the focus in the open dialog.
+		helpers.Ok(t, page.Locator("#htmx-error").GetByRole("button").Click(), "could not close the error")
+		helpers.Ok(t, asserter.Locator(failure).ToHaveCount(0), "expected the error to be closed")
+		helpers.Ok(t, asserter.Locator(modal).ToBeFocused(), "expected the focus on the dialog")
 		helpers.Ok(t, page.Unroute("**/party_movies"), "could not unblock requests")
 		helpers.Ok(t, closeButton.Click(), "could not close the dialog")
 		helpers.Ok(t, asserter.Locator(modal).ToBeHidden(), "expected the dialog to close")

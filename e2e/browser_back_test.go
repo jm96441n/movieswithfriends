@@ -408,6 +408,19 @@ func TestBrowserBack(t *testing.T) {
 		})
 	}
 
+	// htmx saves the page while <main> has the focus, and with it the attribute that makes this possible.
+	t.Run("after closing an error", func(t *testing.T) {
+		page := openSearches(t)
+		helpers.Ok(t, page.Route("**/movies?search=*", func(route playwright.Route) { _ = route.Abort() }), "could not block the searches")
+		helpers.FillInField(t, helpers.FormField{Label: "Search", Value: "alien"}, page)
+		helpers.Ok(t, page.Locator("#htmx-error").GetByRole("button").Click(), "could not close the error")
+		helpers.Ok(t, asserter.Locator(page.Locator("main")).ToBeFocused(), "expected the focus on the page")
+
+		goBack(t, page)
+		goForward(t, page)
+		helpers.Ok(t, asserter.Locator(page.Locator("main[tabindex]")).ToHaveCount(0), "expected clicks not to focus the restored page")
+	})
+
 	t.Run("with the add-to-party dialog open", func(t *testing.T) {
 		page := openSearches(t)
 		dialog := page.Locator("#addToPartiesModal")

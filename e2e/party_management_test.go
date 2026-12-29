@@ -36,6 +36,7 @@ func TestCreateParty(t *testing.T) {
 		"testInviteThenSignUp":                    testInviteThenSignUp(ctx, connPool, page, port),
 		"testInviteLink":                          testInviteLink(ctx, connPool, page, port),
 		"testFocusAfterInvite":                    testFocusAfterInvite(ctx, connPool, page, port),
+		"testFocusAfterClosingAlert":              testFocusAfterClosingAlert(ctx, connPool, page, port),
 		"testOverlappingAnswers":                  testOverlappingAnswers(ctx, connPool, page, port),
 		"testDoubleClickAfterFailure":             testDoubleClickAfterFailure(ctx, connPool, page, port),
 		"testErrorOutlivesOlderRequests":          testErrorOutlivesOlderRequests(ctx, connPool, page, port),
@@ -490,6 +491,104 @@ func testFocusAfterInvite(ctx context.Context, testConn *pgxpool.Pool, page play
 		helpers.Ok(t, asserter.Locator(openInvite).ToBeFocused(), "expected the focus on the button that opens the dialog")
 		helpers.Ok(t, openInvite.Click(), "could not open the invite modal again")
 		helpers.Ok(t, asserter.Locator(dialog).ToBeFocused(), "expected the focus on the dialog")
+	}
+}
+
+// Closing an alert removes the focused button, so the focus has to go somewhere else.
+func testFocusAfterClosingAlert(ctx context.Context, testConn *pgxpool.Pool, page playwright.Page, appPort string) func(*testing.T) {
+	return func(t *testing.T) {
+		helpers.Setup(ctx, t, testConn, page)
+		owner := helpers.SeedAccountWithProfile(ctx, t, testConn, helpers.TestAccountInfo{Email: "santa@santa.com", Password: "anotherpassword", FirstName: "Santa", LastName: "Claus"})
+		_, partyID := helpers.SeedPartyWithUsersAndMovies(ctx, t, testConn, helpers.PartyConfig{NumMovies: 1, CurrentAccount: owner, CurrentUserOwns: true})
+		helpers.LoginAs(t, page, owner)
+
+		asserter := playwright.NewPlaywrightAssertions()
+		open := func(t *testing.T, path string) {
+			t.Helper()
+			_, err := page.Goto(fmt.Sprintf("http://localhost:%s%s", appPort, path))
+			helpers.Ok(t, err, "could not goto %s", path)
+		}
+		abort := func(t *testing.T, url string) {
+			t.Helper()
+			helpers.Ok(t, page.Route(url, func(route playwright.Route) { _ = route.Abort() }), "could not block requests")
+			t.Cleanup(func() { _ = page.Unroute(url) })
+		}
+		main := page.Locator("main")
+		dialog := page.Locator("#inviteModal")
+		openDialog := func(t *testing.T) {
+			t.Helper()
+			open(t, fmt.Sprintf("/parties/%d", partyID))
+			helpers.Ok(t, page.GetByRole("button", playwright.PageGetByRoleOptions{Name: "Invite", Exact: playwright.Bool(true)}).Click(), "could not open the invite modal")
+			helpers.Ok(t, asserter.Locator(dialog).ToBeFocused(), "expected the dialog to open")
+		}
+		sendInvite := func(t *testing.T) {
+			t.Helper()
+			email := dialog.GetByLabel("Email Address")
+			helpers.Ok(t, email.Fill("buddy@santa.com"), "could not enter the email")
+			helpers.Ok(t, email.Press("Enter"), "could not send the invite")
+		}
+		inviteWithoutTable := func(t *testing.T) {
+			t.Helper()
+			openDialog(t)
+			_, err := testConn.Exec(ctx, `ALTER TABLE invitations RENAME TO invitations_gone`)
+			helpers.Ok(t, err, "failed to break the database")
+			t.Cleanup(func() {
+				_, err := testConn.Exec(ctx, `ALTER TABLE invitations_gone RENAME TO invitations`)
+				helpers.Ok(t, err, "failed to repair the database")
+			})
+			sendInvite(t)
+			// htmx removes this class just before it focuses the field.
+			helpers.Ok(t, asserter.Locator(dialog.GetByRole("alert")).ToHaveCount(2), "expected both errors")
+			helpers.Ok(t, asserter.Locator(dialog.Locator("#invite-modal-body.htmx-added")).ToHaveCount(0), "expected htmx to finish")
+		}
+
+		for _, tc := range []struct {
+			name, message string
+			show          func(t *testing.T)
+			focused       playwright.Locator
+			// Clicking an alert near the top and removing it both move the page, with or without the focus.
+			pageMoves bool
+		}{
+			{"flash message", "Could not find the requested movie in the database, try again", func(t *testing.T) { open(t, "/movies/999999") }, main, true},
+			{"failed request on the page", "Something went wrong, please try again.", func(t *testing.T) {
+				open(t, "/movies")
+				abort(t, "**/movies?**")
+				helpers.Ok(t, page.GetByLabel("Search", playwright.PageGetByLabelOptions{Exact: playwright.Bool(true)}).PressSequentially("a"), "could not type")
+			}, main, false},
+			{"failed request in a dialog", "Something went wrong, please try again.", func(t *testing.T) {
+				openDialog(t)
+				abort(t, "**/invitations")
+				sendInvite(t)
+			}, dialog, false},
+			{"failed invite", "There was an error inviting this member, try again.", inviteWithoutTable, dialog, false},
+			{"failed list of invites", "There was an error loading pending invites.", inviteWithoutTable, dialog, false},
+		} {
+			for key, press := range map[string]func(playwright.Locator) error{
+				"mouse":    func(button playwright.Locator) error { return button.Click() },
+				"keyboard": func(button playwright.Locator) error { return button.Press("Enter") },
+			} {
+				t.Run(tc.name+" with "+key, func(t *testing.T) {
+					tc.show(t)
+					alert := page.GetByRole("alert").Filter(playwright.LocatorFilterOptions{HasText: tc.message})
+					helpers.Ok(t, asserter.Locator(alert).ToBeVisible(), "expected the alert")
+					// The page must not jump to the element that gets the focus.
+					_, err := page.Evaluate(`() => { document.body.style.paddingBottom = '2000px'; window.scrollTo({ top: 60, behavior: 'instant' }) }`)
+					helpers.Ok(t, err, "could not scroll")
+
+					helpers.Ok(t, press(alert.GetByRole("button", playwright.LocatorGetByRoleOptions{Name: "Close"})), "could not close the alert")
+					helpers.Ok(t, asserter.Locator(alert).ToHaveCount(0), "expected the alert to be gone")
+					helpers.Ok(t, asserter.Locator(tc.focused).ToBeFocused(), "expected the focus near the alert")
+					if !tc.pageMoves {
+						scrolled, err := page.Evaluate(`() => Math.round(window.scrollY)`)
+						helpers.Ok(t, err, "could not get the scroll position")
+						helpers.Equals(t, any(60), scrolled)
+					}
+					if tc.focused == main {
+						helpers.Ok(t, asserter.Locator(main).ToHaveCSS("outline-style", "none"), "expected no focus ring around the page")
+					}
+				})
+			}
+		}
 	}
 }
 

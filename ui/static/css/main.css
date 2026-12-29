@@ -120,6 +120,11 @@ a {
   outline-offset: 2px;
 }
 
+/* main.js focuses it when an alert is closed. A ring around the whole page would not help anyone */
+main:focus-visible {
+  outline: 0;
+}
+
 /* Card headers: no boxed-in header bar, let typography do the work */
 .card-header {
   background-color: transparent;
