@@ -20,11 +20,13 @@ func TestSignup(t *testing.T) {
 	connPool, page, port := helpers.SetupSuite(ctx, t)
 
 	tests := map[string]func(*testing.T){
-		"testSignupShowPasswordButton":       testSignupShowPasswordButton(ctx, connPool, page, port),
-		"testSignupPasswordGroupCorners":     testSignupPasswordGroupCorners(ctx, connPool, page, port),
-		"testSignupIsSuccessful":             testSignupIsSuccessful(ctx, connPool, page, port),
-		"testSignupFailsIfEmailIsInUse":      testSignupFailsIfEmailIsInUse(ctx, connPool, page, port),
-		"testSignupFailsWithFormValidations": testSignupFailsWithFormValidations(ctx, connPool, page, port),
+		"testSignupShowPasswordButton":           testSignupShowPasswordButton(ctx, connPool, page, port),
+		"testSignupPasswordGroupCorners":         testSignupPasswordGroupCorners(ctx, connPool, page, port),
+		"testSignupIsSuccessful":                 testSignupIsSuccessful(ctx, connPool, page, port),
+		"testSignupFailsIfEmailIsInUse":          testSignupFailsIfEmailIsInUse(ctx, connPool, page, port),
+		"testSignupFailsWithFormValidations":     testSignupFailsWithFormValidations(ctx, connPool, page, port),
+		"testSignupFocusesFirstInvalidField":     testSignupFocusesFirstInvalidField(ctx, connPool, page, port),
+		"testSignupInvalidFieldIsInViewOnPhones": testSignupInvalidFieldIsInViewOnPhones(ctx, connPool, page, port),
 	}
 
 	for name, testFn := range tests {
@@ -155,6 +157,16 @@ func testSignupFailsIfEmailIsInUse(ctx context.Context, testConn *pgxpool.Pool, 
 		visibleErrors := page.Locator(".invalid-feedback:visible")
 		linkedFeedback := regexp.MustCompile(`\bemailFeedback\b`)
 		helpers.Ok(t, locatorChecker.Locator(email).ToHaveAttribute("aria-invalid", "true"), "expected the email to be invalid")
+		helpers.Ok(t, locatorChecker.Locator(email).ToBeFocused(), "expected the rejected email to be focused")
+		// The page scrolls smoothly
+		_, err = page.Evaluate(`async () => {
+			for (let last = -1; last !== window.scrollY; ) {
+				last = window.scrollY
+				await new Promise((resolve) => setTimeout(resolve, 100))
+			}
+		}`)
+		helpers.Ok(t, err, "could not wait for the page to stop scrolling")
+		helpers.Ok(t, flashChecker.ToBeInViewport(), "expected the flash message to stay in view")
 		helpers.FillInField(t, helpers.FormField{Label: "Email", Value: "buddy4@santa.com"}, page)
 		helpers.Ok(t, locatorChecker.Locator(visibleErrors).ToHaveCount(0), "expected the message to be removed")
 		helpers.Ok(t, locatorChecker.Locator(email).ToHaveAttribute("aria-invalid", "false"), "expected the email to be valid")
@@ -252,6 +264,102 @@ func testSignupFailsWithFormValidations(ctx context.Context, testConn *pgxpool.P
 			helpers.FillInField(t, helpers.FormField{Label: "Password", Value: password}, page)
 			helpers.Ok(t, checker.Locator(page.Locator("#password")).ToHaveValue(password), "expected the whole password to be kept")
 			helpers.Ok(t, checker.Locator(page.Locator("#password")).ToHaveAttribute("aria-invalid", invalid), "unexpected validity of password %q", password)
+		}
+	}
+}
+
+func testSignupFocusesFirstInvalidField(ctx context.Context, testConn *pgxpool.Pool, page playwright.Page, appPort string) func(t *testing.T) {
+	return func(t *testing.T) {
+		checker := playwright.NewPlaywrightAssertions()
+		click := func() error { return page.Locator("button:has-text('Create Account')").Click() }
+		enterIn := func(id string) func() error {
+			return func() error { return page.Locator("#" + id).Press("Enter") }
+		}
+		tests := map[string]struct {
+			filled map[string]string
+			submit func() error
+			want   string
+		}{
+			"click":                            {submit: click, want: "firstName"},
+			"Enter in another field":           {submit: enterIn("password"), want: "firstName"},
+			"Enter in the first invalid field": {submit: enterIn("firstName"), want: "firstName"},
+			"the first field is valid":         {filled: map[string]string{"First Name": "Buddy"}, submit: click, want: "lastName"},
+		}
+
+		for name, tc := range tests {
+			t.Run(name, func(t *testing.T) {
+				helpers.Setup(ctx, t, testConn, page)
+				_, err := page.Goto(fmt.Sprintf("http://localhost:%s/signup", appPort))
+				helpers.Ok(t, err, "could not goto signup page")
+				for label, value := range tc.filled {
+					helpers.FillInField(t, helpers.FormField{Label: label, Value: value}, page)
+				}
+				// Screen readers read the message when the field gets the focus, so it has to be linked by then
+				_, err = page.Evaluate(`() => document.addEventListener('focusin', (evt) => {
+					evt.target.dataset.describedOnFocus = evt.target.getAttribute('aria-describedby') ?? ''
+				})`)
+				helpers.Ok(t, err, "could not watch the focus")
+
+				helpers.Ok(t, tc.submit(), "could not submit the form")
+
+				field, feedbackID := page.Locator("#"+tc.want), tc.want+"Feedback"
+				helpers.Ok(t, checker.Locator(field).ToBeFocused(), "expected the first invalid field to be focused")
+				helpers.Ok(t, checker.Locator(field).ToHaveAttribute("aria-describedby", feedbackID), "expected the message to be linked")
+				if name != "Enter in the first invalid field" { // it had the focus before
+					helpers.Ok(t, checker.Locator(field).ToHaveAttribute("data-described-on-focus", feedbackID), "expected the message to be linked before the focus moves")
+				}
+			})
+		}
+	}
+}
+
+func testSignupInvalidFieldIsInViewOnPhones(ctx context.Context, testConn *pgxpool.Pool, page playwright.Page, appPort string) func(t *testing.T) {
+	return func(t *testing.T) {
+		helpers.Setup(ctx, t, testConn, page)
+		desktop := *page.ViewportSize() // A copy, because resizing changes the original
+		t.Cleanup(func() {
+			helpers.Ok(t, page.SetViewportSize(desktop.Width, desktop.Height), "could not restore the page size")
+		})
+
+		tests := map[string]struct {
+			height int
+			filled map[string]string
+			want   string
+			// Where the top of the field is before the submit
+			top int
+		}{
+			// focus() takes a field under the top bar for visible
+			"under the top bar": {height: 844, want: "firstName", top: 10},
+			// This height is about what the soft keyboard leaves
+			"under the top bar, low page": {height: 450, want: "firstName", top: 10},
+			// focus() brings only a part of this field into view
+			"at the bottom of the page": {height: 450, filled: map[string]string{"First Name": "Buddy", "Last Name": "TheElf"}, want: "email", top: 440},
+		}
+
+		for name, tc := range tests {
+			t.Run(name, func(t *testing.T) {
+				helpers.Ok(t, page.SetViewportSize(390, tc.height), "could not resize page")
+				_, err := page.Goto(fmt.Sprintf("http://localhost:%s/signup", appPort))
+				helpers.Ok(t, err, "could not goto signup page")
+				for label, value := range tc.filled {
+					helpers.FillInField(t, helpers.FormField{Label: label, Value: value}, page)
+				}
+
+				_, err = page.Evaluate(`([id, top]) => {
+					const field = document.getElementById(id)
+					window.scrollBy({ top: field.getBoundingClientRect().top - top, behavior: 'instant' })
+					field.form.requestSubmit()
+				}`, []any{tc.want, tc.top})
+				helpers.Ok(t, err, "could not submit the form")
+
+				helpers.Ok(t, playwright.NewPlaywrightAssertions().Locator(page.Locator("#"+tc.want)).ToBeFocused(), "expected the first invalid field to be focused")
+				_, err = page.WaitForFunction(`(id) => {
+					const box = (selector) => document.querySelector(selector).getBoundingClientRect()
+					return box(`+"`label[for=${id}]`"+`).top >= box('nav.sticky-top').bottom &&
+						box(`+"`#${id}Feedback`"+`).bottom <= box('nav.fixed-bottom').top
+				}`, tc.want, playwright.PageWaitForFunctionOptions{Timeout: playwright.Float(5000)})
+				helpers.Ok(t, err, "expected the label, field and message to be between the top bar and the bottom bar")
+			})
 		}
 	}
 }

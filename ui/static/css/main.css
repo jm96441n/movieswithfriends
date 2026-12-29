@@ -370,6 +370,12 @@ a {
   border-radius: 0.5rem;
 }
 
+/* Room for the top bar and the label above, and for a message of two lines and the mobile bottom nav below, when main.js
+   scrolls to an invalid field */
+.needs-validation .form-control {
+  scroll-margin: 7rem 0 8rem;
+}
+
 /* Alerts: left accent bar instead of the default bordered box */
 .alert {
   border: 0;

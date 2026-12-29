@@ -204,11 +204,17 @@ func testLoginFailsWithFormValidations(ctx context.Context, testConn *pgxpool.Po
 		helpers.Ok(t, checker.Locator(visibleErrors).ToHaveText([]string{emailMsg, passwordMsg}), "expected a message for each empty field")
 		assertInvalid(email, "emailFeedback")
 		assertInvalid(password, "passwordFeedback")
+		helpers.Ok(t, checker.Locator(email).ToBeFocused(), "expected the first invalid field to be focused")
 		helpers.ExpectPasswordGroupCorners(t, page)
 
 		helpers.FillInField(t, helpers.FormField{Label: "Password", Value: "anotherpassword"}, page)
 		helpers.Ok(t, checker.Locator(visibleErrors).ToHaveText([]string{emailMsg}), "expected only the email to be rejected")
 		assertValid(password)
+
+		helpers.FillInField(t, helpers.FormField{Label: "Email Address", Value: "buddy@santa.com"}, page)
+		helpers.FillInField(t, helpers.FormField{Label: "Password", Value: ""}, page)
+		signIn()
+		helpers.Ok(t, checker.Locator(password).ToBeFocused(), "expected the only invalid field to be focused")
 
 		// a fresh form, so that the message can only come from this submit
 		_, err = page.Reload()

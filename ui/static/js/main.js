@@ -370,6 +370,9 @@ function addFormValidationEventListener() {
 
   // Loop over them and prevent submission
   Array.prototype.slice.call(forms).forEach(function (form) {
+    // The server may have rejected the form
+    focusFirstInvalidField(form)
+
     form.addEventListener(
       'submit',
       function (event) {
@@ -380,10 +383,21 @@ function addFormValidationEventListener() {
 
         form.classList.add('was-validated')
         linkErrorMessages(form)
+        if (event.defaultPrevented) {
+          focusFirstInvalidField(form)
+        }
       },
       false
     )
   })
+}
+
+// Screen readers read the field with its message when it gets the focus, so the message has to be linked before
+function focusFirstInvalidField(form) {
+  const field = form.querySelector('[aria-invalid="true"]')
+  field?.focus({ preventScroll: true })
+  // focus() alone may leave a part of it under the top or bottom bar. The scroll-margin in main.css leaves room for them
+  field?.scrollIntoView({ block: 'nearest' })
 }
 
 // The server's verdict is about the value it received, so it is removed when the user edits the field.
