@@ -27,6 +27,11 @@ type WatchedMoviesForWatcherResult struct {
 	PartyName string
 }
 
+// LogValue implements slog.LogValuer so that logging the result never exposes the name of the party.
+func (w WatchedMoviesForWatcherResult) LogValue() slog.Value {
+	return slog.GroupValue(slog.Int("movieID", w.IDMovie))
+}
+
 const getWatchedMoviesForWatcher = `
   SELECT
     movies.id_movie,

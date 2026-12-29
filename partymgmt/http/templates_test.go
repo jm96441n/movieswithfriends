@@ -8,6 +8,7 @@ import (
 	"time"
 
 	"github.com/jm96441n/movieswithfriends/partymgmt"
+	"github.com/jm96441n/movieswithfriends/partymgmt/store"
 	"github.com/jm96441n/movieswithfriends/web"
 )
 
@@ -15,21 +16,60 @@ func TestLogValueOmitsPersonalData(t *testing.T) {
 	t.Parallel()
 
 	base := web.BaseTemplateData{CurrentPagePath: "/page", FullName: "Jane Doe", UserEmail: "jane@example.com"}
-	invite := partymgmt.Invite{Email: "john@example.com", InviteDate: time.Date(2026, time.March, 4, 0, 0, 0, 0, time.UTC)}
+	created := time.Date(2026, time.March, 4, 0, 0, 0, 0, time.UTC)
+	invite := partymgmt.Invite{Email: "john@example.com", InviteDate: created}
 	modal := InviteModalTemplateData{PartyID: 5, Email: "jane@example.com", InvitedEmail: "john@example.com", PendingInvites: []partymgmt.Invite{invite}}
 	link := inviteLinkTemplateData{PartyID: 5, Token: "link-secret"}
-	join := joinTemplateData{Token: "link-secret", BaseTemplateData: base}
-	party := PartiesTemplateData{ModalData: modal, InviteLink: link, BaseTemplateData: base}
+	join := joinTemplateData{PartyName: "Doe Family", Token: "link-secret", BaseTemplateData: base}
+
+	jane := partymgmt.FullName{FirstName: "Jane", LastName: "Doe"}
+	movie := partymgmt.PartyMovie{ID: 11, AddedBy: jane, PartyName: "Doe Family"}
+	movies := partymgmt.MoviesByStatus{WatchedMovies: []partymgmt.PartyMovie{movie}, SelectedMovie: &movie}
+	member := partymgmt.PartyMember{ID: 12, FirstName: "Jane", LastName: "Doe"}
+	activity := partymgmt.PartyActivity{MovieID: 11, Actor: jane}
+	party := partymgmt.Party{
+		ID: 13, Name: "Doe Family", Members: []partymgmt.PartyMember{member}, MoviesByStatus: movies,
+		RecentActivity: []partymgmt.PartyActivity{activity},
+	}
+	parties := []partymgmt.Party{party}
+	partiesForMovie := partymgmt.PartiesForMovie{WithMovie: parties, WithoutMovie: parties}
+	notification := partymgmt.Notification{Message: "Jane Doe joined Doe Family", CreatedAt: created}
+	item := notificationItem{Message: "Jane Doe joined Doe Family", CreatedAt: created}
+	notifications := NotificationsListTemplateData{Notifications: []notificationItem{item}}
+	addMovie := AddMovieToPartiesModalTemplateData{MovieID: 11, AddedParties: parties, NotAddedParties: parties}
+	storedParty := store.GetPartyResult{ID: 13, Name: "Doe Family"}
+	watched := store.WatchedMoviesForWatcherResult{IDMovie: 11, PartyName: "Doe Family"}
+
+	partyData := PartiesTemplateData{Party: party, ModalData: modal, InviteLink: link, BaseTemplateData: base}
+	index := PartiesIndexTemplateData{Parties: parties, InvitedParties: parties, BaseTemplateData: base}
+	newParty := partyNewTemplateData{partyNameField: partyNameField{Name: "Doe Family"}, BaseTemplateData: base}
+	editParty := partyEditTemplateData{partyNameField: partyNameField{Name: "Doe Family"}, BaseTemplateData: base}
 
 	tests := map[string]struct {
 		byValue, byPointer any
 		want               string
 	}{
-		"invite":              {invite, &invite, "2026-03-04"},
-		"invite modal data":   {modal, &modal, "partyID=5"},
-		"invite link data":    {link, &link, "partyID=5"},
-		"join template data":  {join, &join, "/page"},
-		"party template data": {party, &party, "/page"},
+		"invite":               {invite, &invite, "2026-03-04"},
+		"invite modal data":    {modal, &modal, "partyID=5"},
+		"invite link data":     {link, &link, "partyID=5"},
+		"join template data":   {join, &join, "/page"},
+		"party template data":  {partyData, &partyData, "/page"},
+		"parties index data":   {index, &index, "/page"},
+		"new party data":       {newParty, &newParty, "/page"},
+		"edit party data":      {editParty, &editParty, "/page"},
+		"full name":            {jane, &jane, "[redacted]"},
+		"party movie":          {movie, &movie, "movieID=11"},
+		"movies by status":     {movies, &movies, "watchedMovies=1"},
+		"party member":         {member, &member, "memberID=12"},
+		"party activity":       {activity, &activity, "movieID=11"},
+		"party":                {party, &party, "partyID=13"},
+		"parties for movie":    {partiesForMovie, &partiesForMovie, "withMovie=1"},
+		"notification":         {notification, &notification, "2026-03-04"},
+		"notification item":    {item, &item, "2026-03-04"},
+		"notifications list":   {notifications, &notifications, "notifications=1"},
+		"add movie modal data": {addMovie, &addMovie, "addedParties=1"},
+		"stored party":         {storedParty, &storedParty, "partyID=13"},
+		"stored watched movie": {watched, &watched, "movieID=11"},
 	}
 
 	for name, tc := range tests {

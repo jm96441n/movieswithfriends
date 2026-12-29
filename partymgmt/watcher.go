@@ -99,6 +99,14 @@ type PartiesForMovie struct {
 	WithoutMovie []Party
 }
 
+// LogValue implements slog.LogValuer so that logging the parties never exposes their names.
+func (p PartiesForMovie) LogValue() slog.Value {
+	return slog.GroupValue(
+		slog.Int("withMovie", len(p.WithMovie)),
+		slog.Int("withoutMovie", len(p.WithoutMovie)),
+	)
+}
+
 func (w Watcher) GetPartiesToAddMovie(ctx context.Context, logger *slog.Logger, idMovie MovieID) (PartiesForMovie, error) {
 	ctx, span, _ := metrics.SpanFromContext(ctx, "Watcher.GetPartiesToAddMovie")
 	defer span.End()

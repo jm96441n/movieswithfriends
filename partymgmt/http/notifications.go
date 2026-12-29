@@ -2,6 +2,7 @@ package http
 
 import (
 	"fmt"
+	"log/slog"
 	"net/http"
 	"time"
 
@@ -15,8 +16,18 @@ type notificationItem struct {
 	CreatedAt time.Time
 }
 
+// LogValue implements slog.LogValuer so that logging the notification never exposes the names in its message.
+func (n notificationItem) LogValue() slog.Value {
+	return slog.GroupValue(slog.Time("createdAt", n.CreatedAt))
+}
+
 type NotificationsListTemplateData struct {
 	Notifications []notificationItem
+}
+
+// LogValue implements slog.LogValuer so that logging the data never exposes the names in the messages.
+func (d NotificationsListTemplateData) LogValue() slog.Value {
+	return slog.GroupValue(slog.Int("notifications", len(d.Notifications)))
 }
 
 // GetNotificationsHandler returns the notification dropdown contents and marks

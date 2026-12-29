@@ -17,6 +17,16 @@ type AddMovieToPartiesModalTemplateData struct {
 	NotAddedParties []partymgmt.Party
 }
 
+// LogValue implements slog.LogValuer so that logging the data never exposes the names of the parties.
+func (d AddMovieToPartiesModalTemplateData) LogValue() slog.Value {
+	return slog.GroupValue(
+		slog.Int("movieID", d.MovieID),
+		slog.Int("tmdbID", d.TMDBID),
+		slog.Int("addedParties", len(d.AddedParties)),
+		slog.Int("notAddedParties", len(d.NotAddedParties)),
+	)
+}
+
 type MoviesTemplateData struct {
 	Movies       []partymgmt.TMDBMovie
 	Movie        partymgmt.Movie
@@ -82,7 +92,8 @@ type PartiesTemplateData struct {
 	web.BaseTemplateData
 }
 
-// partyNameField holds the party name input of the forms that create and rename a party.
+// partyNameField holds the party name input of the forms that create and rename a party. It must not have a LogValue
+// method: in the types that embed it, that would conflict with the one of BaseTemplateData, and they would have none.
 type partyNameField struct {
 	// Name is the text in the form, which may be invalid.
 	Name string

@@ -54,10 +54,25 @@ type PartyMovie struct {
 	PartyName string
 }
 
+// LogValue implements slog.LogValuer so that logging the movie never exposes the name of the user who added it or of the
+// party.
+func (p PartyMovie) LogValue() slog.Value {
+	return slog.GroupValue(slog.Int("movieID", p.ID))
+}
+
 type MoviesByStatus struct {
 	WatchedMovies   []PartyMovie
 	UnwatchedMovies []PartyMovie
 	SelectedMovie   *PartyMovie
+}
+
+// LogValue implements slog.LogValuer so that logging the movies never exposes the names of the users who added them.
+func (m MoviesByStatus) LogValue() slog.Value {
+	return slog.GroupValue(
+		slog.Int("watchedMovies", len(m.WatchedMovies)),
+		slog.Int("unwatchedMovies", len(m.UnwatchedMovies)),
+		slog.Bool("hasSelectedMovie", m.SelectedMovie != nil),
+	)
 }
 
 type PartyMember struct {
@@ -66,6 +81,14 @@ type PartyMember struct {
 	ID        int
 	IDWatcher int
 	JoinedOn  time.Time
+}
+
+// LogValue implements slog.LogValuer so that logging the member never exposes the name.
+func (p PartyMember) LogValue() slog.Value {
+	return slog.GroupValue(
+		slog.Int("memberID", p.ID),
+		slog.Int("watcherID", p.IDWatcher),
+	)
 }
 
 // recentActivityLimit is the number of events shown on the party page.
@@ -82,6 +105,14 @@ type PartyActivity struct {
 	MovieTitle string
 }
 
+// LogValue implements slog.LogValuer so that logging the event never exposes the name of the user who caused it.
+func (p PartyActivity) LogValue() slog.Value {
+	return slog.GroupValue(
+		slog.String("kind", string(p.Kind)),
+		slog.Int("movieID", p.MovieID),
+	)
+}
+
 type Party struct {
 	ID           int
 	Name         string
@@ -95,6 +126,17 @@ type Party struct {
 	MoviesByStatus MoviesByStatus
 	RecentActivity []PartyActivity
 	db             store.PartyRepository
+}
+
+// LogValue implements slog.LogValuer so that logging the party never exposes its name or those of its members.
+func (p Party) LogValue() slog.Value {
+	return slog.GroupValue(
+		slog.Int("partyID", p.ID),
+		slog.Int("ownerID", p.IDOwner),
+		slog.Int("memberCount", p.MemberCount),
+		slog.Int("movieCount", p.MovieCount),
+		slog.Int("watchedCount", p.WatchedCount),
+	)
 }
 
 func NewPartyService(db store.PartyRepository) PartyService {

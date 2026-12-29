@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"log/slog"
 	"time"
 
 	"github.com/jackc/pgx/v5"
@@ -99,6 +100,11 @@ type GetPartyResult struct {
 	ID      int
 	Name    string
 	ShortID string
+}
+
+// LogValue implements slog.LogValuer so that logging the result never exposes the name of the party.
+func (g GetPartyResult) LogValue() slog.Value {
+	return slog.GroupValue(slog.Int("partyID", g.ID))
 }
 
 func (p PartyRepository) GetPartyByID(ctx context.Context, id int) (GetPartyResult, error) {

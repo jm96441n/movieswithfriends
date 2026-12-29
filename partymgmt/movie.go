@@ -16,6 +16,11 @@ type FullName struct {
 	LastName  string `json:"last_name"`
 }
 
+// LogValue implements slog.LogValuer so that logging the name never exposes it.
+func (FullName) LogValue() slog.Value {
+	return slog.StringValue("[redacted]")
+}
+
 type Movie struct {
 	ID          int
 	Title       string

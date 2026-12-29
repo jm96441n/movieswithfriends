@@ -2,6 +2,7 @@ package partymgmt
 
 import (
 	"context"
+	"log/slog"
 	"time"
 
 	"github.com/jm96441n/movieswithfriends/partymgmt/store"
@@ -18,6 +19,11 @@ func NewNotificationsService(db store.NotificationsRepository) NotificationsServ
 type Notification struct {
 	Message   string
 	CreatedAt time.Time
+}
+
+// LogValue implements slog.LogValuer so that logging the notification never exposes the names in its message.
+func (n Notification) LogValue() slog.Value {
+	return slog.GroupValue(slog.Time("createdAt", n.CreatedAt))
 }
 
 func (n NotificationsService) CreateNotification(ctx context.Context, idProfile int, message string) error {
