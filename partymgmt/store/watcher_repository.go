@@ -90,13 +90,12 @@ const getWatchedMoviesCountForWatcher = `
   WHERE party_members.id_member = $1 AND party_movies.watch_status = 'watched'
 `
 
-func (p *WatcherRepository) GetWatchedMoviesCountForMember(ctx context.Context, logger *slog.Logger, idMember int) (int, error) {
+func (p *WatcherRepository) GetWatchedMoviesCountForMember(ctx context.Context, idMember int) (int, error) {
 	ctx, span, _ := metrics.SpanFromContext(ctx, "WatcherRepository.GetWatchedMoviesCountForMember")
 	defer span.End()
 	var count int
 	err := p.db.QueryRow(ctx, getWatchedMoviesCountForWatcher, idMember).Scan(&count)
 	if err != nil {
-		logger.DebugContext(ctx, "failed to get watched movies count", slog.Any("error", err))
 		return 0, err
 	}
 
@@ -240,7 +239,7 @@ const getPartiesWithMovieQuery = `
   order by lower(parties.name), parties.id_party;
 `
 
-func (p *WatcherRepository) GetWatcherPartiesWithMovie(ctx context.Context, logger *slog.Logger, idMember int, idMovie int, assignFn func(int, string)) error {
+func (p *WatcherRepository) GetWatcherPartiesWithMovie(ctx context.Context, idMember int, idMovie int, assignFn func(int, string)) error {
 	ctx, span, _ := metrics.SpanFromContext(ctx, "WatcherRepository.GetWatcherPartiesWithMovie")
 	defer span.End()
 
@@ -278,7 +277,7 @@ const getPartiesWithoutMovieQuery = `
   ORDER BY lower(parties.name), parties.id_party;
 `
 
-func (p *WatcherRepository) GetWatcherPartiesWithoutMovie(ctx context.Context, logger *slog.Logger, idMember int, idMovie int, assignFn func(int, string, int)) error {
+func (p *WatcherRepository) GetWatcherPartiesWithoutMovie(ctx context.Context, idMember int, idMovie int, assignFn func(int, string, int)) error {
 	ctx, span, _ := metrics.SpanFromContext(ctx, "WatcherRepository.GetWatcherPartiesWithoutMovie")
 	defer span.End()
 	rows, err := p.db.Query(ctx, getPartiesWithoutMovieQuery, idMovie, idMember)
@@ -315,10 +314,9 @@ const getPartiesWithMovieQueryByTMDBID = `
   order by lower(parties.name), parties.id_party;
 `
 
-func (p *WatcherRepository) GetWatcherPartiesWithMovieByTMDBID(ctx context.Context, logger *slog.Logger, idMember int, tmdbID int, assignFn func(int, string)) error {
+func (p *WatcherRepository) GetWatcherPartiesWithMovieByTMDBID(ctx context.Context, idMember int, tmdbID int, assignFn func(int, string)) error {
 	ctx, span, _ := metrics.SpanFromContext(ctx, "WatcherRepository.GetWatcherPartiesWithMovieByTMDBID")
 	defer span.End()
-	logger.InfoContext(ctx, "args", slog.Any("tmdbID", tmdbID), slog.Any("idMember", idMember))
 	rows, err := p.db.Query(ctx, getPartiesWithMovieQueryByTMDBID, tmdbID, idMember)
 	if err != nil {
 		return err
@@ -360,7 +358,7 @@ const getPartiesWithoutMovieQueryByTMDBID = `
   ORDER BY lower(parties.name), parties.id_party;
 `
 
-func (p *WatcherRepository) GetWatcherPartiesWithoutMovieByTMDBID(ctx context.Context, logger *slog.Logger, idMember int, tmdbID int, assignFn func(int, string, int)) error {
+func (p *WatcherRepository) GetWatcherPartiesWithoutMovieByTMDBID(ctx context.Context, idMember int, tmdbID int, assignFn func(int, string, int)) error {
 	ctx, span, _ := metrics.SpanFromContext(ctx, "WatcherRepository.GetWatcherPartiesWithoutMovieByTMDBID")
 	defer span.End()
 	rows, err := p.db.Query(ctx, getPartiesWithoutMovieQueryByTMDBID, tmdbID, idMember)

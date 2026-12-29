@@ -103,7 +103,7 @@ func (h *Handlers) GetAddMovieToPartyModal(w http.ResponseWriter, r *http.Reques
 		return
 	}
 
-	parties, err := watcher.GetPartiesToAddMovie(ctx, logger, mgmtID)
+	parties, err := watcher.GetPartiesToAddMovie(ctx, mgmtID)
 	if err != nil {
 		h.renderer.ServerError(w, r, fmt.Errorf("failed to get parties of watcher %d to add movie: %w", watcher.ID, err))
 		return

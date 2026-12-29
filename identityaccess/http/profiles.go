@@ -175,7 +175,7 @@ func (h *Handlers) GetPaginatedWatchHistoryHandler(w http.ResponseWriter, r *htt
 		return
 	}
 
-	movieData, err := h.profileAggregatorService.GetWatchPaginatedHistory(ctx, logger, profileID, pageNum)
+	movieData, err := h.profileAggregatorService.GetWatchPaginatedHistory(ctx, profileID, pageNum)
 	if err != nil {
 		h.renderer.ServerError(w, r, err)
 		return

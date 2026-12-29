@@ -97,7 +97,7 @@ func (p *ProfileAggregatorService) GetProfilePageData(ctx context.Context, logge
 	}()
 
 	go func() {
-		movieData, err := p.GetWatchPaginatedHistory(ctx, logger, profileID, 1)
+		movieData, err := p.GetWatchPaginatedHistory(ctx, profileID, 1)
 		watchHistoryResultCh <- watchHistoryResult{movieData: movieData, err: err}
 	}()
 
@@ -191,7 +191,7 @@ const watchHistoryPageSize = 5
 
 // GetWatchPaginatedHistory returns a page of the watch history. Pages start at 1. If pageNum is past the last page, it
 // returns the last page, and CurPage says which one that is.
-func (p *ProfileAggregatorService) GetWatchPaginatedHistory(ctx context.Context, logger *slog.Logger, profileID, pageNum int) (MovieData, error) {
+func (p *ProfileAggregatorService) GetWatchPaginatedHistory(ctx context.Context, profileID, pageNum int) (MovieData, error) {
 	ctx, span, _ := metrics.SpanFromContext(ctx, "profileAggregatorService.GetWatchPaginatedHistory")
 	defer span.End()
 
@@ -200,7 +200,7 @@ func (p *ProfileAggregatorService) GetWatchPaginatedHistory(ctx context.Context,
 		return MovieData{}, err
 	}
 
-	numMovies, err := watcher.CountWatchedMovies(ctx, logger)
+	numMovies, err := watcher.CountWatchedMovies(ctx)
 	if err != nil {
 		return MovieData{}, err
 	}

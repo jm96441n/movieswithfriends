@@ -4,7 +4,6 @@ import (
 	"context"
 	"errors"
 	"fmt"
-	"log/slog"
 	"slices"
 	"testing"
 	"time"
@@ -102,7 +101,7 @@ func TestGetWatchedMoviesForWatcher_Pages(t *testing.T) {
 	}
 	testhelpers.Equals(t, want, got)
 
-	count, err := repo.GetWatchedMoviesCountForMember(ctx, slog.Default(), idMember)
+	count, err := repo.GetWatchedMoviesCountForMember(ctx, idMember)
 	testhelpers.Ok(t, err, "failed to count watched movies")
 	testhelpers.Equals(t, len(got), count)
 }
@@ -150,7 +149,7 @@ func TestGetWatcherPartiesWithoutMovie(t *testing.T) {
 	byTMDBID := func(t *testing.T, tmdbID int) map[string]int {
 		t.Helper()
 		got := map[string]int{}
-		err := watcherRepo.GetWatcherPartiesWithoutMovieByTMDBID(ctx, slog.Default(), idWatcher, tmdbID, func(_ int, name string, movieCount int) {
+		err := watcherRepo.GetWatcherPartiesWithoutMovieByTMDBID(ctx, idWatcher, tmdbID, func(_ int, name string, movieCount int) {
 			got[name] = movieCount
 		})
 		testhelpers.Ok(t, err, "failed to get parties by TMDB ID")
@@ -164,7 +163,7 @@ func TestGetWatcherPartiesWithoutMovie(t *testing.T) {
 
 	t.Run("by movie ID", func(t *testing.T) {
 		got := map[string]int{}
-		err := watcherRepo.GetWatcherPartiesWithoutMovie(ctx, slog.Default(), idWatcher, idMovie, func(_ int, name string, movieCount int) {
+		err := watcherRepo.GetWatcherPartiesWithoutMovie(ctx, idWatcher, idMovie, func(_ int, name string, movieCount int) {
 			got[name] = movieCount
 		})
 		testhelpers.Ok(t, err, "failed to get parties by movie ID")
@@ -219,16 +218,16 @@ func TestPartiesToAddMovieAreOrderedByName(t *testing.T) {
 		want  []party
 	}{
 		"with the movie, by movie ID": {func() error {
-			return watcherRepo.GetWatcherPartiesWithMovie(ctx, slog.Default(), idWatcher, idMovie, add)
+			return watcherRepo.GetWatcherPartiesWithMovie(ctx, idWatcher, idMovie, add)
 		}, with},
 		"with the movie, by TMDB ID": {func() error {
-			return watcherRepo.GetWatcherPartiesWithMovieByTMDBID(ctx, slog.Default(), idWatcher, tmdbID, add)
+			return watcherRepo.GetWatcherPartiesWithMovieByTMDBID(ctx, idWatcher, tmdbID, add)
 		}, with},
 		"without the movie, by movie ID": {func() error {
-			return watcherRepo.GetWatcherPartiesWithoutMovie(ctx, slog.Default(), idWatcher, idMovie, addWithCount)
+			return watcherRepo.GetWatcherPartiesWithoutMovie(ctx, idWatcher, idMovie, addWithCount)
 		}, without},
 		"without the movie, by TMDB ID": {func() error {
-			return watcherRepo.GetWatcherPartiesWithoutMovieByTMDBID(ctx, slog.Default(), idWatcher, tmdbID, addWithCount)
+			return watcherRepo.GetWatcherPartiesWithoutMovieByTMDBID(ctx, idWatcher, tmdbID, addWithCount)
 		}, without},
 	}
 	for name, tc := range tests {
@@ -270,13 +269,13 @@ func TestQueriesReturnErrorsFromReadingRows(t *testing.T) {
 			return partyRepo.GetPartyMembers(ctx, withMovie, func(string, string, int, time.Time, int) {})
 		},
 		"GetWatcherPartiesWithMovie": func() error {
-			return watcherRepo.GetWatcherPartiesWithMovie(ctx, slog.Default(), idWatcher, idMovie, func(int, string) {})
+			return watcherRepo.GetWatcherPartiesWithMovie(ctx, idWatcher, idMovie, func(int, string) {})
 		},
 		"GetWatcherPartiesWithoutMovie": func() error {
-			return watcherRepo.GetWatcherPartiesWithoutMovie(ctx, slog.Default(), idWatcher, idMovie, func(int, string, int) {})
+			return watcherRepo.GetWatcherPartiesWithoutMovie(ctx, idWatcher, idMovie, func(int, string, int) {})
 		},
 		"GetWatcherPartiesWithoutMovieByTMDBID": func() error {
-			return watcherRepo.GetWatcherPartiesWithoutMovieByTMDBID(ctx, slog.Default(), idWatcher, tmdbID, func(int, string, int) {})
+			return watcherRepo.GetWatcherPartiesWithoutMovieByTMDBID(ctx, idWatcher, tmdbID, func(int, string, int) {})
 		},
 	}
 	for name, query := range tests {

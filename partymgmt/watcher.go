@@ -39,11 +39,11 @@ func (w Watcher) GetWatchHistory(ctx context.Context, offset int) ([]store.Watch
 }
 
 // CountWatchedMovies returns the number of movies in the whole watch history.
-func (w Watcher) CountWatchedMovies(ctx context.Context, logger *slog.Logger) (int, error) {
+func (w Watcher) CountWatchedMovies(ctx context.Context) (int, error) {
 	ctx, span, _ := metrics.SpanFromContext(ctx, "Watcher.CountWatchedMovies")
 	defer span.End()
 
-	return w.db.GetWatchedMoviesCountForMember(ctx, logger, w.ID)
+	return w.db.GetWatchedMoviesCountForMember(ctx, w.ID)
 }
 
 func (w Watcher) GetPartiesAndInvitedParties(ctx context.Context, ps PartyService) ([]Party, []Party, error) {
@@ -107,21 +107,21 @@ func (p PartiesForMovie) LogValue() slog.Value {
 	)
 }
 
-func (w Watcher) GetPartiesToAddMovie(ctx context.Context, logger *slog.Logger, idMovie MovieID) (PartiesForMovie, error) {
+func (w Watcher) GetPartiesToAddMovie(ctx context.Context, idMovie MovieID) (PartiesForMovie, error) {
 	ctx, span, _ := metrics.SpanFromContext(ctx, "Watcher.GetPartiesToAddMovie")
 	defer span.End()
 
 	switch {
 	case idMovie.TMDBID != nil:
-		return w.getPartiesForMovieByTMDBID(ctx, logger, *idMovie.TMDBID)
+		return w.getPartiesForMovieByTMDBID(ctx, *idMovie.TMDBID)
 	case idMovie.MovieID != nil:
-		return w.getPartiesForMovieByMovieID(ctx, logger, *idMovie.MovieID)
+		return w.getPartiesForMovieByMovieID(ctx, *idMovie.MovieID)
 	default:
 		return PartiesForMovie{}, errors.New("TMDBID or MovieID must be set")
 	}
 }
 
-func (w Watcher) getPartiesForMovieByTMDBID(ctx context.Context, logger *slog.Logger, tmdbID int) (PartiesForMovie, error) {
+func (w Watcher) getPartiesForMovieByTMDBID(ctx context.Context, tmdbID int) (PartiesForMovie, error) {
 	ctx, span, _ := metrics.SpanFromContext(ctx, "Watcher.getPartiesForMovieByTMDBID")
 	defer span.End()
 
@@ -129,7 +129,7 @@ func (w Watcher) getPartiesForMovieByTMDBID(ctx context.Context, logger *slog.Lo
 		WithMovie:    make([]Party, 0, 10),
 		WithoutMovie: make([]Party, 0, 10),
 	}
-	err := w.db.GetWatcherPartiesWithMovieByTMDBID(ctx, logger, w.ID, tmdbID, func(partyID int, partyName string) {
+	err := w.db.GetWatcherPartiesWithMovieByTMDBID(ctx, w.ID, tmdbID, func(partyID int, partyName string) {
 		p := Party{
 			Name: partyName,
 			ID:   partyID,
@@ -140,7 +140,7 @@ func (w Watcher) getPartiesForMovieByTMDBID(ctx context.Context, logger *slog.Lo
 		return PartiesForMovie{}, err
 	}
 
-	err = w.db.GetWatcherPartiesWithoutMovieByTMDBID(ctx, logger, w.ID, tmdbID, func(partyID int, partyName string, movieCount int) {
+	err = w.db.GetWatcherPartiesWithoutMovieByTMDBID(ctx, w.ID, tmdbID, func(partyID int, partyName string, movieCount int) {
 		p := Party{
 			Name:       partyName,
 			ID:         partyID,
@@ -155,7 +155,7 @@ func (w Watcher) getPartiesForMovieByTMDBID(ctx context.Context, logger *slog.Lo
 	return parties, nil
 }
 
-func (w Watcher) getPartiesForMovieByMovieID(ctx context.Context, logger *slog.Logger, idMovie int) (PartiesForMovie, error) {
+func (w Watcher) getPartiesForMovieByMovieID(ctx context.Context, idMovie int) (PartiesForMovie, error) {
 	ctx, span, _ := metrics.SpanFromContext(ctx, "Watcher.getPartiesForMovieByMovieID")
 	defer span.End()
 
@@ -163,7 +163,7 @@ func (w Watcher) getPartiesForMovieByMovieID(ctx context.Context, logger *slog.L
 		WithMovie:    make([]Party, 0, 10),
 		WithoutMovie: make([]Party, 0, 10),
 	}
-	err := w.db.GetWatcherPartiesWithMovie(ctx, logger, w.ID, idMovie, func(partyID int, partyName string) {
+	err := w.db.GetWatcherPartiesWithMovie(ctx, w.ID, idMovie, func(partyID int, partyName string) {
 		p := Party{
 			Name: partyName,
 			ID:   partyID,
@@ -174,7 +174,7 @@ func (w Watcher) getPartiesForMovieByMovieID(ctx context.Context, logger *slog.L
 		return PartiesForMovie{}, err
 	}
 
-	err = w.db.GetWatcherPartiesWithoutMovie(ctx, logger, w.ID, idMovie, func(partyID int, partyName string, movieCount int) {
+	err = w.db.GetWatcherPartiesWithoutMovie(ctx, w.ID, idMovie, func(partyID int, partyName string, movieCount int) {
 		p := Party{
 			Name:       partyName,
 			ID:         partyID,
