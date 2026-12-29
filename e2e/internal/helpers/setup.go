@@ -32,11 +32,17 @@ func SetupSuite(ctx context.Context, t *testing.T) (*pgxpool.Pool, playwright.Pa
 
 	pw, err := playwright.Run()
 	Ok(t, err, "could not start playwright")
+	t.Cleanup(func() {
+		Ok(t, pw.Stop(), "could not stop playwright")
+	})
 
 	browser, err := pw.Chromium.Launch(playwright.BrowserTypeLaunchOptions{
 		Headless: playwright.Bool(Headless),
 	})
 	Ok(t, err, "could not launch browser")
+	t.Cleanup(func() {
+		Ok(t, browser.Close(), "could not close browser")
+	})
 
 	port, err := appCtr.MappedPort(ctx, "4000")
 	Ok(t, err, "could not get port mapping")
