@@ -140,7 +140,6 @@ func testSearchSuccessfulSearchAndAddMovieToPartyWhenLoggedIn(ctx context.Contex
 			CurrentAccount:   currentAccount,
 		}
 		partyName, partyID := helpers.SeedPartyWithUsersAndMovies(ctx, t, testConn, partyCfg)
-		currentAccount.CurrentPartyID = partyID
 
 		helpers.LoginAs(t, page, currentAccount)
 

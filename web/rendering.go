@@ -212,16 +212,6 @@ func (rr *Renderer) templFunctions() template.FuncMap {
 			}
 			return ""
 		},
-		"hyphenate": func(s string) string {
-			s = strings.ReplaceAll(strings.ToLower(s), ":", "")
-			return strings.ReplaceAll(strings.ToLower(s), " ", "-")
-		},
-		"disableClassForTrailerButton": func(s string) string {
-			if s == "" {
-				return "disabled"
-			}
-			return ""
-		},
 		"countNoun": countNoun,
 		"join":      strings.Join,
 		"joinGenres": func(genres []partymgmt.Genre) string {
@@ -284,10 +274,6 @@ func (rr *Renderer) templFunctions() template.FuncMap {
 			return pages
 		},
 		"assetPath": rr.assetPath,
-		"movieWatched": func(id int, tmdbIDS map[int]struct{}) bool {
-			_, ok := tmdbIDS[id]
-			return ok
-		},
 		"sanitizeToID": func(input string) string {
 			// If empty string, return a default
 			if len(strings.TrimSpace(input)) == 0 {

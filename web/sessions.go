@@ -39,7 +39,6 @@ type flashes struct {
 
 var (
 	ErrFailedToGetProfileIDFromSession = errors.New("failed to get profile id from session")
-	ErrFailedToGetPartyIDFromSession   = errors.New("failed to get current party id from session")
 	ErrFailedToGetAccountIDFromSession = errors.New("failed to get accountl id from session")
 	ErrFailedToGetSessionVersion       = errors.New("failed to get session version from session")
 	ErrFailedToGetSessionID            = errors.New("failed to get session id from session")

@@ -19,7 +19,6 @@ type TestAccountInfo struct {
 	Password       string
 	FirstName      string
 	LastName       string
-	CurrentPartyID int
 }
 
 func SeedAccountWithProfile(ctx context.Context, t *testing.T, conn *pgxpool.Pool, accountInfo TestAccountInfo) TestAccountInfo {
