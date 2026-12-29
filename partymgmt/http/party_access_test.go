@@ -648,3 +648,46 @@ func TestPartyPage_LeavesOutMissingWatchDate(t *testing.T) {
 	testhelpers.Assert(t, regexp.MustCompile(`<h6 [^>]*>Other \d+</h6>`).MatchString(history), "expected the movie in the watch history")
 	testhelpers.Assert(t, !strings.Contains(history, "Watched on"), "expected no watch date")
 }
+
+func TestPartyPage_SaysWhenWatchHistoryIsCut(t *testing.T) {
+	t.Parallel()
+
+	ctx := context.Background()
+	connPool := testhelpers.SetupConnPool(ctx, t, "partymgmt_http_long_watch_history_schema")
+	app := newPartyApp(t, connPool)
+	watchedRow := regexp.MustCompile(`<h6 [^>]*>Watched \d+</h6>`)
+	note := regexp.MustCompile(`Showing the last \d+ of \d+`)
+
+	tests := map[string]struct {
+		watched  int
+		wantRows int
+		wantNote string
+	}{
+		"nothing watched":   {0, 0, ""},
+		"all of them fit":   {10, 10, ""},
+		"one is left out":   {11, 10, "Showing the last 10 of 11"},
+		"more are left out": {14, 10, "Showing the last 10 of 14"},
+	}
+
+	for name, tc := range tests {
+		t.Run(name, func(t *testing.T) {
+			f := seedPartyFixture(ctx, t, connPool)
+			for i := range tc.watched {
+				_, err := connPool.Exec(ctx, `with movie as (
+						insert into movies (title, poster_url, tmdb_id, overview, tagline) values ($1, '', $2, '', '') returning id_movie
+					)
+					insert into party_movies (id_party, id_movie, id_added_by, watch_status, watch_date)
+					select $3, id_movie, $4, 'watched', now() from movie`, fmt.Sprintf("Watched %d", i), nextTMDBID(), f.idParty, f.idMember)
+				testhelpers.Ok(t, err, "failed to insert watched movie")
+			}
+
+			rec := app.send(f.idMember, http.MethodGet, fmt.Sprintf("/parties/%d", f.idParty), nil, false)
+			testhelpers.Equals(t, http.StatusOK, rec.Code)
+			before, history, found := strings.Cut(rec.Body.String(), "Watch History</h3>")
+			testhelpers.Assert(t, found, "expected a watch history")
+			testhelpers.Equals(t, tc.wantRows, len(watchedRow.FindAllString(history, -1)))
+			testhelpers.Equals(t, tc.wantNote, note.FindString(history))
+			testhelpers.Assert(t, !note.MatchString(before), "expected the note only in the watch history")
+		})
+	}
+}

@@ -308,7 +308,15 @@
         <div class="col-lg-6">
           <div class="card border-0 shadow-sm h-100">
             <div class="card-header py-3">
-              <h3 class="h5 mb-0">Watch History</h3>
+              <div class="d-flex flex-wrap justify-content-between align-items-center column-gap-3">
+                <h3 class="h5 mb-0">Watch History</h3>
+                {{ $shown := len .WatchedMovies }}
+                {{ if and $shown (gt $party.WatchedCount $shown) }}
+                  <small class="text-muted"
+                    >Showing the last {{ $shown }} of {{ $party.WatchedCount }}</small
+                  >
+                {{ end }}
+              </div>
             </div>
             <div class="card-body p-0">
               <div class="list-group list-group-flush">

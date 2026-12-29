@@ -581,6 +581,86 @@ func TestGetMoviesForParty_Details(t *testing.T) {
 	}, got)
 }
 
+func TestGetMoviesForParty_Order(t *testing.T) {
+	t.Parallel()
+
+	ctx := context.Background()
+	schemaName := baseSchemaName + "_movies_for_party_order_schema"
+	connPool := testhelpers.SetupConnPool(ctx, t, schemaName)
+	repo := store.NewPartyRepository(connPool)
+
+	const unwatched, selected, watched = store.WatchStatusUnwatched, store.WatchStatusSelected, store.WatchStatusWatched
+	day := func(n int) *time.Time {
+		d := time.Date(2026, time.March, n, 12, 0, 0, 0, time.UTC)
+		return &d
+	}
+	type movie struct {
+		status    store.WatchStatusEnum
+		addedOn   *time.Time
+		watchedOn *time.Time
+	}
+	// Movie 0 was added first but watched last. The others were watched in the order they were added.
+	addedLongAgo := []movie{{watched, day(1), day(31)}}
+	for n := 2; n <= 12; n++ {
+		addedLongAgo = append(addedLongAgo, movie{watched, day(n), day(n)})
+	}
+
+	tests := map[string]struct {
+		movies []movie
+		// want has the indexes of the movies in the expected order.
+		want map[store.WatchStatusEnum][]int
+	}{
+		"the last watched movies, even if added long ago": {
+			movies: addedLongAgo,
+			want:   map[store.WatchStatusEnum][]int{watched: {0, 11, 10, 9, 8, 7, 6, 5, 4, 3}},
+		},
+		"equal and missing watch dates": {
+			movies: []movie{
+				{watched, day(9), nil}, {watched, day(8), day(2)}, {watched, day(7), day(2)},
+				{watched, day(6), nil}, {watched, day(5), day(3)}, {watched, day(4), day(2)},
+			},
+			want: map[store.WatchStatusEnum][]int{watched: {4, 5, 2, 1, 3, 0}},
+		},
+		"other statuses by the time they were added": {
+			// The watch dates must not matter.
+			movies: []movie{
+				{unwatched, day(3), day(1)}, {unwatched, day(5), nil}, {unwatched, day(3), nil}, {unwatched, day(4), day(9)},
+				{selected, day(1), day(9)}, {selected, day(2), nil}, {selected, day(2), day(1)},
+			},
+			want: map[store.WatchStatusEnum][]int{unwatched: {1, 3, 2, 0}, selected: {6, 5, 4}},
+		},
+	}
+
+	for name, tc := range tests {
+		t.Run(name, func(t *testing.T) {
+			testhelpers.CleanupAndResetDB(ctx, t, connPool, schemaName)
+			idProfile := seedProfile(ctx, t, connPool)
+			idParty := seedParty(ctx, t, connPool, "test-party", "abcdef")
+			indexes := map[int]int{}
+			for i, m := range tc.movies {
+				idMovie := seedPartyMovie(ctx, t, connPool, idParty, idProfile, m.status)
+				indexes[idMovie] = i
+				_, err := connPool.Exec(ctx, "update party_movies set created_at = $1, watch_date = $2 where id_movie = $3", m.addedOn, m.watchedOn, idMovie)
+				testhelpers.Ok(t, err, "failed to set dates")
+			}
+
+			got := map[store.WatchStatusEnum][]int{}
+			err := repo.GetMoviesForParty(ctx, idParty, 0, func(status store.WatchStatusEnum, movieJSON []byte) error {
+				var movies []struct {
+					ID int `json:"id_movie"`
+				}
+				err := json.Unmarshal(movieJSON, &movies)
+				for _, m := range movies {
+					got[status] = append(got[status], indexes[m.ID])
+				}
+				return err
+			})
+			testhelpers.Ok(t, err, "failed to get movies")
+			testhelpers.Equals(t, tc.want, got)
+		})
+	}
+}
+
 func TestAddMovieToParties(t *testing.T) {
 	t.Parallel()
 

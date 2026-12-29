@@ -359,6 +359,8 @@ func (p PartyRepository) IsPartyMember(ctx context.Context, idWatcher, idParty i
 	return isMember, err
 }
 
+// Each status has at most 10 movies: the watched ones that were watched last, in the order of the profile's watch history,
+// and of the others those that were added last.
 const getMoviesForPartyQuery = `
 SELECT watch_status, jsonb_agg(
   jsonb_build_object(
@@ -377,7 +379,7 @@ SELECT watch_status, jsonb_agg(
         'tagline', tagline,
         'trailer_url', trailer_url,
         'created_at', created_at
-    )
+    ) ORDER BY rn
 ) as movies
 FROM (
     SELECT *
@@ -397,7 +399,13 @@ FROM (
           party_movies.watch_status,
           party_movies.watch_date,
           party_movies.created_at,
-          ROW_NUMBER() OVER (PARTITION BY party_movies.watch_status ORDER BY party_movies.created_at DESC) as rn
+          ROW_NUMBER() OVER (
+            PARTITION BY party_movies.watch_status
+            ORDER BY
+              CASE WHEN party_movies.watch_status = 'watched' THEN party_movies.watch_date END DESC NULLS LAST,
+              CASE WHEN party_movies.watch_status <> 'watched' THEN party_movies.created_at END DESC,
+              party_movies.id DESC
+          ) as rn
         FROM movies
         INNER JOIN party_movies ON movies.id_movie = party_movies.id_movie
         JOIN profiles ON party_movies.id_added_by = profiles.id_profile
@@ -408,7 +416,7 @@ FROM (
 GROUP BY watch_status;
 `
 
-// GetMoviesForParty returns a paginated list of movies for a party grouped by watchStatus
+// GetMoviesForParty passes the first movies of each watch status to assignFn, as a JSON array in the order to show them.
 func (p PartyRepository) GetMoviesForParty(ctx context.Context, idParty, offset int, assignFn func(WatchStatusEnum, []byte) error) error {
 	ctx, span, _ := metrics.SpanFromContext(ctx, "PartyRepository.GetMoviesForParty")
 	defer span.End()
