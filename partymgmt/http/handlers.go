@@ -2,6 +2,7 @@ package http
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"log/slog"
 	"net/http"
@@ -85,14 +86,14 @@ func NewHandlers(cfg Config) *Handlers {
 
 func partyPath(idParty int) string { return fmt.Sprintf("/parties/%d", idParty) }
 
+var errInvalidID = errors.New("ID is not a positive 32-bit number")
+
 // parseID parses an ID from a request. IDs are positive and 32-bit in the database, so anything else cannot exist.
+// The error leaves out the input, because errors are logged and the input can be long.
 func parseID(rawID string) (int, error) {
 	id, err := strconv.ParseInt(rawID, 10, 32)
-	if err != nil {
-		return 0, err
-	}
-	if id < 1 {
-		return 0, fmt.Errorf("ID %d is not positive", id)
+	if err != nil || id < 1 {
+		return 0, errInvalidID
 	}
 	return int(id), nil
 }
