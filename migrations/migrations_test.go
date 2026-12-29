@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"io/fs"
+	"math"
 	"slices"
 	"strings"
 	"testing"
@@ -423,6 +424,43 @@ func TestMigrations_MergeMoviesWithSameTMDBID(t *testing.T) {
 	_, err = connPool.Exec(ctx, insertMovie, "heat 5", 949)
 	testhelpers.Ok(t, err, "failed to insert a duplicate after migrating down")
 	testhelpers.Equals(t, []string{"heat 1", "alien", "heat 5"}, queryStrings(ctx, t, connPool, movies))
+}
+
+func TestMigrations_TimeDefaultsDoNotDependOnSessionTimeZone(t *testing.T) {
+	t.Parallel()
+
+	const schema = "migrations_time_defaults"
+
+	ctx := t.Context()
+	connPool := testhelpers.SetupConnPool(ctx, t, schema)
+	conn, err := connPool.Acquire(ctx)
+	testhelpers.Ok(t, err, "failed to acquire a connection")
+	defer conn.Release()
+	_, err = conn.Exec(ctx, "SET TIME ZONE 'America/New_York'")
+	testhelpers.Ok(t, err, "failed to set the time zone")
+
+	rows, err := conn.Query(ctx, `
+		SELECT relname || '.' || attname, pg_get_expr(adbin, adrelid)
+		FROM pg_attrdef
+		JOIN pg_class ON pg_class.oid = adrelid
+		JOIN pg_attribute ON attrelid = adrelid AND attnum = adnum
+		WHERE relnamespace = to_regnamespace($1) AND atttypid = 'timestamptz'::regtype
+		ORDER BY 1`, schema)
+	testhelpers.Ok(t, err, "failed to query defaults")
+	type columnDefault struct{ Column, Expression string }
+	defaults, err := pgx.CollectRows(rows, pgx.RowToStructByPos[columnDefault])
+	testhelpers.Ok(t, err, "failed to read defaults")
+	testhelpers.Assert(t, len(defaults) > 0, "expected columns with a default time")
+
+	for _, d := range defaults {
+		// The cast is the one that Postgres applies when it stores the default in the column.
+		var offset float64
+		err = conn.QueryRow(ctx, "SELECT extract(epoch FROM ("+d.Expression+")::timestamptz - clock_timestamp())::float8").Scan(&offset)
+		testhelpers.Ok(t, err, "failed to evaluate the default of %s", d.Column)
+		if math.Abs(offset) > 60 {
+			t.Errorf("default of %s is %.0f seconds off: %s", d.Column, offset, d.Expression)
+		}
+	}
 }
 
 func queryStrings(ctx context.Context, t *testing.T, connPool *pgxpool.Pool, query string) []string {

@@ -69,7 +69,7 @@ func (n NotificationsRepository) GetUnreadCount(ctx context.Context, idProfile i
 
 const markAllNotificationsReadQuery = `
   UPDATE notifications
-  SET read_at = clock_timestamp() AT TIME ZONE 'UTC'
+  SET read_at = clock_timestamp()
   WHERE id_profile = $1 AND read_at IS NULL`
 
 func (n NotificationsRepository) MarkAllRead(ctx context.Context, idProfile int) error {

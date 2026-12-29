@@ -561,7 +561,8 @@ func (n gooseLogger) Printf(format string, v ...interface{}) {
 }
 
 // runMigrations applies the pending migrations. If they take longer than the timeout or ctx is done, the one that is
-// running is rolled back, and those before it stay applied.
+// running is rolled back, and those before it stay applied. A migration marked NO TRANSACTION keeps the statements that
+// finished instead, and runs again from its first statement at the next start.
 func runMigrations(ctx context.Context, logger *slog.Logger, host, dbname string, creds DBCreds, timeout time.Duration) (err error) {
 	db, err := sql.Open("pgx", connString(host, dbname, creds))
 	if err != nil {

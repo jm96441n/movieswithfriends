@@ -6,6 +6,8 @@ import (
 	"testing"
 	"time"
 
+	"github.com/jackc/pgx/v5/pgxpool"
+
 	"github.com/jm96441n/movieswithfriends/partymgmt/store"
 	"github.com/jm96441n/movieswithfriends/testhelpers"
 )
@@ -59,4 +61,28 @@ func TestNotificationsRepository(t *testing.T) {
 		testhelpers.Ok(t, err, "failed to get notifications")
 		testhelpers.Assert(t, len(got) == 1, "expected 1 notification, got %d", len(got))
 	})
+}
+
+func TestNotificationsRepository_MarkAllReadInAnotherTimeZone(t *testing.T) {
+	t.Parallel()
+
+	ctx := t.Context()
+	config := testhelpers.SetupConnPool(ctx, t, baseSchemaName+"_notifications_time_zone").Config()
+	config.ConnConfig.RuntimeParams["timezone"] = "America/New_York"
+	connPool, err := pgxpool.NewWithConfig(ctx, config)
+	testhelpers.Ok(t, err, "failed to create a pool in another time zone")
+	t.Cleanup(connPool.Close)
+
+	repo := store.NewNotificationsRepository(connPool)
+	idProfile := seedProfile(ctx, t, connPool)
+	err = repo.CreateNotification(ctx, idProfile, "alice accepted your invitation to movie-night")
+	testhelpers.Ok(t, err, "failed to create notification")
+	err = repo.MarkAllRead(ctx, idProfile)
+	testhelpers.Ok(t, err, "failed to mark all read")
+
+	var createdAt, readAt time.Time
+	err = connPool.QueryRow(ctx, "select created_at, read_at from notifications where id_profile = $1", idProfile).Scan(&createdAt, &readAt)
+	testhelpers.Ok(t, err, "failed to get notification")
+	testhelpers.Assert(t, time.Since(createdAt).Abs() < time.Minute, "expected created_at to be now, got %s", createdAt)
+	testhelpers.Assert(t, time.Since(readAt).Abs() < time.Minute, "expected read_at to be now, got %s", readAt)
 }
