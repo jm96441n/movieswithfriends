@@ -16,6 +16,10 @@ import (
 	semconv "go.opentelemetry.io/otel/semconv/v1.17.0"
 )
 
+// maxSpanAttributeLength caps, in characters, the attribute values of spans, because clients choose some of them, such as
+// the path. The longest useful values are SQL statements, of up to about 1700 characters.
+const maxSpanAttributeLength = 4096
+
 // newResource creates a new OTEL resource with the service name and version.
 func newResource(serviceName string, serviceVersion string) *resource.Resource {
 	hostName, _ := os.Hostname()
@@ -67,12 +71,29 @@ func newTracerProvider(ctx context.Context, res *resource.Resource, otlpEndpoint
 		return nil, fmt.Errorf("failed to create OTLP trace exporter: %w", err)
 	}
 
-	// Create Resource
-	tp := trace.NewTracerProvider(
-		trace.WithBatcher(exporter),
-		trace.WithResource(res),
-	)
+	tp := trace.NewTracerProvider(tracerProviderOptions(res, trace.WithBatcher(exporter))...)
 	otel.SetTracerProvider(tp)
 
 	return tp, nil
+}
+
+// tracerProviderOptions returns the options of the tracer provider. The exporter is an argument so that tests can use
+// another one.
+func tracerProviderOptions(res *resource.Resource, exporter trace.TracerProviderOption) []trace.TracerProviderOption {
+	return []trace.TracerProviderOption{
+		exporter,
+		trace.WithResource(res),
+		trace.WithRawSpanLimits(newSpanLimits()),
+	}
+}
+
+// newSpanLimits returns the default limits, which the OTEL_* environment variables can change, but with a cap on the length
+// of attribute values. The SDK does not apply that cap to the attributes of events and links, or to names and statuses.
+func newSpanLimits() trace.SpanLimits {
+	limits := trace.NewSpanLimits()
+	// Negative means unlimited, which is the default. A negative value from the environment is capped too.
+	if limits.AttributeValueLengthLimit < 0 {
+		limits.AttributeValueLengthLimit = maxSpanAttributeLength
+	}
+	return limits
 }
