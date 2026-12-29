@@ -246,10 +246,71 @@ func TestBrowserBack(t *testing.T) {
 
 		_, err = page.GoBack()
 		helpers.Ok(t, err, "could not go back to the first search")
-		// Not expectSearchPage: the copy that htmx saved does not have the term in the search box.
-		helpers.Ok(t, asserter.Page(page).ToHaveURL(regexp.MustCompile(`/movies\?search=matrix$`)), "expected to be back on the first search")
+		expectSearchPage(t, page, "matrix")
 		helpers.Ok(t, asserter.Locator(page.Locator("#search-results")).ToContainText("Matrix"), "expected the results of the first search")
 		expectName(t, page)
+	})
+
+	t.Run("between searches that htmx has saved", func(t *testing.T) {
+		page := newPage(t)
+		logIn(t, page)
+		// Going back uses the saved copies, so only typing sends a request
+		requests := make(chan string, 10)
+		helpers.Ok(t, page.Route("**/movies?search=*", func(route playwright.Route) {
+			_, term, _ := strings.Cut(route.Request().URL(), "search=")
+			requests <- term
+			_ = route.Fulfill(playwright.RouteFulfillOptions{ContentType: playwright.String("text/html"), Body: "Results for " + term + "."})
+		}), "could not answer the searches")
+		results := asserter.Locator(page.Locator("#search-results"))
+		box := page.GetByLabel("Search", playwright.PageGetByLabelOptions{Exact: playwright.Bool(true)})
+		expectSearch := func(term string) {
+			t.Helper()
+			expectSearchPage(t, page, term)
+			helpers.Ok(t, results.ToHaveText("Results for "+term+"."), "expected the results of the search")
+		}
+		goBack := func() {
+			t.Helper()
+			_, err := page.GoBack()
+			helpers.Ok(t, err, "could not go back")
+		}
+		goForward := func() {
+			t.Helper()
+			_, err := page.GoForward()
+			helpers.Ok(t, err, "could not go forward")
+		}
+
+		_, err := page.Goto(baseURL + "/movies")
+		helpers.Ok(t, err, "could not go to the search page")
+		search(t, page, "matrix")
+		search(t, page, "heat")
+		// The user has started to type the next search, which htmx has not sent
+		_, err = box.Evaluate(`(input) => { input.value = 'unsent' }`, nil)
+		helpers.Ok(t, err, "could not edit the search")
+
+		goBack()
+		expectSearch("matrix")
+		goBack()
+		helpers.Ok(t, asserter.Page(page).ToHaveURL(baseURL+"/movies"), "expected the page without a search")
+		helpers.Ok(t, asserter.Locator(box).ToHaveValue(""), "expected an empty search box")
+		helpers.Ok(t, results.Not().ToContainText("Results for"), "expected no results")
+		goForward()
+		expectSearch("matrix")
+		goForward()
+		expectSearch("heat")
+		goBack()
+		expectSearch("matrix")
+		// Longer than the delay of the search box
+		page.WaitForTimeout(1000)
+		helpers.Equals(t, 2, len(requests))
+
+		// htmx only searches when the text differs from the last one that it knows
+		search(t, page, "heat")
+		expectSearch("heat")
+		goBack()
+		expectSearch("matrix")
+		search(t, page, "")
+		expectSearch("")
+		helpers.Equals(t, 4, len(requests))
 	})
 
 	// The copies that htmx saves can have open menus and dialogs, but Bootstrap does not know the restored elements.

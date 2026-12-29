@@ -1,6 +1,7 @@
 document.addEventListener('DOMContentLoaded', () => {
   addForgetPagesListener()
   addCloseRestoredOverlaysListener()
+  addSearchTextToSavedPagesListener()
   reopenRejectedFormOnBack()
   addFormValidationEventListener()
   addEditedFieldListener()
@@ -66,6 +67,19 @@ function addCloseRestoredOverlaysListener() {
       element.style.removeProperty('padding-right')
       element.style.removeProperty('margin-right')
     }
+  })
+}
+
+// htmx saves the HTML of the page, which does not have the text that the user has typed. The URL has the search of the
+// results, while the user may already be typing the next one. Setting the text only when htmx restores the page would be
+// too late: htmx has then noted an empty box, and would not search when the user clears it
+function addSearchTextToSavedPagesListener() {
+  document.body.addEventListener('htmx:beforeHistorySave', function (evt) {
+    const { searchParams } = new URL(evt.detail.path, location.origin)
+    // The attribute does not change what a user who is still on the page sees in the box
+    document
+      .querySelector('input[name="search"]')
+      ?.setAttribute('value', searchParams.get('search') ?? '')
   })
 }
 
