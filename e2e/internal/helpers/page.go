@@ -157,3 +157,34 @@ func InfoFlashMessageShouldBe(t *testing.T, page playwright.Page, pageAssertions
 
 	Ok(t, pageAssertions.Locator(locator).ToHaveText(message), "expected info flash message to be %q", message)
 }
+
+// ExpectFieldInView checks that the top and bottom bars of a phone do not cover the field, its label or its message.
+func ExpectFieldInView(t *testing.T, page playwright.Page, id string) {
+	t.Helper()
+
+	_, err := page.WaitForFunction(`(id) => {
+		const box = (selector) => document.querySelector(selector).getBoundingClientRect()
+		return box(`+"`label[for=${id}]`"+`).top >= box('nav.sticky-top').bottom &&
+			box(`+"`#${id}Feedback`"+`).bottom <= box('nav.fixed-bottom').top
+	}`, id, playwright.PageWaitForFunctionOptions{Timeout: playwright.Float(5000)})
+	Ok(t, err, "expected the label, field and message of %s to be between the top bar and the bottom bar", id)
+}
+
+// ExpectNoFocus checks that loading the page has not moved the focus.
+func ExpectNoFocus(t *testing.T, page playwright.Page) {
+	t.Helper()
+
+	Ok(t, page.WaitForLoadState(playwright.PageWaitForLoadStateOptions{State: playwright.LoadStateDomcontentloaded}), "page did not load")
+	Ok(t, playwright.NewPlaywrightAssertions().Locator(page.Locator("body")).ToBeFocused(), "expected the focus at the start of the page")
+}
+
+// UsePhoneSize gives the page the width of a phone and the given height until the test ends.
+func UsePhoneSize(t *testing.T, page playwright.Page, height int) {
+	t.Helper()
+
+	desktop := *page.ViewportSize() // A copy, because resizing changes the original
+	t.Cleanup(func() {
+		Ok(t, page.SetViewportSize(desktop.Width, desktop.Height), "could not restore the page size")
+	})
+	Ok(t, page.SetViewportSize(390, height), "could not resize page")
+}

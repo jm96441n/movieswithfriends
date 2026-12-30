@@ -228,6 +228,25 @@ func TestBrowserBack(t *testing.T) {
 		}
 	})
 
+	// The browser shows its stored copy of the page, which still has the message.
+	t.Run("to a failed login", func(t *testing.T) {
+		page := newPage(t)
+		_, err := page.Goto(baseURL + "/login")
+		helpers.Ok(t, err, "could not go to the login page")
+		helpers.FillInField(t, helpers.FormField{Label: "Email Address", Value: "nobody@santa.com"}, page)
+		helpers.FillInField(t, helpers.FormField{Label: "Password", Value: "WRONG"}, page)
+		helpers.Ok(t, page.Locator("button:has-text('Sign In')").Click(), "could not click Sign In button")
+		message := page.Locator(".alert-danger")
+		helpers.Ok(t, asserter.Locator(message).ToBeFocused(), "expected the message to be focused")
+
+		_, err = page.Goto(baseURL + "/signup")
+		helpers.Ok(t, err, "could not leave the login page")
+		_, err = page.GoBack(backOptions)
+		helpers.Ok(t, err, "could not go back")
+		helpers.Ok(t, asserter.Locator(message).ToBeVisible(), "expected the old message")
+		helpers.ExpectNoFocus(t, page)
+	})
+
 	t.Run("to a search while logged in", func(t *testing.T) {
 		page := newPage(t)
 		logIn(t, page)

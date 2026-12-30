@@ -105,7 +105,7 @@ func TestLoginHandler_LimitsFailuresPerClient(t *testing.T) {
 		t.Helper()
 		for _, email := range failing {
 			for range identityaccess.MaxFailedLogins {
-				assertLoginRedirect(t, logIn(handlers, email, "1WrongPassword", clientIPs...), web.FlashErrorKey, incorrect)
+				assertLoginRedirect(t, logIn(handlers, email, "1WrongPassword", clientIPs...), web.FlashFocusedErrorKey, incorrect)
 			}
 		}
 	}
@@ -120,7 +120,7 @@ func TestLoginHandler_LimitsFailuresPerClient(t *testing.T) {
 
 		for _, email := range []string{known, "new-unknown@example.com"} {
 			buf.Reset()
-			assertLoginRedirect(t, logIn(handlers, email, profileEditPassword, client), web.FlashErrorKey, "Too many failed logins from your network. Try again in 15 minutes.")
+			assertLoginRedirect(t, logIn(handlers, email, profileEditPassword, client), web.FlashFocusedErrorKey, "Too many failed logins from your network. Try again in 15 minutes.")
 			records := recordsAboveDebug(buf.String())
 			testhelpers.Assert(t, len(records) == 1, "expected one record above debug level, got %s", buf.String())
 			testhelpers.Assert(t, strings.Contains(records[0], `"level":"WARN","msg":"login refused: too many failed logins from the client network"`), "expected a warning, got %s", records[0])

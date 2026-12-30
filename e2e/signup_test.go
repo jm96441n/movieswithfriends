@@ -167,6 +167,13 @@ func testSignupFailsIfEmailIsInUse(ctx context.Context, testConn *pgxpool.Pool, 
 		}`)
 		helpers.Ok(t, err, "could not wait for the page to stop scrolling")
 		helpers.Ok(t, flashChecker.ToBeInViewport(), "expected the flash message to stay in view")
+
+		// Sends the form again, so the error is still there
+		_, err = page.Reload()
+		helpers.Ok(t, err, "could not reload the page")
+		helpers.Ok(t, locatorChecker.Locator(email).ToHaveAttribute("aria-invalid", "true"), "expected the email to be invalid after a reload")
+		helpers.ExpectNoFocus(t, page)
+
 		helpers.FillInField(t, helpers.FormField{Label: "Email", Value: "buddy4@santa.com"}, page)
 		helpers.Ok(t, locatorChecker.Locator(visibleErrors).ToHaveCount(0), "expected the message to be removed")
 		helpers.Ok(t, locatorChecker.Locator(email).ToHaveAttribute("aria-invalid", "false"), "expected the email to be valid")
@@ -316,10 +323,6 @@ func testSignupFocusesFirstInvalidField(ctx context.Context, testConn *pgxpool.P
 func testSignupInvalidFieldIsInViewOnPhones(ctx context.Context, testConn *pgxpool.Pool, page playwright.Page, appPort string) func(t *testing.T) {
 	return func(t *testing.T) {
 		helpers.Setup(ctx, t, testConn, page)
-		desktop := *page.ViewportSize() // A copy, because resizing changes the original
-		t.Cleanup(func() {
-			helpers.Ok(t, page.SetViewportSize(desktop.Width, desktop.Height), "could not restore the page size")
-		})
 
 		tests := map[string]struct {
 			height int
@@ -338,7 +341,7 @@ func testSignupInvalidFieldIsInViewOnPhones(ctx context.Context, testConn *pgxpo
 
 		for name, tc := range tests {
 			t.Run(name, func(t *testing.T) {
-				helpers.Ok(t, page.SetViewportSize(390, tc.height), "could not resize page")
+				helpers.UsePhoneSize(t, page, tc.height)
 				_, err := page.Goto(fmt.Sprintf("http://localhost:%s/signup", appPort))
 				helpers.Ok(t, err, "could not goto signup page")
 				for label, value := range tc.filled {
@@ -353,12 +356,7 @@ func testSignupInvalidFieldIsInViewOnPhones(ctx context.Context, testConn *pgxpo
 				helpers.Ok(t, err, "could not submit the form")
 
 				helpers.Ok(t, playwright.NewPlaywrightAssertions().Locator(page.Locator("#"+tc.want)).ToBeFocused(), "expected the first invalid field to be focused")
-				_, err = page.WaitForFunction(`(id) => {
-					const box = (selector) => document.querySelector(selector).getBoundingClientRect()
-					return box(`+"`label[for=${id}]`"+`).top >= box('nav.sticky-top').bottom &&
-						box(`+"`#${id}Feedback`"+`).bottom <= box('nav.fixed-bottom').top
-				}`, tc.want, playwright.PageWaitForFunctionOptions{Timeout: playwright.Float(5000)})
-				helpers.Ok(t, err, "expected the label, field and message to be between the top bar and the bottom bar")
+				helpers.ExpectFieldInView(t, page, tc.want)
 			})
 		}
 	}

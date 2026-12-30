@@ -32,10 +32,12 @@ func TestFlashMessager_RepeatedMessages(t *testing.T) {
 		}
 	}
 	flashMessager.SetInfoFlashMessage(httptest.NewRecorder(), req, "first")
+	flashMessager.SetFocusedErrorFlashMessage(httptest.NewRecorder(), req, "first")
 
 	data := web.NewBaseTemplateDataFactory(web.NewSessionAccessor(cookieStore, logger))(req, httptest.NewRecorder(), "/")
 	testhelpers.Equals(t, []any{"first", "second"}, data.ErrorFlashes)
 	testhelpers.Equals(t, []any{"first"}, data.InfoFlashes)
+	testhelpers.Equals(t, []any{"first"}, data.FocusedErrorFlashes)
 }
 
 func TestBaseTemplateData_FlashesOnlyForFullPages(t *testing.T) {

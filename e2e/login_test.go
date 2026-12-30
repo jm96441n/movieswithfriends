@@ -27,6 +27,7 @@ func TestLogin(t *testing.T) {
 		"testLoginIsSuccessful":                           testLoginIsSuccessful(ctx, connPool, page, port),
 		"testLoginFailsWhenUsernameOrPasswordIsIncorrect": testLoginFailsWhenUsernameOrPasswordIsIncorrect(ctx, connPool, page, port),
 		"testLoginIsRefusedAfterTooManyFailures":          testLoginIsRefusedAfterTooManyFailures(ctx, connPool, page, port),
+		"testFailedLoginFocusesMessage":                   testFailedLoginFocusesMessage(ctx, connPool, page, port),
 		"testLoginFailsWithFormValidations":               testLoginFailsWithFormValidations(ctx, connPool, page, port),
 		"testLogoutShowsMessageAndEndsSession":            testLogoutShowsMessageAndEndsSession(ctx, connPool, page, port),
 		"testLogoutEndsCopiesOfTheSession":                testLogoutEndsCopiesOfTheSession(ctx, connPool, page, port),
@@ -167,6 +168,56 @@ func testLoginFailsWhenUsernameOrPasswordIsIncorrect(ctx context.Context, testCo
 	}
 }
 
+func testFailedLoginFocusesMessage(ctx context.Context, testConn *pgxpool.Pool, page playwright.Page, appPort string) func(*testing.T) {
+	return func(t *testing.T) {
+		helpers.Setup(ctx, t, testConn, page)
+		helpers.UsePhoneSize(t, page, 844)
+		checker := playwright.NewPlaywrightAssertions()
+		alert := page.Locator(".alert-danger")
+		open := func(path string) {
+			t.Helper()
+			_, err := page.Goto(fmt.Sprintf("http://localhost:%s%s", appPort, path))
+			helpers.Ok(t, err, "could not goto %s", path)
+		}
+		failToLogIn := func() {
+			t.Helper()
+			helpers.FillInField(t, helpers.FormField{Label: "Email Address", Value: "nobody@santa.com"}, page)
+			helpers.FillInField(t, helpers.FormField{Label: "Password", Value: "WRONG"}, page)
+			helpers.Ok(t, page.Locator("button:has-text('Sign In')").Click(), "could not click Sign In button")
+			helpers.Ok(t, checker.Locator(alert).ToContainText("Email/Password combination is incorrect"), "expected the login to fail")
+		}
+		expectFocused := func() {
+			t.Helper()
+			helpers.Ok(t, checker.Locator(alert).ToBeFocused(), "expected the message to be focused")
+			helpers.Ok(t, checker.Locator(alert).ToHaveAttribute("tabindex", "-1"), "expected the message not to be in the tab order")
+			helpers.Ok(t, checker.Locator(alert).ToBeInViewport(playwright.LocatorAssertionsToBeInViewportOptions{Ratio: playwright.Float(1)}), "expected the message to be in view")
+		}
+
+		open("/login")
+		helpers.ExpectNoFocus(t, page)
+		failToLogIn()
+		expectFocused()
+
+		_, err := page.Reload()
+		helpers.Ok(t, err, "could not reload the page")
+		helpers.Ok(t, checker.Locator(alert).ToHaveCount(0), "expected the message to be gone")
+		helpers.ExpectNoFocus(t, page)
+
+		failToLogIn()
+		expectFocused()
+		helpers.Ok(t, page.Keyboard().Press("Tab"), "could not press Tab")
+		helpers.Ok(t, checker.Locator(alert.GetByRole("button")).ToBeFocused(), "expected the Close button to come next")
+		helpers.Ok(t, page.Keyboard().Press("Enter"), "could not close the message")
+		helpers.Ok(t, checker.Locator(alert).ToHaveCount(0), "expected the message to be gone")
+		helpers.Ok(t, checker.Locator(page.Locator("main")).ToBeFocused(), "expected the focus on the page")
+
+		// Other errors on the login page are not about the form
+		open("/profile")
+		helpers.Ok(t, checker.Locator(alert).ToContainText("Please log in first."), "expected to be asked to log in")
+		helpers.ExpectNoFocus(t, page)
+	}
+}
+
 func testLoginIsRefusedAfterTooManyFailures(ctx context.Context, testConn *pgxpool.Pool, page playwright.Page, appPort string) func(*testing.T) {
 	return func(t *testing.T) {
 		helpers.Setup(ctx, t, testConn, page)
@@ -192,6 +243,7 @@ func testLoginIsRefusedAfterTooManyFailures(ctx context.Context, testConn *pgxpo
 
 		signIn("anotherpassword")
 		helpers.Ok(t, alert.ToContainText(regexp.MustCompile(`Too many failed attempts for this email\. Try again in \d+ minutes\.`)), "expected the login to be refused")
+		helpers.Ok(t, alert.ToBeFocused(), "expected the message to be focused")
 		helpers.Ok(t, playwright.NewPlaywrightAssertions().Page(page).ToHaveURL(loginURL), "expected to stay on the login page")
 	}
 }

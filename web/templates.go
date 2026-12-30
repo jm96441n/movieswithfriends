@@ -7,9 +7,11 @@ import (
 )
 
 const (
-	FlashErrorKey   = "error"
-	FlashInfoKey    = "info"
-	FlashWarningKey = "warn"
+	FlashErrorKey = "error"
+	// FlashFocusedErrorKey is for errors that get the focus when the page loads.
+	FlashFocusedErrorKey = "focused_error"
+	FlashInfoKey         = "info"
+	FlashWarningKey      = "warn"
 )
 
 type contextKey string
@@ -21,13 +23,14 @@ const (
 )
 
 type BaseTemplateData struct {
-	CurrentPagePath string
-	ErrorFlashes    []interface{}
-	InfoFlashes     []interface{}
-	WarningFlashes  []interface{}
-	IsAuthenticated bool
-	FullName        string
-	UserEmail       string
+	CurrentPagePath     string
+	FocusedErrorFlashes []interface{}
+	ErrorFlashes        []interface{}
+	InfoFlashes         []interface{}
+	WarningFlashes      []interface{}
+	IsAuthenticated     bool
+	FullName            string
+	UserEmail           string
 }
 
 // LogValue implements slog.LogValuer so that logging the data of a page never exposes the name or email of the user. Types
@@ -63,13 +66,14 @@ func NewBaseTemplateDataFactory(sessionStore *SessionAccessor) func(*http.Reques
 		}
 
 		return BaseTemplateData{
-			ErrorFlashes:    pending.errorFlashes,
-			InfoFlashes:     pending.infoFlashes,
-			WarningFlashes:  pending.warningFlashes,
-			CurrentPagePath: path,
-			IsAuthenticated: authed,
-			FullName:        fullName,
-			UserEmail:       email,
+			FocusedErrorFlashes: pending.focusedErrorFlashes,
+			ErrorFlashes:        pending.errorFlashes,
+			InfoFlashes:         pending.infoFlashes,
+			WarningFlashes:      pending.warningFlashes,
+			CurrentPagePath:     path,
+			IsAuthenticated:     authed,
+			FullName:            fullName,
+			UserEmail:           email,
 		}
 	}
 }

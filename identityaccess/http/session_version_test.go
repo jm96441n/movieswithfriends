@@ -481,7 +481,7 @@ func TestLoginHandler_ReplacesSession(t *testing.T) {
 
 			rec := env.submitLogin(followUpRequest(http.MethodPost, "/login", session), "failedlogin@example.com", "1WrongPassword")
 
-			assertLoginRedirect(t, rec, web.FlashErrorKey, "Email/Password combination is incorrect")
+			assertLoginRedirect(t, rec, web.FlashFocusedErrorKey, "Email/Password combination is incorrect")
 			env.assertLoggedIn(t, session)
 			env.assertLoggedIn(t, rec)
 		},

@@ -17,7 +17,7 @@ Each domain defines the data of its full pages in its own `http/templates.go`. T
 
 ## Flash messages
 
-`h.flashMessager.SetInfoFlashMessage(w, r, msg)` and `SetErrorFlashMessage(w, r, msg)` store a message in the session cookie, so call them before writing the response. The message is shown on the next full page whose `BaseTemplateData` is created, which can be in the same request. htmx requests that update part of a page leave messages for the next full page.
+`h.flashMessager.SetInfoFlashMessage(w, r, msg)` and `SetErrorFlashMessage(w, r, msg)` store a message in the session cookie, so call them before writing the response. `SetFocusedErrorFlashMessage` does the same for an error that should get the focus, such as a failed login, which marks no field. The message is shown on the next full page whose `BaseTemplateData` is created, which can be in the same request. htmx requests that update part of a page leave messages for the next full page.
 
 ## htmx requests
 

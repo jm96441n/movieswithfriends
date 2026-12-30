@@ -19,13 +19,14 @@ func TestProfile(t *testing.T) {
 	connPool, page, port := helpers.SetupSuite(ctx, t)
 
 	tests := map[string]func(*testing.T){
-		"testCanViewProfile":                  testCanViewProfile(ctx, connPool, page, port),
-		"testWatchHistoryFitsLongWords":       testWatchHistoryFitsLongWords(ctx, connPool, page, port),
-		"testAnswerInvitationsOnProfile":      testAnswerInvitationsOnProfile(ctx, connPool, page, port),
-		"testEmailChangeShowsInvitations":     testEmailChangeShowsInvitations(ctx, connPool, page, port),
-		"testCanEditProfile":                  testCanEditProfile(ctx, connPool, page, port),
-		"testProfileEditErrors":               testProfileEditErrors(ctx, connPool, page, port),
-		"testPasswordChangeEndsOtherSessions": testPasswordChangeEndsOtherSessions(ctx, connPool, page, port),
+		"testCanViewProfile":                          testCanViewProfile(ctx, connPool, page, port),
+		"testWatchHistoryFitsLongWords":               testWatchHistoryFitsLongWords(ctx, connPool, page, port),
+		"testAnswerInvitationsOnProfile":              testAnswerInvitationsOnProfile(ctx, connPool, page, port),
+		"testEmailChangeShowsInvitations":             testEmailChangeShowsInvitations(ctx, connPool, page, port),
+		"testCanEditProfile":                          testCanEditProfile(ctx, connPool, page, port),
+		"testProfileEditErrors":                       testProfileEditErrors(ctx, connPool, page, port),
+		"testRejectedProfileFocusesFirstInvalidField": testRejectedProfileFocusesFirstInvalidField(ctx, connPool, page, port),
+		"testPasswordChangeEndsOtherSessions":         testPasswordChangeEndsOtherSessions(ctx, connPool, page, port),
 	}
 
 	for name, testFn := range tests {
@@ -533,6 +534,7 @@ func testProfileEditErrors(ctx context.Context, testConn *pgxpool.Pool, page pla
 
 			helpers.Ok(t, pageAssertions.Locator(page.Locator(".invalid-feedback:visible")).ToHaveText(step.message), "expected only the message %q", step.message)
 			helpers.Ok(t, pageAssertions.Locator(page.Locator(".is-invalid")).ToHaveId(step.invalidField), "expected only %s to be marked", step.invalidField)
+			helpers.Ok(t, pageAssertions.Locator(page.Locator("#"+step.invalidField)).ToBeFocused(), "expected %s to be focused", step.invalidField)
 			helpers.Ok(t, pageAssertions.Locator(page.Locator("input[type=password].is-valid")).ToHaveCount(0), "expected no cleared password to be marked valid")
 			helpers.Ok(t, pageAssertions.Locator(page.Locator("#firstName")).ToHaveValue("Bud"), "expected the other edits to be kept")
 			wantHints := 0
@@ -555,6 +557,60 @@ func testProfileEditErrors(ctx context.Context, testConn *pgxpool.Pool, page pla
 		helpers.Ok(t, pageAssertions.Locator(page.Locator(".invalid-feedback:visible")).ToHaveCount(0), "expected the message to be removed")
 		helpers.Ok(t, pageAssertions.Locator(email).ToHaveAttribute("aria-invalid", "false"), "expected the email not to be marked before saving")
 		helpers.Ok(t, pageAssertions.Locator(page.Locator("#email[aria-describedby]")).ToHaveCount(0), "expected the message to be unlinked")
+	}
+}
+
+func testRejectedProfileFocusesFirstInvalidField(ctx context.Context, testConn *pgxpool.Pool, page playwright.Page, appPort string) func(t *testing.T) {
+	return func(t *testing.T) {
+		helpers.Setup(ctx, t, testConn, page)
+		helpers.LoginAs(t, page, helpers.SeedAccountWithProfile(ctx, t, testConn, helpers.TestAccountInfo{
+			Email: "buddy@santa.com", Password: "anotherpassword", FirstName: "Buddy", LastName: "TheElf",
+		}))
+		checker := playwright.NewPlaywrightAssertions()
+		formURL := fmt.Sprintf("http://localhost:%s/profile/edit", appPort)
+		save := func(t *testing.T, fields map[string]string) {
+			t.Helper()
+			_, err := page.Goto(formURL)
+			helpers.Ok(t, err, "could not goto the edit profile page")
+			helpers.ExpectNoFocus(t, page)
+			for id, value := range fields {
+				helpers.Ok(t, page.Locator("#"+id).Fill(value), "could not fill in %s", id)
+			}
+			helpers.Ok(t, page.Locator("button:has-text('Save Changes')").Click(), "could not save")
+		}
+
+		tests := map[string]struct {
+			fields map[string]string
+			// In page order
+			invalid []string
+		}{
+			"both names":    {map[string]string{"firstName": "", "lastName": ""}, []string{"firstName", "lastName"}},
+			"last name":     {map[string]string{"lastName": ""}, []string{"lastName"}},
+			"email":         {map[string]string{"email": "foo", "currentPassword": "anotherpassword"}, []string{"email"}},
+			"all passwords": {map[string]string{"newPassword": "weak", "confirmPassword": "other", "currentPassword": "wrong"}, []string{"newPassword", "confirmPassword", "currentPassword"}},
+			"two passwords": {map[string]string{"newPassword": "1NewPassword", "confirmPassword": "other", "currentPassword": "wrong"}, []string{"confirmPassword", "currentPassword"}},
+			"last password": {map[string]string{"email": "new@santa.com"}, []string{"currentPassword"}},
+		}
+		// The low height is about what the soft keyboard leaves
+		for _, height := range []int{844, 450} {
+			for name, tc := range tests {
+				t.Run(fmt.Sprintf("%s, height %d", name, height), func(t *testing.T) {
+					helpers.UsePhoneSize(t, page, height)
+					save(t, tc.fields)
+
+					helpers.Ok(t, checker.Locator(page.Locator("main .is-invalid")).ToHaveCount(len(tc.invalid)), "expected the errors %v", tc.invalid)
+					for i, id := range tc.invalid {
+						helpers.Ok(t, checker.Locator(page.Locator("main .is-invalid").Nth(i)).ToHaveId(id), "expected an error for %s", id)
+					}
+					helpers.Ok(t, checker.Locator(page.Locator("#"+tc.invalid[0])).ToBeFocused(), "expected the first invalid field to be focused")
+					helpers.ExpectFieldInView(t, page, tc.invalid[0])
+				})
+			}
+		}
+
+		save(t, map[string]string{"firstName": "Bud"})
+		helpers.InfoFlashMessageShouldBe(t, page, checker, "Edited your profile!")
+		helpers.ExpectNoFocus(t, page)
 	}
 }
 

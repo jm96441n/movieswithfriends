@@ -32,6 +32,7 @@ func TestCreateParty(t *testing.T) {
 		"testLongWordsFitOnPhones":                testLongWordsFitOnPhones(ctx, connPool, page, port),
 		"testPartyMenu":                           testPartyMenu(ctx, connPool, page, port),
 		"testRenameParty":                         testRenameParty(ctx, connPool, page, port),
+		"testRejectedPartyFormsFocusName":         testRejectedPartyFormsFocusName(ctx, connPool, page, port),
 		"testAcceptInvitation":                    testAcceptInvitation(ctx, connPool, page, port),
 		"testInviteThenSignUp":                    testInviteThenSignUp(ctx, connPool, page, port),
 		"testInviteLink":                          testInviteLink(ctx, connPool, page, port),
@@ -1113,6 +1114,51 @@ func testRenameParty(ctx context.Context, testConn *pgxpool.Pool, page playwrigh
 		helpers.Ok(t, asserter.Locator(nameField).ToHaveValue("Friday Film Club"), "expected the new name in the form")
 		helpers.Ok(t, link("Back to Party").Click(), "could not go back")
 		helpers.Ok(t, asserter.Page(page).ToHaveURL(partyURL), "expected the party page")
+	}
+}
+
+func testRejectedPartyFormsFocusName(ctx context.Context, testConn *pgxpool.Pool, page playwright.Page, appPort string) func(*testing.T) {
+	return func(t *testing.T) {
+		helpers.Setup(ctx, t, testConn, page)
+		owner := helpers.SeedAccountWithProfile(ctx, t, testConn, helpers.TestAccountInfo{Email: "santa@santa.com", Password: "anotherpassword", FirstName: "Santa", LastName: "Claus"})
+		_, partyID := helpers.SeedPartyWithUsersAndMovies(ctx, t, testConn, helpers.PartyConfig{NumMovies: 1, CurrentAccount: owner, CurrentUserOwns: true})
+		helpers.LoginAs(t, page, owner)
+		asserter := playwright.NewPlaywrightAssertions()
+
+		for name, form := range map[string]struct{ path, button, success string }{
+			"new party":  {"/parties/new", "Create Party", "Party successfully created!"},
+			"edit party": {fmt.Sprintf("/parties/%d/edit", partyID), "Save Changes", "Party successfully renamed!"},
+		} {
+			// The low height is about what the soft keyboard leaves
+			for _, height := range []int{844, 450} {
+				t.Run(fmt.Sprintf("%s, height %d", name, height), func(t *testing.T) {
+					helpers.UsePhoneSize(t, page, height)
+					field := page.GetByLabel("Party Name")
+					submit := func(name string) {
+						t.Helper()
+						helpers.Ok(t, field.Fill(name), "could not enter the name")
+						helpers.Ok(t, page.GetByRole("button", playwright.PageGetByRoleOptions{Name: form.button}).Click(), "could not submit the form")
+					}
+
+					_, err := page.Goto(fmt.Sprintf("http://localhost:%s%s", appPort, form.path))
+					helpers.Ok(t, err, "could not goto %s", form.path)
+					helpers.ExpectNoFocus(t, page)
+
+					submit("")
+					helpers.Ok(t, asserter.Locator(page.GetByText("Party Name is required")).ToBeVisible(), "expected an error")
+					helpers.Ok(t, asserter.Locator(field).ToBeFocused(), "expected the invalid field to be focused")
+					helpers.ExpectFieldInView(t, page, "partyName")
+
+					_, err = page.Reload()
+					helpers.Ok(t, err, "could not reload the form")
+					helpers.ExpectNoFocus(t, page)
+
+					submit("Friday Film Club")
+					helpers.Ok(t, asserter.Locator(page.GetByText(form.success)).ToBeVisible(), "expected a message")
+					helpers.ExpectNoFocus(t, page)
+				})
+			}
+		}
 	}
 }
 

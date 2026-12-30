@@ -94,7 +94,7 @@ func assertOnlyFlash(t *testing.T, rec *httptest.ResponseRecorder, flashKey, wan
 	session, err := web.NewCookieStore([]byte("test-key")).Get(followUpRequest(http.MethodGet, "/login", rec), sessionCookieName)
 	testhelpers.Ok(t, err, "failed to read session")
 
-	for _, key := range []string{web.FlashErrorKey, web.FlashWarningKey, web.FlashInfoKey} {
+	for _, key := range []string{web.FlashFocusedErrorKey, web.FlashErrorKey, web.FlashWarningKey, web.FlashInfoKey} {
 		flashes := session.Flashes(key)
 		if key != flashKey {
 			if len(flashes) != 0 {
@@ -237,13 +237,13 @@ func TestLoginHandler_TooManyFailures(t *testing.T) {
 
 	for _, email := range []string{known, "limited-unknown@example.com"} {
 		for range identityaccess.MaxFailedLogins {
-			assertLoginRedirect(t, logIn(email, "1WrongPassword"), web.FlashErrorKey, "Email/Password combination is incorrect")
+			assertLoginRedirect(t, logIn(email, "1WrongPassword"), web.FlashFocusedErrorKey, "Email/Password combination is incorrect")
 		}
 
 		buf.Reset()
 		// The correct password of the known email.
 		rec := logIn(strings.ToUpper(email), profileEditPassword)
-		assertLoginRedirect(t, rec, web.FlashErrorKey, "Too many failed attempts for this email. Try again in 15 minutes.")
+		assertLoginRedirect(t, rec, web.FlashFocusedErrorKey, "Too many failed attempts for this email. Try again in 15 minutes.")
 
 		logs := buf.String()
 		records := recordsAboveDebug(logs)

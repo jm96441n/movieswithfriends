@@ -4,6 +4,7 @@ document.addEventListener('DOMContentLoaded', () => {
   addSearchTextToSavedPagesListener()
   reopenRejectedFormOnBack()
   addFormValidationEventListener()
+  focusServerError()
   addEditedFieldListener()
   addEventListenerForPasswordVisibilityToggle()
   addAddPartyModalAfterSwapListener()
@@ -426,9 +427,6 @@ function addFormValidationEventListener() {
 
   // Loop over them and prevent submission
   Array.prototype.slice.call(forms).forEach(function (form) {
-    // The server may have rejected the form
-    focusFirstInvalidField(form)
-
     form.addEventListener(
       'submit',
       function (event) {
@@ -448,9 +446,20 @@ function addFormValidationEventListener() {
   })
 }
 
+// Screen readers do not reliably read an error that is in the page from the start, unless it gets the focus
+function focusServerError() {
+  // After Back, the browser can show a stored page with an old error. A reload only repeats an error that the user already got
+  const [navigation] = performance.getEntriesByType('navigation')
+  if (navigation?.type !== 'navigate') {
+    return
+  }
+  document.querySelector('[data-focus-on-load]')?.focus()
+  focusFirstInvalidField(document)
+}
+
 // Screen readers read the field with its message when it gets the focus, so the message has to be linked before
-function focusFirstInvalidField(form) {
-  const field = form.querySelector('[aria-invalid="true"]')
+function focusFirstInvalidField(parent) {
+  const field = parent.querySelector('[aria-invalid="true"]')
   field?.focus({ preventScroll: true })
   // focus() alone may leave a part of it under the top or bottom bar. The scroll-margin in main.css leaves room for them
   field?.scrollIntoView({ block: 'nearest' })

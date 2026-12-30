@@ -32,9 +32,10 @@ type SessionAccessor struct {
 }
 
 type flashes struct {
-	errorFlashes   []interface{}
-	warningFlashes []interface{}
-	infoFlashes    []interface{}
+	focusedErrorFlashes []interface{}
+	errorFlashes        []interface{}
+	warningFlashes      []interface{}
+	infoFlashes         []interface{}
 }
 
 var (
@@ -95,9 +96,10 @@ func (s *SessionAccessor) getFlashes(ctx context.Context, r *http.Request, w htt
 	}
 
 	pending := flashes{
-		errorFlashes:   session.Flashes(FlashErrorKey),
-		warningFlashes: session.Flashes(FlashWarningKey),
-		infoFlashes:    session.Flashes(FlashInfoKey),
+		focusedErrorFlashes: session.Flashes(FlashFocusedErrorKey),
+		errorFlashes:        session.Flashes(FlashErrorKey),
+		warningFlashes:      session.Flashes(FlashWarningKey),
+		infoFlashes:         session.Flashes(FlashInfoKey),
 	}
 	if err := saveSession(w, r, session); err != nil {
 		s.logger.ErrorContext(ctx, "failed to remove shown flash messages", slog.Any("error", err))

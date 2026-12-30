@@ -377,7 +377,8 @@ main:focus-visible {
 
 /* Room for the top bar and the label above, and for a message of two lines and the mobile bottom nav below, when main.js
    scrolls to an invalid field */
-.needs-validation .form-control {
+.needs-validation .form-control,
+[data-page-url] .form-control {
   scroll-margin: 7rem 0 8rem;
 }
 
@@ -518,6 +519,11 @@ main > .flex-grow-1 > .alert {
   max-width: 960px;
   border-radius: 0.75rem;
   box-shadow: var(--mwf-shadow-sm);
+}
+
+/* main.js focuses the message of a failed login. On phones it is as wide as the page, which would cut off a ring around it */
+.alert:focus-visible {
+  outline-offset: -2px;
 }
 
 /* Footer */

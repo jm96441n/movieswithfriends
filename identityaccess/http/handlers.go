@@ -14,6 +14,7 @@ import (
 
 type flashMessager interface {
 	SetErrorFlashMessage(w http.ResponseWriter, r *http.Request, msg string)
+	SetFocusedErrorFlashMessage(w http.ResponseWriter, r *http.Request, msg string)
 	SetInfoFlashMessage(w http.ResponseWriter, r *http.Request, msg string)
 }
 

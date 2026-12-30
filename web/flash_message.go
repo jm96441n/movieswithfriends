@@ -35,6 +35,14 @@ func (a *FlashMessager) SetErrorFlashMessage(w http.ResponseWriter, r *http.Requ
 	a.setFlashMessage(w, r, FlashErrorKey, msg)
 }
 
+// SetFocusedErrorFlashMessage is for an error that answers what the user just did and that no field of the page is marked
+// with. The message gets the focus when the page loads, so that screen readers read it.
+func (a *FlashMessager) SetFocusedErrorFlashMessage(w http.ResponseWriter, r *http.Request, msg string) {
+	_, span, _ := metrics.SpanFromContext(r.Context(), "FlashMessager.SetFocusedErrorFlashMessage")
+	defer span.End()
+	a.setFlashMessage(w, r, FlashFocusedErrorKey, msg)
+}
+
 // setFlashMessage adds the message unless it is already waiting to be shown, because several requests can fail for the same
 // reason before the next page is rendered.
 func (a *FlashMessager) setFlashMessage(w http.ResponseWriter, r *http.Request, key, msg string) {

@@ -35,14 +35,14 @@ func (h *Handlers) LoginHandler(w http.ResponseWriter, r *http.Request) {
 	profile, err := h.authenticator.Authenticate(r.Context(), logger, r.PostFormValue("email"), r.PostFormValue("password"), client)
 	if err != nil {
 		if errors.Is(err, identityaccess.ErrInvalidCredentials) {
-			h.flashMessager.SetErrorFlashMessage(w, r, "Email/Password combination is incorrect")
+			h.flashMessager.SetFocusedErrorFlashMessage(w, r, "Email/Password combination is incorrect")
 			http.Redirect(w, r, "/login", http.StatusSeeOther)
 			return
 		}
 
 		var tooManyErr *identityaccess.TooManyFailedLoginsError
 		if errors.As(err, &tooManyErr) {
-			h.flashMessager.SetErrorFlashMessage(w, r, tooManyFailedLoginsMessage(tooManyErr))
+			h.flashMessager.SetFocusedErrorFlashMessage(w, r, tooManyFailedLoginsMessage(tooManyErr))
 			http.Redirect(w, r, "/login", http.StatusSeeOther)
 			return
 		}
