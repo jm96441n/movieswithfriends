@@ -28,7 +28,8 @@
       <div class="mb-4">
         <input type="hidden" name="partyID" value="{{ .PartyID }}" />
         <label for="inviteEmail" class="form-label">Email Address</label>
-        <div class="input-group has-validation">
+        {{/* Bootstrap's has-validation expects the message as the last element. Without one, the field would not join the button. */}}
+        <div class="input-group {{ if .HasEmailError }}has-validation{{ end }}">
           <input
             type="email"
             name="email"

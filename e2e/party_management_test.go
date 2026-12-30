@@ -162,10 +162,12 @@ func testLengthLimits(ctx context.Context, testConn *pgxpool.Pool, page playwrig
 		emailField := page.GetByLabel("Email Address")
 		send := page.GetByRole("button", playwright.PageGetByRoleOptions{Name: "Send Invite"})
 		longEmail := strings.Repeat("b", 60) + "@" + strings.Repeat("e", 40) + ".com"
+		helpers.ExpectGroupCorners(t, emailField, send)
 		removeLimit(emailField)
 		helpers.Ok(t, emailField.Fill(longEmail), "could not enter the email")
 		helpers.Ok(t, send.Click(), "could not send a long email")
 		expectError(emailField, "Email must be 100 characters or fewer", longEmail)
+		helpers.ExpectGroupCorners(t, emailField, send)
 		for _, invalid := range []struct{ email, message string }{
 			{"", "Email is required"},
 			{"buddy", "Enter a valid email address, like name@example.com"},
@@ -177,6 +179,7 @@ func testLengthLimits(ctx context.Context, testConn *pgxpool.Pool, page playwrig
 		}
 		helpers.Ok(t, emailField.Fill("buddy@santa.com"), "could not enter the email")
 		expectNoError(emailField)
+		helpers.ExpectGroupCorners(t, emailField, send)
 		helpers.Ok(t, send.Click(), "could not send the invite")
 		helpers.Ok(t, asserter.Locator(page.Locator("#invite-modal-body").GetByText("buddy@santa.com")).ToBeVisible(), "expected the pending invite")
 		helpers.Ok(t, asserter.Locator(emailField).ToHaveValue(""), "expected an empty form")

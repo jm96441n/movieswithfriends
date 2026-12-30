@@ -126,13 +126,19 @@ func CheckShowPasswordButton(t *testing.T, page playwright.Page) {
 	Equals(t, url, page.URL())
 }
 
-// ExpectPasswordGroupCorners checks that the button ends the group with rounded corners. The message is the last element
-// of the group, even while it is hidden.
+// ExpectPasswordGroupCorners checks the corners of the password field and its button. The message is the last element of
+// the group, even while it is hidden.
 func ExpectPasswordGroupCorners(t *testing.T, page playwright.Page) {
 	t.Helper()
+	ExpectGroupCorners(t, page.Locator("#password"), page.Locator("#togglePassword"))
+}
+
+// ExpectGroupCorners checks that the field joins the button, which ends the group with rounded corners.
+func ExpectGroupCorners(t *testing.T, field, button playwright.Locator) {
+	t.Helper()
 	checker := playwright.NewPlaywrightAssertions()
-	Ok(t, checker.Locator(page.Locator("#togglePassword")).Not().ToHaveCSS("border-top-right-radius", "0px"), "expected the button to be rounded")
-	Ok(t, checker.Locator(page.Locator("#password")).ToHaveCSS("border-top-right-radius", "0px"), "expected the password field to join the button")
+	Ok(t, checker.Locator(button).Not().ToHaveCSS("border-top-right-radius", "0px"), "expected the button to be rounded")
+	Ok(t, checker.Locator(field).ToHaveCSS("border-top-right-radius", "0px"), "expected the field to join the button")
 }
 
 func LocatorHasText(t *testing.T, page playwright.Page, pageAssertions playwright.PlaywrightAssertions, locator string, text string) {
