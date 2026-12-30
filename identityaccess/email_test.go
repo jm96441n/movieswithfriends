@@ -76,7 +76,7 @@ func TestCreateProfile_Email(t *testing.T) {
 	connPool := testhelpers.SetupConnPool(ctx, t, "identityaccess_create_profile_email_schema")
 	t.Cleanup(connPool.Close)
 	repo := store.NewProfileRepository(connPool)
-	svc := identityaccess.NewProfileService(repo, partymgmtstore.NewInvitationsRepository(connPool))
+	svc := identityaccess.NewProfileService(repo, partymgmtstore.NewInvitationsRepository(connPool), &identityaccess.Authenticator{})
 
 	signUp := func(email string) (identityaccess.Profile, error) {
 		return svc.CreateProfile(ctx, slog.New(slog.DiscardHandler), identityaccess.SignupReq{

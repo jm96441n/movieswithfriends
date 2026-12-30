@@ -44,7 +44,7 @@ func TestInvitationDuringEmailAssignment(t *testing.T) {
 	}
 
 	signUp := func(linker identityaccess.InvitationLinker, email string) error {
-		_, err := identityaccess.NewProfileService(repo, linker).CreateProfile(ctx, logger, identityaccess.SignupReq{
+		_, err := identityaccess.NewProfileService(repo, linker, &identityaccess.Authenticator{}).CreateProfile(ctx, logger, identityaccess.SignupReq{
 			Email: email, Password: password, FirstName: "Jane", LastName: "Doe",
 		})
 		return err
@@ -63,7 +63,7 @@ func TestInvitationDuringEmailAssignment(t *testing.T) {
 			if err != nil {
 				return err
 			}
-			profile, err := identityaccess.NewProfileService(repo, linker).GetProfileByID(ctx, existing.ID)
+			profile, err := identityaccess.NewProfileService(repo, linker, &identityaccess.Authenticator{}).GetProfileByID(ctx, existing.ID)
 			if err != nil {
 				return err
 			}

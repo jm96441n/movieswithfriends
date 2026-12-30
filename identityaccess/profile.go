@@ -38,6 +38,7 @@ type Profile struct {
 
 	db          *store.ProfileRepository
 	invitations InvitationLinker
+	auth        *Authenticator
 }
 
 // LogValue implements slog.LogValuer so that logging the profile never exposes the name, or the email and password hash of
@@ -81,10 +82,13 @@ type InvitationLinker interface {
 type ProfileService struct {
 	db          *store.ProfileRepository
 	invitations InvitationLinker
+	auth        *Authenticator
 }
 
-func NewProfileService(db *store.ProfileRepository, invitations InvitationLinker) *ProfileService {
-	return &ProfileService{db: db, invitations: invitations}
+// NewProfileService returns a service whose profiles check the current password with auth, which must be the Authenticator
+// that the logins use.
+func NewProfileService(db *store.ProfileRepository, invitations InvitationLinker, auth *Authenticator) *ProfileService {
+	return &ProfileService{db: db, invitations: invitations, auth: auth}
 }
 
 func (p *ProfileService) GetProfileByID(ctx context.Context, profileID int) (*Profile, error) {
@@ -100,6 +104,7 @@ func (p *ProfileService) GetProfileByID(ctx context.Context, profileID int) (*Pr
 	prof := convertGetProfileResultToProfile(ctx, profile)
 	prof.db = p.db
 	prof.invitations = p.invitations
+	prof.auth = p.auth
 
 	return prof, nil
 }
@@ -160,13 +165,16 @@ func hashPassword(password string) ([]byte, error) {
 // the email also links the invitations sent to the new one. If the request has the email that p was loaded with, the stored
 // email stays, even if it has changed since. Afterwards p has the stored email. If the request changes the email or password
 // and the password has changed since p was loaded, the current password is incorrect and nothing is saved.
+//
+// After too many incorrect current passwords for the account, the PasswordError of the ProfileEditValidationError is a
+// *TooManyIncorrectPasswordsError, and changes of the email or password are refused without checking the current password.
 func (p *Profile) Update(ctx context.Context, logger *slog.Logger, req ProfileUpdateReq) error {
 	ctx, span, _ := metrics.SpanFromContext(ctx, "profile.Update")
 	defer span.End()
 	logger = logger.With(slog.Int("profileID", p.ID))
 	req.Email = NormalizeEmail(req.Email)
 
-	err := p.validateUpdateRequest(ctx, req)
+	err := p.validateUpdateRequest(ctx, logger, req)
 	if err != nil {
 		var editErr *ProfileEditValidationError
 		if !errors.As(err, &editErr) {
@@ -251,8 +259,8 @@ func (s *ProfileEditValidationError) IsNil() bool {
 
 // validateUpdateRequest checks the required fields and their lengths, the format of the email if it is changing, the rules
 // for a new password if there is one and, when the email or password is changing, the current password.
-func (p *Profile) validateUpdateRequest(ctx context.Context, req ProfileUpdateReq) error {
-	_, span, _ := metrics.SpanFromContext(ctx, "validateUpdateRequest")
+func (p *Profile) validateUpdateRequest(ctx context.Context, logger *slog.Logger, req ProfileUpdateReq) error {
+	ctx, span, _ := metrics.SpanFromContext(ctx, "validateUpdateRequest")
 	defer span.End()
 	var err ProfileEditValidationError
 	err.FirstNameError = validateText(req.FirstName, MaxNameLength, ErrFirstNameIsRequired, ErrFirstNameTooLong)
@@ -273,8 +281,9 @@ func (p *Profile) validateUpdateRequest(ctx context.Context, req ProfileUpdateRe
 
 	passwordChanging := req.NewPassword != "" || req.NewPasswordConfirmation != ""
 	if passwordChanging || req.Email != p.Account.Email {
-		pwErr := p.verifyCurrentPassword(req.CurrentPassword)
-		if pwErr != nil && !errors.Is(pwErr, ErrCurrentPasswordIsRequired) && !errors.Is(pwErr, ErrCurrentPasswordIncorrect) {
+		pwErr := p.verifyCurrentPassword(ctx, logger, req.CurrentPassword)
+		var tooManyErr *TooManyIncorrectPasswordsError
+		if pwErr != nil && !errors.Is(pwErr, ErrCurrentPasswordIsRequired) && !errors.Is(pwErr, ErrCurrentPasswordIncorrect) && !errors.As(pwErr, &tooManyErr) {
 			return pwErr
 		}
 		err.PasswordError = pwErr
@@ -287,20 +296,12 @@ func (p *Profile) validateUpdateRequest(ctx context.Context, req ProfileUpdateRe
 	return nil
 }
 
-func (p *Profile) verifyCurrentPassword(password string) error {
+func (p *Profile) verifyCurrentPassword(ctx context.Context, logger *slog.Logger, password string) error {
 	if password == "" {
 		return ErrCurrentPasswordIsRequired
 	}
 
-	err := comparePassword(p.Account.Password, password)
-	if errors.Is(err, bcrypt.ErrMismatchedHashAndPassword) {
-		return ErrCurrentPasswordIncorrect
-	}
-	if err != nil {
-		return fmt.Errorf("failed to verify current password: %w", err)
-	}
-
-	return nil
+	return p.auth.checkCurrentPassword(ctx, logger, p.Account, password)
 }
 
 func convertGetProfileResultToProfile(ctx context.Context, res store.GetProfileResult) *Profile {

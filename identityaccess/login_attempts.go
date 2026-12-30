@@ -10,12 +10,13 @@ import (
 )
 
 const (
-	// MaxFailedLogins is how many failed logins an email may have within FailedLoginWindow.
+	// MaxFailedLogins is how many failed logins an email may have within FailedLoginWindow. An account may have as many
+	// incorrect current passwords in profile updates, which are counted separately.
 	MaxFailedLogins = 10
 	// MaxFailedLoginsPerClient is how many failed logins a client network may have within FailedLoginWindow. It is higher
 	// than MaxFailedLogins because everybody in a household, an office or a mobile network can share an address.
 	MaxFailedLoginsPerClient = 100
-	// FailedLoginWindow is how long a failed login counts.
+	// FailedLoginWindow is how long a failed login or an incorrect current password counts.
 	FailedLoginWindow = 15 * time.Minute
 
 	// maxTrackedKeys bounds the memory of a loginAttempts whose limit is MaxFailedLogins to about 60 MB. With a higher
@@ -37,12 +38,24 @@ func (e *TooManyFailedLoginsError) Error() string {
 	return fmt.Sprintf("too many failed logins, retry after %s", e.RetryAfter)
 }
 
-// loginAttempts counts the failed logins of each key, such as an email. The zero value is ready to use.
+// TooManyIncorrectPasswordsError is returned while an account has too many incorrect current passwords in profile updates,
+// whether or not the current password is correct this time.
+type TooManyIncorrectPasswordsError struct {
+	// RetryAfter is how long further current passwords are refused. It is always positive.
+	RetryAfter time.Duration
+}
+
+func (e *TooManyIncorrectPasswordsError) Error() string {
+	return fmt.Sprintf("too many incorrect current passwords, retry after %s", e.RetryAfter)
+}
+
+// loginAttempts counts the failed attempts of each key, such as the failed logins of an email or the incorrect current
+// passwords of an account. The zero value is ready to use.
 //
 // The count is only in memory: a restart loses it, and every instance of the app has its own.
 //
-// When the table is full, a new key replaces the one whose last counted attempt is the oldest. This never refuses a
-// login, and to reset the count of a chosen key an attacker needs attempts with maxTrackedKeys others. Replacing the key
+// When the table is full, a new key replaces the one whose last counted attempt is the oldest. This never refuses an
+// attempt, and to reset the count of a chosen key an attacker needs attempts with maxTrackedKeys others. Replacing the key
 // with the fewest failures instead would let two new keys reset each other once all others have more.
 type loginAttempts struct {
 	mu sync.Mutex

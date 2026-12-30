@@ -406,10 +406,10 @@ func newServer(ctx context.Context, telemetry metrics.TelemetryProvider) (*http.
 		watcherSvc,
 	)
 
-	profilesSvc := identityaccess.NewProfileService(profileRepo, invitationsRepo)
 	auth := &identityaccess.Authenticator{
 		ProfileRepository: profileRepo,
 	}
+	profilesSvc := identityaccess.NewProfileService(profileRepo, invitationsRepo, auth)
 	sessionStore := identityaccesshttp.NewSessionStore(sessionAccessor, auth, logger)
 
 	// Initialize party management handlers

@@ -77,7 +77,7 @@ func newProfileEditEnv(t *testing.T, schemaName string) *profileEditEnv {
 
 	return &profileEditEnv{
 		connPool:     connPool,
-		profileSvc:   identityaccess.NewProfileService(store.NewProfileRepository(connPool), partymgmtstore.NewInvitationsRepository(connPool)),
+		profileSvc:   identityaccess.NewProfileService(store.NewProfileRepository(connPool), partymgmtstore.NewInvitationsRepository(connPool), &identityaccess.Authenticator{}),
 		cookieStore:  cookieStore,
 		sessionStore: newTestSessionStore(web.NewSessionAccessor(cookieStore, slog.New(slog.DiscardHandler)), &fakeRevoker{}),
 		loader:       loader,
@@ -511,6 +511,47 @@ func TestProfileEditHandler_FieldErrors(t *testing.T) {
 	}
 }
 
+func TestProfileEditHandler_LimitsPasswordGuesses(t *testing.T) {
+	t.Parallel()
+
+	env := newProfileEditEnv(t, "identityaccess_http_profile_edit_limit_schema")
+	const email = "guessed@example.com"
+	profile := env.createProfile(t, email)
+
+	var buf bytes.Buffer
+	logger := slog.New(slog.NewJSONHandler(&buf, &slog.HandlerOptions{Level: slog.LevelDebug}))
+	submit := func(changes url.Values) *httptest.ResponseRecorder {
+		form := url.Values{"firstName": {"Janet"}, "lastName": {"Doe"}, "email": {email}}
+		maps.Copy(form, changes)
+		return env.submit(t, logger, profile.ID, form)
+	}
+	assertMessage := func(rec *httptest.ResponseRecorder, want string) {
+		t.Helper()
+		testhelpers.Equals(t, http.StatusBadRequest, rec.Code)
+		body := rec.Body.String()
+		testhelpers.Equals(t, want, elementText(t, body, "currentPasswordFeedback"))
+		testhelpers.Equals(t, "true", parseInputs(body)["currentPassword"]["aria-invalid"])
+		testhelpers.Equals(t, "", parseInputs(body)["currentPassword"]["value"])
+	}
+
+	const guess = "1WrongPassword"
+	for range identityaccess.MaxFailedLogins {
+		assertMessage(submit(url.Values{"email": {"new@example.com"}, "currentPassword": {guess}}), "Current password is incorrect")
+	}
+
+	for _, password := range []string{profileEditPassword, guess} {
+		buf.Reset()
+		rec := submit(url.Values{"email": {"new@example.com"}, "currentPassword": {password}})
+		assertMessage(rec, "Too many failed attempts. Try again in 15 minutes.")
+
+		logs := buf.String()
+		testhelpers.Assert(t, strings.Contains(logs, `"level":"WARN","msg":"profile update refused: too many incorrect current passwords"`), "expected a warning, got %s", logs)
+		testhelpers.Assert(t, !strings.Contains(logs, password), "expected the password not to be logged, got %s", logs)
+	}
+
+	testhelpers.Equals(t, http.StatusSeeOther, submit(nil).Code)
+}
+
 func TestProfileEditHandler_PendingInvitations(t *testing.T) {
 	t.Parallel()
 
@@ -546,7 +587,7 @@ func TestProfileEditHandler_PendingInvitations(t *testing.T) {
 
 	// If linking fails nothing is saved, so that submitting the form again works.
 	linkingSvc := env.profileSvc
-	env.profileSvc = identityaccess.NewProfileService(store.NewProfileRepository(env.connPool), failingLinker{})
+	env.profileSvc = identityaccess.NewProfileService(store.NewProfileRepository(env.connPool), failingLinker{}, &identityaccess.Authenticator{})
 	testhelpers.Equals(t, http.StatusInternalServerError, env.submit(t, logger, idProfile, form).Code)
 	env.profileSvc = linkingSvc
 	got, err := env.profileSvc.GetProfileByID(ctx, idProfile)
@@ -1172,7 +1213,7 @@ func TestProfileHandlers_LogFailuresOnce(t *testing.T) {
 	withPool := func(connPool *pgxpool.Pool) *profileEditEnv {
 		broken := *env
 		broken.connPool = connPool
-		broken.profileSvc = identityaccess.NewProfileService(store.NewProfileRepository(connPool), partymgmtstore.NewInvitationsRepository(connPool))
+		broken.profileSvc = identityaccess.NewProfileService(store.NewProfileRepository(connPool), partymgmtstore.NewInvitationsRepository(connPool), &identityaccess.Authenticator{})
 		return &broken
 	}
 	databaseDown := withPool(newClosedPool(t))
@@ -1354,7 +1395,7 @@ func TestAuthenticateMiddleware_LogsFailuresOnce(t *testing.T) {
 				logger, sessionStore,
 				&identityaccess.Authenticator{ProfileRepository: store.NewProfileRepository(cmp.Or(tc.sessionPool, env.connPool))},
 				renderer,
-				identityaccess.NewProfileService(store.NewProfileRepository(tc.profilePool), nil),
+				identityaccess.NewProfileService(store.NewProfileRepository(tc.profilePool), nil, &identityaccess.Authenticator{}),
 				nil,
 			)
 

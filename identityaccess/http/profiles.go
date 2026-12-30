@@ -108,6 +108,11 @@ func (h *Handlers) ProfileEditHandler(w http.ResponseWriter, r *http.Request) {
 				templateData.HasPasswordError = new(true)
 			}
 
+			var tooManyErr *identityaccess.TooManyIncorrectPasswordsError
+			if errors.As(editErr.PasswordError, &tooManyErr) {
+				templateData.CurrentPasswordWait = formatWait(tooManyErr.RetryAfter)
+			}
+
 			if editErr.NewPasswordError != nil {
 				templateData.HasNewPasswordError = new(true)
 				templateData.NewPasswordCleared = false

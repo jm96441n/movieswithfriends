@@ -168,6 +168,8 @@
                 <div id="currentPasswordFeedback" class="invalid-feedback">
                   {{ if .CurrentPasswordMissing }}
                     Current password is required
+                  {{ else if .CurrentPasswordWait }}
+                    Too many failed attempts. Try again in {{ .CurrentPasswordWait }}.
                   {{ else }}
                     Current password is incorrect
                   {{ end }}

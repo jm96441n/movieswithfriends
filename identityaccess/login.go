@@ -9,6 +9,7 @@ import (
 	"net/netip"
 	"regexp"
 	"runtime"
+	"strconv"
 	"strings"
 	"sync"
 	"time"
@@ -157,21 +158,24 @@ func comparePassword(hash []byte, password string) error {
 // incorrect password. Its cost must be the one hashPassword uses.
 const dummyPasswordHash = "$2a$10$FvVyYdSoC3xBo1Vv08ZgDetmm4BUopomKtMArDxQtdBbZ5NIrM4y6"
 
-// maxPasswordCheckWait limits how long a login waits for the password checks of others. It must stay well below the
-// WriteTimeout of the server, which does not cancel the context of the request: a login that waits longer would still use
+// maxPasswordCheckWait limits how long a request waits for the password checks of others. It must stay well below the
+// WriteTimeout of the server, which does not cancel the context of the request: one that waits longer would still use
 // the CPU, but its response could no longer be sent.
 const maxPasswordCheckWait = 5 * time.Second
 
-// Authenticator checks credentials and sessions. It must not be copied, and all logins must use the same one, because it
-// counts the failed logins.
+// Authenticator checks credentials and sessions. It must not be copied, and all logins and profile updates must use the
+// same one, because it counts the failed logins and incorrect current passwords.
 type Authenticator struct {
 	ProfileRepository *store.ProfileRepository
 
 	attempts loginAttempts
 	// clientAttempts counts by client network.
 	clientAttempts loginAttempts
+	// currentPasswordAttempts counts the current passwords in profile updates by account ID. It is separate from the
+	// logins, so that somebody who only knows the email cannot stop the owner from changing the password.
+	currentPasswordAttempts loginAttempts
 
-	// passwordChecks has an element for each login whose password is being checked. Use startPasswordCheck to access it.
+	// passwordChecks has an element for each request whose password is being checked. Use startPasswordCheck to access it.
 	passwordChecks     chan struct{}
 	initPasswordChecks sync.Once
 
@@ -189,11 +193,6 @@ type Authenticator struct {
 func (a *Authenticator) Authenticate(ctx context.Context, logger *slog.Logger, email, password string, client netip.Prefix) (*Profile, error) {
 	ctx, span, _ := metrics.SpanFromContext(ctx, "authenticator.Authenticate")
 	defer span.End()
-
-	compare := a.compare
-	if compare == nil {
-		compare = comparePassword
-	}
 
 	// The client comes first, so that one that is refused cannot affect the count of the email, not even briefly.
 	var clientAttempt loginAttempt
@@ -235,7 +234,7 @@ func (a *Authenticator) Authenticate(ctx context.Context, logger *slog.Logger, e
 
 	if accountNotFound {
 		// Only the time this takes matters. There is no account to log in to, even if the password matches.
-		_ = compare([]byte(dummyPasswordHash), password)
+		_ = a.comparePassword([]byte(dummyPasswordHash), password)
 		logger.InfoContext(ctx, "login rejected: account not found")
 		return nil, ErrInvalidCredentials
 	}
@@ -243,7 +242,7 @@ func (a *Authenticator) Authenticate(ctx context.Context, logger *slog.Logger, e
 	profile := convertGetProfileResultToProfile(ctx, res)
 	profile.db = a.ProfileRepository
 
-	err = compare(profile.Account.Password, password)
+	err = a.comparePassword(profile.Account.Password, password)
 	if err != nil {
 		if errors.Is(err, bcrypt.ErrMismatchedHashAndPassword) {
 			logger.InfoContext(ctx, "login rejected: incorrect password", slog.Int("profileID", profile.ID))
@@ -259,7 +258,46 @@ func (a *Authenticator) Authenticate(ctx context.Context, logger *slog.Logger, e
 	return profile, nil
 }
 
-// startPasswordCheck waits until fewer logins are checking a password than there are CPUs, so that parallel ones do not
+// checkCurrentPassword returns ErrCurrentPasswordIncorrect if the password is not the one of the account. After too many of
+// those it returns a *TooManyIncorrectPasswordsError without checking the password. It logs both. Any other error is left
+// for the caller to log, and does not count as a failure.
+func (a *Authenticator) checkCurrentPassword(ctx context.Context, logger *slog.Logger, account Account, password string) error {
+	key := strconv.Itoa(account.ID)
+	attempt, retryAfter := a.currentPasswordAttempts.start(key, MaxFailedLogins)
+	if retryAfter > 0 {
+		logger.WarnContext(ctx, "profile update refused: too many incorrect current passwords", slog.Duration("retryAfter", retryAfter))
+		return &TooManyIncorrectPasswordsError{RetryAfter: retryAfter}
+	}
+
+	endPasswordCheck, err := a.startPasswordCheck(ctx)
+	if err != nil {
+		a.currentPasswordAttempts.takeBack(attempt)
+		return fmt.Errorf("failed to wait for other password checks: %w", err)
+	}
+	defer endPasswordCheck()
+
+	err = a.comparePassword(account.Password, password)
+	if errors.Is(err, bcrypt.ErrMismatchedHashAndPassword) {
+		logger.InfoContext(ctx, "profile update rejected: incorrect current password")
+		return ErrCurrentPasswordIncorrect
+	}
+	if err != nil {
+		a.currentPasswordAttempts.takeBack(attempt)
+		return fmt.Errorf("failed to verify current password: %w", err)
+	}
+
+	a.currentPasswordAttempts.clear(key)
+	return nil
+}
+
+func (a *Authenticator) comparePassword(hash []byte, password string) error {
+	if a.compare != nil {
+		return a.compare(hash, password)
+	}
+	return comparePassword(hash, password)
+}
+
+// startPasswordCheck waits until fewer requests are checking a password than there are CPUs, so that parallel ones do not
 // pile up on them. The caller must call end after the check. It fails if ctx is done or maxPasswordCheckWait is over first.
 func (a *Authenticator) startPasswordCheck(ctx context.Context) (end func(), err error) {
 	a.initPasswordChecks.Do(func() { a.passwordChecks = make(chan struct{}, runtime.GOMAXPROCS(0)) })

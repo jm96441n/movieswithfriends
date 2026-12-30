@@ -71,11 +71,11 @@ func TestProfileUpdate_Overlap(t *testing.T) {
 		load := func(t *testing.T, linker identityaccess.InvitationLinker) *identityaccess.Profile {
 			t.Helper()
 			t.Cleanup(func() { testhelpers.CleanupAndResetDB(ctx, t, connPool, schemaName) })
-			created, err := identityaccess.NewProfileService(repo, invitationsRepo).CreateProfile(ctx, logger, identityaccess.SignupReq{
+			created, err := identityaccess.NewProfileService(repo, invitationsRepo, auth).CreateProfile(ctx, logger, identityaccess.SignupReq{
 				Email: oldEmail, Password: password, FirstName: "Jane", LastName: "Doe",
 			})
 			testhelpers.Ok(t, err, "failed to create profile")
-			profile, err := identityaccess.NewProfileService(repo, linker).GetProfileByID(ctx, created.ID)
+			profile, err := identityaccess.NewProfileService(repo, linker, auth).GetProfileByID(ctx, created.ID)
 			testhelpers.Ok(t, err, "failed to get profile")
 			return profile
 		}
@@ -127,7 +127,7 @@ func TestProfileUpdate_Overlap(t *testing.T) {
 				return nil
 			}))
 			var err error
-			secondCopy, err = identityaccess.NewProfileService(repo, invitationsRepo).GetProfileByID(ctx, firstCopy.ID)
+			secondCopy, err = identityaccess.NewProfileService(repo, invitationsRepo, auth).GetProfileByID(ctx, firstCopy.ID)
 			testhelpers.Ok(t, err, "failed to get profile")
 
 			testhelpers.Ok(t, firstCopy.Update(ctx, logger, changeEmail), "failed to change the email")
@@ -200,7 +200,7 @@ func TestProfileUpdate_OverlapWithPasswordChange(t *testing.T) {
 		load := func(t *testing.T, linker identityaccess.InvitationLinker) (firstCopy, secondCopy *identityaccess.Profile) {
 			t.Helper()
 			t.Cleanup(func() { testhelpers.CleanupAndResetDB(ctx, t, connPool, schemaName) })
-			svc := identityaccess.NewProfileService(repo, invitationsRepo)
+			svc := identityaccess.NewProfileService(repo, invitationsRepo, auth)
 			created, err := svc.CreateProfile(ctx, logger, identityaccess.SignupReq{Email: oldEmail, Password: password, FirstName: "Jane", LastName: "Doe"})
 			testhelpers.Ok(t, err, "failed to create profile")
 			other, err := svc.CreateProfile(ctx, logger, identityaccess.SignupReq{Email: takenEmail, Password: password, FirstName: "Olive", LastName: "Test"})
@@ -210,7 +210,7 @@ func TestProfileUpdate_OverlapWithPasswordChange(t *testing.T) {
 			_, err = partymgmt.NewInvitationsService(invitationsRepo).CreateInvite(ctx, idParty, secondEmail)
 			testhelpers.Ok(t, err, "failed to invite")
 
-			firstCopy, err = identityaccess.NewProfileService(repo, linker).GetProfileByID(ctx, created.ID)
+			firstCopy, err = identityaccess.NewProfileService(repo, linker, auth).GetProfileByID(ctx, created.ID)
 			testhelpers.Ok(t, err, "failed to get the first copy")
 			secondCopy, err = svc.GetProfileByID(ctx, created.ID)
 			testhelpers.Ok(t, err, "failed to get the second copy")

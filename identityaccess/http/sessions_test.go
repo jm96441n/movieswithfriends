@@ -480,7 +480,7 @@ func newProfileHandlers(connPool *pgxpool.Pool) (map[string]http.HandlerFunc, *w
 		web.NewFlashMessager(logger, cookieStore),
 		newTestSessionStore(accessor, &fakeRevoker{}),
 		nil,
-		identityaccess.NewProfileService(profileRepo, partymgmtstore.NewInvitationsRepository(connPool)),
+		identityaccess.NewProfileService(profileRepo, partymgmtstore.NewInvitationsRepository(connPool), &identityaccess.Authenticator{}),
 		services.NewProfileAggregatorService(
 			profileRepo,
 			watcherRepo,

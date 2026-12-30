@@ -81,7 +81,7 @@ func TestSignUpHandler_PendingInvitations(t *testing.T) {
 		cookieStore := web.NewCookieStore([]byte("test-key"))
 		handlers := identityaccesshttp.NewHandlers(
 			serverErrorRenderer{logger: logger}, web.NewFlashMessager(logger, cookieStore), newTestSessionStore(web.NewSessionAccessor(cookieStore, logger), &fakeRevoker{}), nil,
-			identityaccess.NewProfileService(store.NewProfileRepository(connPool), linker), nil, nil, signupTelemetry{}, logger,
+			identityaccess.NewProfileService(store.NewProfileRepository(connPool), linker, &identityaccess.Authenticator{}), nil, nil, signupTelemetry{}, logger,
 		)
 		handlers.SignUpTimeout = signUpTestTimeout
 		form := url.Values{"email": {"ingrid@example.com"}, "password": {"1Password"}, "firstName": {"Ingrid"}, "lastName": {"Test"}}
@@ -157,7 +157,7 @@ func TestSignUpHandler_LogsFailuresOnce(t *testing.T) {
 	env.createProfile(t, "taken@example.com")
 	withService := func(connPool *pgxpool.Pool, linker identityaccess.InvitationLinker) *profileEditEnv {
 		broken := *env
-		broken.profileSvc = identityaccess.NewProfileService(store.NewProfileRepository(connPool), linker)
+		broken.profileSvc = identityaccess.NewProfileService(store.NewProfileRepository(connPool), linker, &identityaccess.Authenticator{})
 		return &broken
 	}
 	form := func(email string) url.Values {
@@ -231,7 +231,7 @@ func TestLoginAndSignUp_SpansOmitEmailAndName(t *testing.T) {
 	testhelpers.Ok(t, err, "failed to create traced pool")
 	t.Cleanup(tracedPool.Close)
 	env.connPool = tracedPool
-	env.profileSvc = identityaccess.NewProfileService(store.NewProfileRepository(tracedPool), partymgmtstore.NewInvitationsRepository(tracedPool))
+	env.profileSvc = identityaccess.NewProfileService(store.NewProfileRepository(tracedPool), partymgmtstore.NewInvitationsRepository(tracedPool), &identityaccess.Authenticator{})
 	handlers := env.newHandlers(t, slog.New(slog.NewTextHandler(t.Output(), nil)))
 
 	for _, tc := range []struct {

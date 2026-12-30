@@ -4,6 +4,7 @@ import (
 	"context"
 	"fmt"
 	"math"
+	"regexp"
 	"strings"
 	"testing"
 	"time"
@@ -607,6 +608,24 @@ func testRejectedProfileFocusesFirstInvalidField(ctx context.Context, testConn *
 				})
 			}
 		}
+
+		t.Run("too many wrong passwords", func(t *testing.T) {
+			helpers.UsePhoneSize(t, page, 844)
+			// The hidden message of a page without errors does not match
+			message := page.Locator("#currentPassword.is-invalid ~ #currentPasswordFeedback")
+
+			// The correct password with an invalid email starts the count again
+			save(t, map[string]string{"email": "foo", "currentPassword": "anotherpassword"})
+			for range 10 {
+				save(t, map[string]string{"email": "new@santa.com", "currentPassword": "wrong"})
+				helpers.Ok(t, checker.Locator(message).ToHaveText("Current password is incorrect"), "expected the password to be incorrect")
+			}
+
+			save(t, map[string]string{"email": "new@santa.com", "currentPassword": "anotherpassword"})
+			helpers.Ok(t, checker.Locator(message).ToHaveText(regexp.MustCompile(`^\s*Too many failed attempts\. Try again in \d+ minutes\.\s*$`)), "expected the password to be refused")
+			helpers.Ok(t, checker.Locator(page.Locator("#currentPassword")).ToBeFocused(), "expected the current password to be focused")
+			helpers.ExpectFieldInView(t, page, "currentPassword")
+		})
 
 		save(t, map[string]string{"firstName": "Bud"})
 		helpers.InfoFlashMessageShouldBe(t, page, checker, "Edited your profile!")

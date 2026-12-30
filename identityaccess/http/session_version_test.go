@@ -40,8 +40,8 @@ func newLoggingSessionVersionEnv(connPool *pgxpool.Pool, logger *slog.Logger, re
 	accessor := web.NewSessionAccessor(cookieStore, logger)
 	flashMessager := web.NewFlashMessager(logger, cookieStore)
 	profileRepo := store.NewProfileRepository(connPool)
-	profileSvc := identityaccess.NewProfileService(profileRepo, partymgmtstore.NewInvitationsRepository(connPool))
 	auth := &identityaccess.Authenticator{ProfileRepository: profileRepo}
+	profileSvc := identityaccess.NewProfileService(profileRepo, partymgmtstore.NewInvitationsRepository(connPool), auth)
 	if revoker == nil {
 		revoker = auth
 	}

@@ -39,8 +39,8 @@ func TestProfileUpdate(t *testing.T) {
 	t.Cleanup(connPool.Close)
 
 	repo := store.NewProfileRepository(connPool)
-	svc := identityaccess.NewProfileService(repo, partymgmtstore.NewInvitationsRepository(connPool))
 	auth := &identityaccess.Authenticator{ProfileRepository: repo}
+	svc := identityaccess.NewProfileService(repo, partymgmtstore.NewInvitationsRepository(connPool), auth)
 
 	tests := map[string]struct {
 		email, current, new, confirm string
@@ -167,8 +167,8 @@ func TestProfileUpdate_MalformedEmail(t *testing.T) {
 	connPool := testhelpers.SetupConnPool(ctx, t, "profile_update_malformed_email_schema")
 	t.Cleanup(connPool.Close)
 	repo := store.NewProfileRepository(connPool)
-	svc := identityaccess.NewProfileService(repo, partymgmtstore.NewInvitationsRepository(connPool))
 	auth := &identityaccess.Authenticator{ProfileRepository: repo}
+	svc := identityaccess.NewProfileService(repo, partymgmtstore.NewInvitationsRepository(connPool), auth)
 
 	tests := map[string]struct {
 		// stored is the email before the update. Malformed ones are from before the format was checked.
@@ -271,10 +271,10 @@ func TestProfileUpdate_PendingInvitations(t *testing.T) {
 		t.Run(name, func(t *testing.T) {
 			t.Cleanup(func() { testhelpers.CleanupAndResetDB(ctx, t, connPool, schemaName) })
 
-			svc := identityaccess.NewProfileService(repo, tc.linker)
+			svc := identityaccess.NewProfileService(repo, tc.linker, &identityaccess.Authenticator{})
 			// Signing up has to work even when tc.linker fails.
 			signUp := func(email string) int {
-				created, err := identityaccess.NewProfileService(repo, linker).CreateProfile(ctx, logger, identityaccess.SignupReq{
+				created, err := identityaccess.NewProfileService(repo, linker, &identityaccess.Authenticator{}).CreateProfile(ctx, logger, identityaccess.SignupReq{
 					Email: email, Password: password, FirstName: "Jane", LastName: "Doe",
 				})
 				testhelpers.Ok(t, err, "failed to create profile")
@@ -338,7 +338,7 @@ func TestLongestPasswordWithTextAdded(t *testing.T) {
 	connPool := testhelpers.SetupConnPool(ctx, t, "identityaccess_longest_password_schema")
 	t.Cleanup(connPool.Close)
 	repo := store.NewProfileRepository(connPool)
-	svc := identityaccess.NewProfileService(repo, partymgmtstore.NewInvitationsRepository(connPool))
+	svc := identityaccess.NewProfileService(repo, partymgmtstore.NewInvitationsRepository(connPool), &identityaccess.Authenticator{})
 
 	created, err := svc.CreateProfile(ctx, logger, identityaccess.SignupReq{Email: email, Password: longest, FirstName: "Jane", LastName: "Doe"})
 	testhelpers.Ok(t, err, "failed to create profile")
@@ -384,7 +384,7 @@ func TestProfileUpdate_MalformedStoredPassword(t *testing.T) {
 	ctx := context.Background()
 	connPool := testhelpers.SetupConnPool(ctx, t, schemaName)
 	t.Cleanup(connPool.Close)
-	svc := identityaccess.NewProfileService(store.NewProfileRepository(connPool), partymgmtstore.NewInvitationsRepository(connPool))
+	svc := identityaccess.NewProfileService(store.NewProfileRepository(connPool), partymgmtstore.NewInvitationsRepository(connPool), &identityaccess.Authenticator{})
 
 	for name, tc := range malformedStoredPasswords {
 		t.Run(name, func(t *testing.T) {

@@ -94,8 +94,8 @@ func newFullApp(t *testing.T, schema string) *fullApp {
 	profileRepo := iamstore.NewProfileRepository(connPool)
 	invitationsRepo := store.NewInvitationsRepository(connPool)
 	partyRepo := store.NewPartyRepository(connPool)
-	profileSvc := identityaccess.NewProfileService(profileRepo, invitationsRepo)
 	auth := &identityaccess.Authenticator{ProfileRepository: profileRepo}
+	profileSvc := identityaccess.NewProfileService(profileRepo, invitationsRepo, auth)
 	sessionStore := identityaccesshttp.NewSessionStore(accessor, auth, logger)
 
 	iamHandlers := identityaccesshttp.NewHandlers(renderer, flash, sessionStore, baseData, profileSvc, nil, auth, app.telemetry, logger)

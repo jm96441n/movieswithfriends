@@ -8,6 +8,7 @@ import (
 	"math"
 	"net/http"
 	"net/netip"
+	"time"
 
 	"github.com/jm96441n/movieswithfriends/identityaccess"
 	"github.com/jm96441n/movieswithfriends/metrics"
@@ -71,16 +72,20 @@ func (h *Handlers) LoginHandler(w http.ResponseWriter, r *http.Request) {
 	http.Redirect(w, r, cmp.Or(h.sessionStore.TakeReturnPath(w, r), "/profile"), http.StatusSeeOther)
 }
 
-// tooManyFailedLoginsMessage rounds the wait up to whole minutes, so that it never promises a login too early.
 func tooManyFailedLoginsMessage(err *identityaccess.TooManyFailedLoginsError) string {
-	wait := "1 minute"
-	if minutes := int(math.Ceil(err.RetryAfter.Minutes())); minutes > 1 {
-		wait = fmt.Sprintf("%d minutes", minutes)
-	}
+	wait := formatWait(err.RetryAfter)
 	if err.ByClient {
 		return fmt.Sprintf("Too many failed logins from your network. Try again in %s.", wait)
 	}
 	return fmt.Sprintf("Too many failed attempts for this email. Try again in %s.", wait)
+}
+
+// formatWait rounds the wait up to whole minutes, so that a message never promises a retry too early.
+func formatWait(wait time.Duration) string {
+	if minutes := int(math.Ceil(wait.Minutes())); minutes > 1 {
+		return fmt.Sprintf("%d minutes", minutes)
+	}
+	return "1 minute"
 }
 
 // setProfileSession logs the request's session in as the given profile.

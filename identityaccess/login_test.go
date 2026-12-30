@@ -273,7 +273,7 @@ func TestAuthenticator_Authenticate_ComparesPasswordForUnknownEmail(t *testing.T
 	repo := store.NewProfileRepository(connPool)
 	logger := slog.New(slog.DiscardHandler)
 
-	svc := identityaccess.NewProfileService(repo, partymgmtstore.NewInvitationsRepository(connPool))
+	svc := identityaccess.NewProfileService(repo, partymgmtstore.NewInvitationsRepository(connPool), &identityaccess.Authenticator{})
 	_, err := svc.CreateProfile(ctx, logger, identityaccess.SignupReq{
 		Email: "known@example.com", Password: "1Password", FirstName: "Jane", LastName: "Doe",
 	})

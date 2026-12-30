@@ -37,8 +37,9 @@ func NewAuthenticatorWithCompare(repo *store.ProfileRepository, compare func(has
 	return &Authenticator{ProfileRepository: repo, compare: compare}
 }
 
-// SetClock replaces the clock that failed logins are counted with.
+// SetClock replaces the clock that failed logins and incorrect current passwords are counted with.
 func (a *Authenticator) SetClock(now func() time.Time) {
 	a.attempts.now = now
 	a.clientAttempts.now = now
+	a.currentPasswordAttempts.now = now
 }
