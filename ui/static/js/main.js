@@ -2,6 +2,7 @@ document.addEventListener('DOMContentLoaded', () => {
   addForgetPagesListener()
   addCloseRestoredOverlaysListener()
   addSearchTextToSavedPagesListener()
+  addStopSearchOnBackListener()
   reopenRejectedFormOnBack()
   addFormValidationEventListener()
   focusServerError()
@@ -96,6 +97,42 @@ function addSearchTextToSavedPagesListener() {
     document
       .querySelector('input[name="search"]')
       ?.setAttribute('value', searchParams.get('search') ?? '')
+  })
+}
+
+// When the user goes back, stops the search that is still running. Otherwise its response would push the URL of that search,
+// but htmx would put the results into the page that the user has left
+function addStopSearchOnBackListener() {
+  const isSearch = (evt) => evt.detail.elt.matches('input[name="search"]')
+  let search = null
+  let restoring = null
+
+  document.body.addEventListener('htmx:beforeSend', function (evt) {
+    if (isSearch(evt)) {
+      search = evt.detail.xhr
+    }
+  })
+
+  // Aborting a search that has already ended does nothing
+  document.body.addEventListener('htmx:historyRestore', () => search?.abort())
+
+  // Without a copy of the page, htmx requests it, and the old page stays until the response arrives
+  document.body.addEventListener('htmx:historyCacheMiss', function (evt) {
+    const { xhr } = evt.detail
+    restoring = xhr
+    xhr.addEventListener('loadend', () => {
+      if (restoring === xhr) {
+        restoring = null
+      }
+    })
+    search?.abort()
+  })
+
+  // Until then, htmx would still send a search that was waiting for the delay of the box or for the search before it
+  document.body.addEventListener('htmx:beforeRequest', function (evt) {
+    if (restoring && isSearch(evt)) {
+      evt.preventDefault()
+    }
   })
 }
 
@@ -274,7 +311,7 @@ function addHtmxErrorAlertListener() {
   let failure = { shownAt: 0, keys: [] }
 
   // Not htmx:afterRequest, htmx:sendError and htmx:timeout, which do not get here if another response has replaced the
-  // element. An aborted request shows no alert, because another response is opening a new page
+  // element. An aborted request shows no alert, because another response is opening a new page or the user has gone back
   document.body.addEventListener('htmx:beforeSend', function (evt) {
     if (!isUserAction(evt)) {
       return

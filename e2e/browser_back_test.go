@@ -5,6 +5,7 @@ import (
 	"regexp"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/mxschmitt/playwright-go"
 
@@ -331,6 +332,103 @@ func TestBrowserBack(t *testing.T) {
 		expectSearch("")
 		helpers.Equals(t, 4, len(requests))
 	})
+
+	// A search can be running, waiting for the one before it, or waiting for the delay of the search box.
+	for name, saved := range map[string]bool{"that htmx has saved": true, "that htmx no longer remembers": false} {
+		t.Run("during a search, to a page "+name, func(t *testing.T) {
+			page := newPage(t)
+			logIn(t, page)
+			held := make(chan playwright.Route, 10)
+			hold := func(route playwright.Route) { held <- route }
+			next := func() playwright.Route {
+				t.Helper()
+				select {
+				case route := <-held:
+					return route
+				case <-time.After(10 * time.Second):
+					t.Fatal("expected a request")
+					return nil
+				}
+			}
+			helpers.Ok(t, page.Route("**/movies?search=*", func(route playwright.Route) {
+				_, term, _ := strings.Cut(route.Request().URL(), "search=")
+				if term != "matrix" && term != "heat" {
+					hold(route)
+					return
+				}
+				_ = route.Fulfill(playwright.RouteFulfillOptions{ContentType: playwright.String("text/html"), Body: "Results for " + term + "."})
+			}), "could not answer the searches")
+			results := asserter.Locator(page.Locator("#search-results"))
+			box := page.GetByLabel("Search", playwright.PageGetByLabelOptions{Exact: playwright.Bool(true)})
+			// Longer than the delay of the search box
+			waitForDelay := func() { page.WaitForTimeout(1000) }
+			expectFirstPage := func() {
+				t.Helper()
+				helpers.Ok(t, asserter.Page(page).ToHaveURL(baseURL+"/movies"), "expected the page without a search")
+				helpers.Ok(t, asserter.Locator(box).ToHaveValue(""), "expected an empty search box")
+				helpers.Ok(t, results.Not().ToContainText("Results for"), "expected no results")
+				helpers.Ok(t, asserter.Locator(page.Locator("#htmx-error, .htmx-request")).ToHaveCount(0), "expected no error and no running request")
+			}
+			// goBack goes back to the first page. With saved false, beforeRestore runs before htmx gets that page.
+			goBack := func(back func() error, beforeRestore func()) {
+				t.Helper()
+				if saved {
+					helpers.Ok(t, back(), "could not go back")
+					expectFirstPage()
+					beforeRestore()
+					return
+				}
+				_, err := page.Evaluate(`() => localStorage.removeItem("htmx-history-cache")`)
+				helpers.Ok(t, err, "could not clear the history of htmx")
+				helpers.Ok(t, page.Route("**/movies", hold), "could not hold the page")
+				helpers.Ok(t, back(), "could not go back")
+				restore := next()
+				helpers.Equals(t, baseURL+"/movies", restore.Request().URL())
+				beforeRestore()
+				helpers.Ok(t, asserter.Page(page).ToHaveURL(baseURL+"/movies"), "expected the URL to stay the same")
+				helpers.Ok(t, restore.Continue(), "could not load the page")
+				helpers.Ok(t, page.Unroute("**/movies"), "could not stop holding the page")
+			}
+			goForward := func() {
+				t.Helper()
+				_, err := page.GoForward()
+				helpers.Ok(t, err, "could not go forward")
+				expectSearchPage(t, page, "matrix")
+				helpers.Ok(t, results.ToHaveText("Results for matrix."), "expected the results of the search")
+			}
+
+			_, err := page.Goto(baseURL + "/movies")
+			helpers.Ok(t, err, "could not go to the search page")
+			search(t, page, "matrix")
+
+			helpers.Ok(t, box.Fill("running"), "could not type a search")
+			running := next()
+			helpers.Ok(t, box.Fill("queued"), "could not type another search")
+			waitForDelay()
+			goBack(func() error { _, err := page.GoBack(); return err }, func() {
+				// Fails if the browser has given up the request
+				_ = running.Fulfill(playwright.RouteFulfillOptions{ContentType: playwright.String("text/html"), Body: "Results for running."})
+				waitForDelay()
+			})
+			expectFirstPage()
+			goForward()
+
+			goBack(func() error {
+				_, err := box.Evaluate(`(input) => {
+					input.value = 'delayed'
+					input.dispatchEvent(new Event('input', { bubbles: true }))
+					history.back()
+				}`, nil)
+				return err
+			}, waitForDelay)
+			expectFirstPage()
+			goForward()
+			helpers.Equals(t, 0, len(held))
+
+			search(t, page, "heat")
+			helpers.Ok(t, results.ToHaveText("Results for heat."), "expected the results of the new search")
+		})
+	}
 
 	// The copies that htmx saves can have open menus and dialogs, but Bootstrap does not know the restored elements.
 	openSearches := func(t *testing.T) playwright.Page {
