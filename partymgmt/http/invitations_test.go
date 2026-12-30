@@ -366,6 +366,25 @@ func TestCreateInviteHandler(t *testing.T) {
 	testhelpers.Equals(t, registeredBody, unregisteredBody)
 }
 
+func TestCreateInviteHandler_InvitedAgain(t *testing.T) {
+	t.Parallel()
+
+	ctx := t.Context()
+	connPool := testhelpers.SetupConnPool(ctx, t, "partymgmt_http_invited_again_schema")
+	app, f := newPartyApp(t, connPool), seedPartyFixture(ctx, t, connPool)
+
+	for i, email := range []string{"sam@example.com", " Sam@Example.com "} {
+		rec := app.send(f.idOwner, http.MethodPost, "/invitations", url.Values{"email": {email}, "partyID": {fmt.Sprint(f.idParty)}}, true)
+		testhelpers.Equals(t, http.StatusOK, rec.Code)
+		body := rec.Body.String()
+		testhelpers.Equals(t, 1, strings.Count(body, ">sam@example.com</div>"))
+		testhelpers.Equals(t, i == 0, strings.Contains(body, ">Invited sam@example.com</div>"))
+		testhelpers.Equals(t, i == 1, strings.Contains(body, ">sam@example.com is already invited</div>"))
+		testhelpers.Assert(t, strings.Contains(body, `value=""`), "expected an empty field")
+		testhelpers.Assert(t, !strings.Contains(body, "is-invalid"), "expected no error")
+	}
+}
+
 func TestCreateInviteHandler_InvalidEmail(t *testing.T) {
 	t.Parallel()
 

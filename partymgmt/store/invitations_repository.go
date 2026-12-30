@@ -22,10 +22,14 @@ func NewInvitationsRepository(db *pgxpool.Pool) InvitationsRepository {
 type invitationAssignFunc func(string, time.Time)
 
 const getInvitationsForPartyQuery = `
-  SELECT email, created_at
+  SELECT email, min(created_at) AS invited_at
   FROM invitations
-  WHERE id_party = $1`
+  WHERE id_party = $1
+  GROUP BY email
+  ORDER BY invited_at, email`
 
+// GetInvitationsForParty passes each invited email to assignFn once, with the date of its first invitation. An email can
+// have several invitations, see CreateInvite.
 func (i InvitationsRepository) GetInvitationsForParty(ctx context.Context, idParty int, assignFn invitationAssignFunc) error {
 	rows, err := i.db.Query(ctx, getInvitationsForPartyQuery, idParty)
 	if err != nil {
@@ -74,41 +78,58 @@ func lockInvitedEmail(ctx context.Context, txn pgx.Tx, email string) error {
 }
 
 const createInviteQuery = `
-  INSERT INTO invitations (id_party, email, id_profile)
-  VALUES ($1, $2::text, (
-    SELECT profiles.id_profile
-    FROM profiles
-    JOIN accounts ON accounts.id_account = profiles.id_account
-    WHERE accounts.email = $2::text
-  ))`
+  WITH invited AS (
+    SELECT (
+      SELECT profiles.id_profile
+      FROM profiles
+      JOIN accounts ON accounts.id_account = profiles.id_account
+      WHERE accounts.email = $2::text
+    ) AS id_profile
+  ), created AS (
+    INSERT INTO invitations (id_party, email, id_profile)
+    SELECT $1, $2::text, invited.id_profile
+    FROM invited
+    WHERE NOT EXISTS (
+      SELECT 1 FROM invitations
+      WHERE invitations.id_party = $1 AND invitations.email = $2::text
+      AND invitations.id_profile IS NOT DISTINCT FROM invited.id_profile
+    )
+  )
+  -- This does not see the row inserted above.
+  SELECT EXISTS (SELECT 1 FROM invitations WHERE id_party = $1 AND email = $2::text)`
 
 // CreateInvite invites the email to the party. The invitation belongs to the profile that has the email or, if there is
 // none, to no profile until LinkInvitations assigns it. The email has to be normalized, which is how accounts store it.
-func (i InvitationsRepository) CreateInvite(ctx context.Context, idParty int, email string) error {
+//
+// It reports whether the party had already invited the email. Then it only adds an invitation if the existing ones belong to
+// others: a profile keeps its invitation when it changes its email, and whoever has the email now or gets it later needs
+// their own. That is why the table has no unique constraint on the party and email. The lock keeps simultaneous invites from
+// adding the same invitation twice. LinkInvitations can still give a profile a second one if it gets a former email back.
+func (i InvitationsRepository) CreateInvite(ctx context.Context, idParty int, email string) (alreadyInvited bool, err error) {
 	ctx, span, _ := metrics.SpanFromContext(ctx, "InvitationsRepository.CreateInvite")
 	defer span.End()
 	txn, err := i.db.BeginTx(ctx, pgx.TxOptions{IsoLevel: pgx.ReadCommitted})
 	if err != nil {
-		return fmt.Errorf("failed to begin transaction: %w", err)
+		return false, fmt.Errorf("failed to begin transaction: %w", err)
 	}
 
 	defer txn.Rollback(ctx)
 
 	err = lockInvitedEmail(ctx, txn, email)
 	if err != nil {
-		return err
+		return false, err
 	}
 
-	_, err = txn.Exec(ctx, createInviteQuery, idParty, email)
+	err = txn.QueryRow(ctx, createInviteQuery, idParty, email).Scan(&alreadyInvited)
 	if err != nil {
-		return fmt.Errorf("failed to insert invitation: %w", err)
+		return false, fmt.Errorf("failed to insert invitation: %w", err)
 	}
 
 	err = txn.Commit(ctx)
 	if err != nil {
-		return fmt.Errorf("failed to commit invitation: %w", err)
+		return false, fmt.Errorf("failed to commit invitation: %w", err)
 	}
-	return nil
+	return alreadyInvited, nil
 }
 
 const linkInvitationsQuery = `

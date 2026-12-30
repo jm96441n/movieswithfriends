@@ -103,7 +103,8 @@ func TestProfileUpdate_Overlap(t *testing.T) {
 
 			testhelpers.Ok(t, firstCopy.Update(ctx, logger, changeEmail), "failed to change the email")
 			for email := range tc.wantLinked {
-				testhelpers.Ok(t, invitationsSvc.CreateInvite(ctx, idParty, email), "failed to invite")
+				_, err := invitationsSvc.CreateInvite(ctx, idParty, email)
+				testhelpers.Ok(t, err, "failed to invite")
 			}
 			testhelpers.Ok(t, secondCopy.Update(ctx, logger, second), "failed to save the second copy")
 
@@ -206,7 +207,8 @@ func TestProfileUpdate_OverlapWithPasswordChange(t *testing.T) {
 			testhelpers.Ok(t, err, "failed to create the other profile")
 			idParty, err := partymgmtstore.NewPartyRepository(connPool).CreateParty(ctx, other.ID, "party", "party1")
 			testhelpers.Ok(t, err, "failed to create party")
-			testhelpers.Ok(t, partymgmt.NewInvitationsService(invitationsRepo).CreateInvite(ctx, idParty, secondEmail), "failed to invite")
+			_, err = partymgmt.NewInvitationsService(invitationsRepo).CreateInvite(ctx, idParty, secondEmail)
+			testhelpers.Ok(t, err, "failed to invite")
 
 			firstCopy, err = identityaccess.NewProfileService(repo, linker).GetProfileByID(ctx, created.ID)
 			testhelpers.Ok(t, err, "failed to get the first copy")

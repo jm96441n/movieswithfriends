@@ -62,14 +62,18 @@ func TestSignUpHandler_PendingInvitations(t *testing.T) {
 	err := connPool.QueryRow(ctx, "insert into profiles (first_name, last_name) values ('Olive', 'Test') returning id_profile").Scan(&idOwner)
 	testhelpers.Ok(t, err, "failed to insert owner")
 	for shortID, emails := range map[string][]string{
-		"party1": {"ingrid@example.com", "Ingrid@Example.com"},
+		"party1": {"Ingrid@Example.com"},
 		"party2": {" INGRID@example.com "},
 		"party3": {"sam@example.com"},
 	} {
 		idParty, err := partyRepo.CreateParty(ctx, idOwner, shortID, shortID)
 		testhelpers.Ok(t, err, "failed to create party")
 		for _, email := range emails {
-			testhelpers.Ok(t, invitationsSvc.CreateInvite(ctx, idParty, email), "failed to invite")
+			_, err := invitationsSvc.CreateInvite(ctx, idParty, email)
+			testhelpers.Ok(t, err, "failed to invite")
+		}
+		if shortID == "party1" {
+			testhelpers.InsertInvitation(ctx, t, connPool, idParty, nil, "ingrid@example.com")
 		}
 	}
 
@@ -105,7 +109,7 @@ func TestSignUpHandler_PendingInvitations(t *testing.T) {
 	testhelpers.Ok(t, err, "failed to get parties")
 	testhelpers.Equals(t, 0, len(parties))
 
-	// The party that sent two invitations is listed once, and accepting uses up both.
+	// The party with two invitations, which older versions created, is listed once, and accepting uses up both.
 	names := map[string]partymgmt.Party{}
 	for _, party := range invited {
 		names[party.Name] = party

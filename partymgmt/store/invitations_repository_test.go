@@ -5,9 +5,12 @@ import (
 	"errors"
 	"fmt"
 	"os"
+	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 
+	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgxpool"
 	"github.com/jm96441n/movieswithfriends/partymgmt/store"
 	"github.com/jm96441n/movieswithfriends/testhelpers"
@@ -77,8 +80,9 @@ func TestCreateInvite(t *testing.T) {
 	}
 	for name, tc := range tests {
 		t.Run(name, func(t *testing.T) {
-			err := store.NewInvitationsRepository(connPool).CreateInvite(ctx, idParty, tc.email)
+			alreadyInvited, err := store.NewInvitationsRepository(connPool).CreateInvite(ctx, idParty, tc.email)
 			testhelpers.Ok(t, err, "failed to invite")
+			testhelpers.Equals(t, false, alreadyInvited)
 
 			var id int
 			err = connPool.QueryRow(ctx, "select id_invitation from invitations where id_party = $1 and email = $2", idParty, tc.email).Scan(&id)
@@ -86,6 +90,98 @@ func TestCreateInvite(t *testing.T) {
 			assertInvitationProfile(ctx, t, connPool, id, tc.want)
 		})
 	}
+}
+
+func TestCreateInvite_Again(t *testing.T) {
+	t.Parallel()
+
+	const email = "again@example.com"
+	ctx := t.Context()
+	connPool := testhelpers.SetupConnPool(ctx, t, fmt.Sprintf("%s_create_invite_again_schema", baseSchemaName))
+	repo := store.NewInvitationsRepository(connPool)
+	idHolder := seedProfileWithEmail(ctx, t, connPool, email)
+	idFormerHolder := seedProfileWithEmail(ctx, t, connPool, "changed@example.com")
+
+	// The profiles are those of the invitations to the email, where nil means that the invitation belongs to nobody yet.
+	tests := map[string]struct {
+		noHolder         bool
+		existing, wanted []*int
+	}{
+		"same holder":                   {existing: []*int{&idHolder}, wanted: []*int{&idHolder}},
+		"former and current holder":     {existing: []*int{&idFormerHolder}, wanted: []*int{&idFormerHolder, &idHolder}},
+		"unlinked, now held":            {existing: []*int{nil}, wanted: []*int{nil, &idHolder}},
+		"nobody has it":                 {noHolder: true, existing: []*int{nil}, wanted: []*int{nil}},
+		"former holder, nobody has it":  {noHolder: true, existing: []*int{&idFormerHolder}, wanted: []*int{&idFormerHolder, nil}},
+		"duplicates from older version": {existing: []*int{&idHolder, &idHolder}, wanted: []*int{&idHolder, &idHolder}},
+	}
+	for name, tc := range tests {
+		t.Run(name, func(t *testing.T) {
+			invited := email
+			if tc.noHolder {
+				invited = "nobody@example.com"
+			}
+			idParty := seedParty(ctx, t, connPool, name, name[:6])
+			t.Cleanup(func() {
+				_, err := connPool.Exec(ctx, "delete from invitations; delete from parties")
+				testhelpers.Ok(t, err, "failed to delete the party")
+			})
+			for _, idProfile := range tc.existing {
+				testhelpers.InsertInvitation(ctx, t, connPool, idParty, idProfile, invited)
+			}
+			var first time.Time
+			testhelpers.Ok(t, connPool.QueryRow(ctx, "select min(created_at) from invitations").Scan(&first), "failed to get the first date")
+
+			// The second one has nothing left to add.
+			for range 2 {
+				alreadyInvited, err := repo.CreateInvite(ctx, idParty, invited)
+				testhelpers.Ok(t, err, "failed to invite")
+				testhelpers.Assert(t, alreadyInvited, "expected the email to be invited already")
+			}
+
+			rows, err := connPool.Query(ctx, "select id_profile from invitations order by id_invitation")
+			testhelpers.Ok(t, err, "failed to get invitations")
+			got, err := pgx.CollectRows(rows, pgx.RowTo[*int])
+			testhelpers.Ok(t, err, "failed to read invitations")
+			testhelpers.Equals(t, tc.wanted, got)
+
+			listed := 0
+			err = repo.GetInvitationsForParty(ctx, idParty, func(gotEmail string, invitedAt time.Time) {
+				listed++
+				testhelpers.Equals(t, invited, gotEmail)
+				testhelpers.Assert(t, invitedAt.Equal(first), "expected the date of the first invitation %s, got %s", first, invitedAt)
+			})
+			testhelpers.Ok(t, err, "failed to list invitations")
+			testhelpers.Equals(t, 1, listed)
+		})
+	}
+}
+
+func TestCreateInvite_AtTheSameTime(t *testing.T) {
+	t.Parallel()
+
+	ctx := t.Context()
+	connPool := testhelpers.SetupConnPool(ctx, t, fmt.Sprintf("%s_create_invite_same_time_schema", baseSchemaName))
+	repo := store.NewInvitationsRepository(connPool)
+	idParty := seedParty(ctx, t, connPool, "party", "party1")
+
+	var created atomic.Int64
+	var wg sync.WaitGroup
+	for range 4 {
+		wg.Go(func() {
+			alreadyInvited, err := repo.CreateInvite(ctx, idParty, "simultaneous@example.com")
+			if err != nil {
+				t.Errorf("failed to invite: %v", err)
+			} else if !alreadyInvited {
+				created.Add(1)
+			}
+		})
+	}
+	wg.Wait()
+
+	var count int
+	testhelpers.Ok(t, connPool.QueryRow(ctx, "select count(*) from invitations").Scan(&count), "failed to count invitations")
+	testhelpers.Equals(t, 1, count)
+	testhelpers.Equals(t, int64(1), created.Load())
 }
 
 func TestInvitedEmailLock(t *testing.T) {
@@ -121,8 +217,11 @@ func TestInvitedEmailLock(t *testing.T) {
 	testhelpers.Ok(t, repo.LinkInvitations(ctx, holder, idIngrid, "locked@example.com"), "failed to link invitations")
 
 	waiting := map[string]func(ctx context.Context) error{
-		"inviting": func(ctx context.Context) error { return repo.CreateInvite(ctx, idParty, "locked@example.com") },
-		"linking":  func(ctx context.Context) error { return link(ctx, idSam, "locked@example.com") },
+		"inviting": func(ctx context.Context) error {
+			_, err := repo.CreateInvite(ctx, idParty, "locked@example.com")
+			return err
+		},
+		"linking": func(ctx context.Context) error { return link(ctx, idSam, "locked@example.com") },
 	}
 	for name, wait := range waiting {
 		t.Run(name+" stops waiting when canceled", func(t *testing.T) {
@@ -143,7 +242,8 @@ func TestInvitedEmailLock(t *testing.T) {
 
 	// These would wait until the context times out if they needed the same lock.
 	t.Run("other emails do not wait", func(t *testing.T) {
-		testhelpers.Ok(t, repo.CreateInvite(ctx, idParty, "not-locked@example.com"), "failed to invite")
+		_, err := repo.CreateInvite(ctx, idParty, "not-locked@example.com")
+		testhelpers.Ok(t, err, "failed to invite")
 		testhelpers.Ok(t, link(ctx, idSam, "not-locked@example.com"), "failed to link invitations")
 	})
 }

@@ -39,7 +39,8 @@ func TestInvitationDuringEmailAssignment(t *testing.T) {
 	invitationsRepo := partymgmtstore.NewInvitationsRepository(connPool)
 	invitationsSvc := partymgmt.NewInvitationsService(invitationsRepo)
 	invite := func(idParty int) error {
-		return invitationsSvc.CreateInvite(ctx, idParty, invitedEmail)
+		_, err := invitationsSvc.CreateInvite(ctx, idParty, invitedEmail)
+		return err
 	}
 
 	signUp := func(linker identityaccess.InvitationLinker, email string) error {

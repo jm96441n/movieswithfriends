@@ -26,7 +26,7 @@ func (h *Handlers) createInvite(w http.ResponseWriter, r *http.Request, party pa
 		PartyID:   partyID,
 		Submitted: true,
 	}
-	err := h.invitationsService.CreateInvite(ctx, partyID, email)
+	alreadyInvited, err := h.invitationsService.CreateInvite(ctx, partyID, email)
 	switch {
 	case errors.Is(err, identityaccess.ErrEmptyEmail), errors.Is(err, identityaccess.ErrEmailTooLong), errors.Is(err, identityaccess.ErrEmailMalformed):
 		templateData.Email = email
@@ -40,6 +40,7 @@ func (h *Handlers) createInvite(w http.ResponseWriter, r *http.Request, party pa
 	default:
 		logger.InfoContext(ctx, "successfully invited user")
 		templateData.InvitedEmail = identityaccess.NormalizeEmail(email)
+		templateData.AlreadyInvited = alreadyInvited
 	}
 
 	invited, err := h.invitationsService.GetInvitationsForParty(ctx, partyID)

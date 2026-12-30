@@ -51,7 +51,7 @@ func TestInvitationsService_CreateInvite_InvalidEmail(t *testing.T) {
 	for name, tc := range tests {
 		t.Run(name, func(t *testing.T) {
 			t.Parallel()
-			if err := svc.CreateInvite(t.Context(), 1, tc.email); !errors.Is(err, tc.wantErr) {
+			if _, err := svc.CreateInvite(t.Context(), 1, tc.email); !errors.Is(err, tc.wantErr) {
 				t.Errorf("expected %v, got %v", tc.wantErr, err)
 			}
 		})

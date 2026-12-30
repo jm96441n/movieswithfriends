@@ -4,7 +4,7 @@
     {{ if .Submitted }}
       <!-- Only the text goes into the status, because screen readers may miss a new element with role="status" -->
       <div hx-swap-oob="innerHTML:#inviteStatus">
-        {{- with .InvitedEmail }}Invited {{ . }}{{ end -}}
+        {{- with .InvitedEmail }}{{ if $.AlreadyInvited }}{{ . }} is already invited{{ else }}Invited {{ . }}{{ end }}{{ end -}}
       </div>
     {{ end }}
     {{ if gt (len .CreateErrorMsg) 0 }}

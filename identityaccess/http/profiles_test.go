@@ -529,9 +529,11 @@ func TestProfileEditHandler_PendingInvitations(t *testing.T) {
 	idJoined, err := partyRepo.CreateParty(ctx, idOwner, "joined", "party2")
 	testhelpers.Ok(t, err, "failed to create party")
 	testhelpers.Ok(t, partyRepo.CreatePartyMember(ctx, idProfile, idJoined), "failed to join party")
-	for _, id := range []int{idParty, idParty, idJoined} {
-		testhelpers.Ok(t, invitationsSvc.CreateInvite(ctx, id, "Janet@Example.com"), "failed to invite")
+	for _, id := range []int{idParty, idJoined} {
+		_, err := invitationsSvc.CreateInvite(ctx, id, "Janet@Example.com")
+		testhelpers.Ok(t, err, "failed to invite")
 	}
+	testhelpers.InsertInvitation(ctx, t, env.connPool, idParty, nil, "janet@example.com")
 
 	getInvited := func() []partymgmt.Party {
 		watcher, err := watcherSvc.NewWatcher(ctx, idProfile)
@@ -554,7 +556,7 @@ func TestProfileEditHandler_PendingInvitations(t *testing.T) {
 
 	testhelpers.Equals(t, http.StatusSeeOther, env.submit(t, logger, idProfile, form).Code)
 
-	// The party that sent two invitations is listed once, the joined one isn't, and accepting uses up both.
+	// The party with two invitations, which older versions created, is listed once, the joined one isn't, and accepting uses up both.
 	invited := getInvited()
 	testhelpers.Equals(t, 1, len(invited))
 	testhelpers.Equals(t, "invited", invited[0].Name)

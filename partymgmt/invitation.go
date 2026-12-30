@@ -43,13 +43,14 @@ func (i InvitationsService) GetInvitationsForParty(ctx context.Context, idParty 
 	return invites, nil
 }
 
-// CreateInvite invites the email to the party, whether or not it has an account. It returns the errors of
-// identityaccess.ValidateEmail for an email that no new account may use, because nobody could sign up to accept it.
-func (i InvitationsService) CreateInvite(ctx context.Context, idParty int, email string) error {
+// CreateInvite invites the email to the party, whether or not it has an account, and reports whether the party had already
+// invited it, which is not an error. It returns the errors of identityaccess.ValidateEmail for an email that no new account
+// may use, because nobody could sign up to accept it.
+func (i InvitationsService) CreateInvite(ctx context.Context, idParty int, email string) (alreadyInvited bool, err error) {
 	email = identityaccess.NormalizeEmail(email)
-	err := identityaccess.ValidateEmail(email)
+	err = identityaccess.ValidateEmail(email)
 	if err != nil {
-		return err
+		return false, err
 	}
 
 	return i.db.CreateInvite(ctx, idParty, email)

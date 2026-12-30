@@ -461,12 +461,17 @@ func testFocusAfterInvite(ctx context.Context, testConn *pgxpool.Pool, page play
 		}
 		for _, tc := range []struct{ name, email, message, status string }{
 			{"success", "buddy@santa.com", "buddy@santa.com", "Invited buddy@santa.com"},
+			{"invited again", "buddy@santa.com", "buddy@santa.com", "buddy@santa.com is already invited"},
 			{"empty", "", "Email is required", ""},
 			{"malformed", "buddy", "Enter a valid email address, like name@example.com", ""},
 			{"general error", "grinch@santa.com", "There was an error inviting this member, try again.", ""},
 		} {
 			for key, submitForm := range submit {
 				t.Run(tc.name+" with "+key, func(t *testing.T) {
+					if tc.name == "success" {
+						_, err := testConn.Exec(ctx, `DELETE FROM invitations WHERE id_party = $1`, partyID)
+						helpers.Ok(t, err, "could not delete the earlier invite")
+					}
 					_, err := body.Evaluate("body => body.dataset.old = 'true'", nil)
 					helpers.Ok(t, err, "could not mark the old form")
 					helpers.Ok(t, email.Fill(tc.email), "could not enter the email")
@@ -478,6 +483,7 @@ func testFocusAfterInvite(ctx context.Context, testConn *pgxpool.Pool, page play
 					helpers.Ok(t, asserter.Locator(email).ToBeFocused(), "expected the focus in the email field")
 					helpers.Ok(t, asserter.Locator(status).ToHaveText(tc.status), "expected the status %q", tc.status)
 					helpers.Ok(t, asserter.Locator(status).ToHaveAttribute("data-original", "true"), "expected the same live region")
+					helpers.Ok(t, asserter.Locator(body.GetByText("buddy@santa.com")).ToHaveCount(1), "expected one pending invite")
 				})
 			}
 		}
