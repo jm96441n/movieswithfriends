@@ -7,6 +7,7 @@ import (
 	"log/slog"
 	"net/http"
 	"net/http/httptest"
+	"net/netip"
 	"net/url"
 	"strings"
 	"testing"
@@ -63,7 +64,7 @@ func (e *sessionVersionEnv) createProfile(t *testing.T, email string) identityac
 
 	created, err := e.profileSvc.CreateProfile(context.Background(), slog.New(slog.DiscardHandler), identityaccess.SignupReq{
 		Email: email, Password: profileEditPassword, FirstName: "Jane", LastName: "Doe",
-	})
+	}, netip.Prefix{})
 	testhelpers.Ok(t, err, "failed to create profile")
 	return created
 }

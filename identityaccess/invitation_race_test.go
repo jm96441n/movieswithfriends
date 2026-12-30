@@ -3,6 +3,7 @@ package identityaccess_test
 import (
 	"context"
 	"log/slog"
+	"net/netip"
 	"testing"
 	"time"
 
@@ -46,7 +47,7 @@ func TestInvitationDuringEmailAssignment(t *testing.T) {
 	signUp := func(linker identityaccess.InvitationLinker, email string) error {
 		_, err := identityaccess.NewProfileService(repo, linker, &identityaccess.Authenticator{}).CreateProfile(ctx, logger, identityaccess.SignupReq{
 			Email: email, Password: password, FirstName: "Jane", LastName: "Doe",
-		})
+		}, netip.Prefix{})
 		return err
 	}
 	// Each of these gives a profile the invited email.

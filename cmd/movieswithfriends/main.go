@@ -442,7 +442,7 @@ func newServer(ctx context.Context, telemetry metrics.TelemetryProvider) (*http.
 	)
 	identityAccessHandlers.ClientIPHeader = os.Getenv("CLIENT_IP_HEADER")
 	if identityAccessHandlers.ClientIPHeader == "" {
-		logger.Info("CLIENT_IP_HEADER is not set, failed logins are not limited per client")
+		logger.Info("CLIENT_IP_HEADER is not set, failed logins and signups are not limited per client")
 	}
 
 	staticRoutes := &web.StaticRoutes{
@@ -491,8 +491,8 @@ func newHTTPServer(addr string, handler http.Handler, logger *slog.Logger, telem
 		ErrorLog:    slog.NewLogLogger(logger.Handler(), slog.LevelError),
 		IdleTimeout: time.Minute,
 		ReadTimeout: readTimeout,
-		// The time limits on calls during a request in partymgmt/tmdb_client.go and maxPasswordCheckWait in
-		// identityaccess/login.go must stay well below this.
+		// The time limits on calls during a request in partymgmt/tmdb_client.go, maxPasswordCheckWait in
+		// identityaccess/login.go and defaultSignUpTimeout in identityaccess/http/signup.go must stay well below this.
 		WriteTimeout: 10 * time.Second,
 	}
 }

@@ -73,7 +73,7 @@ func TestProfileUpdate_Overlap(t *testing.T) {
 			t.Cleanup(func() { testhelpers.CleanupAndResetDB(ctx, t, connPool, schemaName) })
 			created, err := identityaccess.NewProfileService(repo, invitationsRepo, auth).CreateProfile(ctx, logger, identityaccess.SignupReq{
 				Email: oldEmail, Password: password, FirstName: "Jane", LastName: "Doe",
-			})
+			}, netip.Prefix{})
 			testhelpers.Ok(t, err, "failed to create profile")
 			profile, err := identityaccess.NewProfileService(repo, linker, auth).GetProfileByID(ctx, created.ID)
 			testhelpers.Ok(t, err, "failed to get profile")
@@ -201,9 +201,9 @@ func TestProfileUpdate_OverlapWithPasswordChange(t *testing.T) {
 			t.Helper()
 			t.Cleanup(func() { testhelpers.CleanupAndResetDB(ctx, t, connPool, schemaName) })
 			svc := identityaccess.NewProfileService(repo, invitationsRepo, auth)
-			created, err := svc.CreateProfile(ctx, logger, identityaccess.SignupReq{Email: oldEmail, Password: password, FirstName: "Jane", LastName: "Doe"})
+			created, err := svc.CreateProfile(ctx, logger, identityaccess.SignupReq{Email: oldEmail, Password: password, FirstName: "Jane", LastName: "Doe"}, netip.Prefix{})
 			testhelpers.Ok(t, err, "failed to create profile")
-			other, err := svc.CreateProfile(ctx, logger, identityaccess.SignupReq{Email: takenEmail, Password: password, FirstName: "Olive", LastName: "Test"})
+			other, err := svc.CreateProfile(ctx, logger, identityaccess.SignupReq{Email: takenEmail, Password: password, FirstName: "Olive", LastName: "Test"}, netip.Prefix{})
 			testhelpers.Ok(t, err, "failed to create the other profile")
 			idParty, err := partymgmtstore.NewPartyRepository(connPool).CreateParty(ctx, other.ID, "party", "party1")
 			testhelpers.Ok(t, err, "failed to create party")

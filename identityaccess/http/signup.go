@@ -11,10 +11,10 @@ import (
 	"github.com/jm96441n/movieswithfriends/identityaccess"
 )
 
-// defaultSignUpTimeout covers hashing the password as well as the database work. Hashing is deliberately slow, and slower
-// still when signups compete for the CPU. It is below the server's write timeout, so that a signup that does run out of
-// time still gets an error page.
-const defaultSignUpTimeout = 5 * time.Second
+// defaultSignUpTimeout covers hashing the password as well as the database work. Hashing is deliberately slow, and may first
+// wait for that of others for up to maxPasswordCheckWait in identityaccess/login.go, so this leaves some time after the
+// longest wait. It is below the server's write timeout, so that a signup that does run out of time still gets an error page.
+const defaultSignUpTimeout = 7 * time.Second
 
 // SignUpShowHandler displays the signup form.
 func (h *Handlers) SignUpShowHandler(w http.ResponseWriter, r *http.Request) {
@@ -32,8 +32,18 @@ func (h *Handlers) SignUpHandler(w http.ResponseWriter, r *http.Request) {
 	defer r.Body.Close()
 
 	req := parseSignUpForm(r)
-	profile, err := h.profileService.CreateProfile(ctx, logger, req)
+	profile, err := h.profileService.CreateProfile(ctx, logger, req, h.clientNetwork(r, logger))
 	if err != nil {
+		var tooManyErr *identityaccess.TooManySignupsError
+		if errors.As(err, &tooManyErr) {
+			// No field is wrong, so the message gets the focus and no field is marked.
+			h.flashMessager.SetFocusedErrorFlashMessage(w, r, fmt.Sprintf("Too many signups from your network. Try again in %s.", formatWait(tooManyErr.RetryAfter)))
+			data := h.NewSignupTemplateData(r, w, "/signup")
+			data.setSubmitted(req)
+			h.renderer.Render(w, r, http.StatusBadRequest, "signup/show.gohtml", data)
+			return
+		}
+
 		var signupErr *identityaccess.SignupValidationError
 
 		if errors.Is(err, identityaccess.ErrAccountExists) {

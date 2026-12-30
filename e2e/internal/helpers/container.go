@@ -34,6 +34,10 @@ func SetupDBContainer(ctx context.Context, t *testing.T) *postgres.PostgresConta
 	return dbCtr
 }
 
+// ClientIPHeader names the header with the client's address. Browsers do not send it, so only the tests that set it are
+// limited per client.
+const ClientIPHeader = "CF-Connecting-IP"
+
 type logConsumer struct{}
 
 func (g *logConsumer) Accept(l testcontainers.Log) {
@@ -63,6 +67,7 @@ func SetupAppContainer(ctx context.Context, t *testing.T, pgCtr *postgres.Postgr
 			"DB_DATABASE_NAME":      "movieswithfriends",
 			"TMDB_API_KEY":          tmdbKey,
 			"SESSION_KEY":           sessionKey,
+			"CLIENT_IP_HEADER":      ClientIPHeader,
 			"COLLECTOR_ENDPOINT":    "0.0.0.0:1500", // required, but nothing listens here, so exports fail and are dropped
 		},
 		LogConsumerCfg: &testcontainers.LogConsumerConfig{

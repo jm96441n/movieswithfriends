@@ -102,7 +102,7 @@ func TestProfileUpdate(t *testing.T) {
 
 			created, err := svc.CreateProfile(ctx, logger, identityaccess.SignupReq{
 				Email: email, Password: password, FirstName: "Jane", LastName: "Doe",
-			})
+			}, netip.Prefix{})
 			testhelpers.Ok(t, err, "failed to create profile")
 			profile, err := svc.GetProfileByID(ctx, created.ID)
 			testhelpers.Ok(t, err, "failed to get profile")
@@ -188,7 +188,7 @@ func TestProfileUpdate_MalformedEmail(t *testing.T) {
 
 			created, err := svc.CreateProfile(ctx, logger, identityaccess.SignupReq{
 				Email: strings.ReplaceAll(name, " ", "-") + "@example.com", Password: password, FirstName: "Jane", LastName: "Doe",
-			})
+			}, netip.Prefix{})
 			testhelpers.Ok(t, err, "failed to create profile")
 			_, err = connPool.Exec(ctx, `update accounts set email = $1 where id_account = $2`, tc.stored, created.Account.ID)
 			testhelpers.Ok(t, err, "failed to set the stored email")
@@ -276,7 +276,7 @@ func TestProfileUpdate_PendingInvitations(t *testing.T) {
 			signUp := func(email string) int {
 				created, err := identityaccess.NewProfileService(repo, linker, &identityaccess.Authenticator{}).CreateProfile(ctx, logger, identityaccess.SignupReq{
 					Email: email, Password: password, FirstName: "Jane", LastName: "Doe",
-				})
+				}, netip.Prefix{})
 				testhelpers.Ok(t, err, "failed to create profile")
 				return created.ID
 			}
@@ -340,7 +340,7 @@ func TestLongestPasswordWithTextAdded(t *testing.T) {
 	repo := store.NewProfileRepository(connPool)
 	svc := identityaccess.NewProfileService(repo, partymgmtstore.NewInvitationsRepository(connPool), &identityaccess.Authenticator{})
 
-	created, err := svc.CreateProfile(ctx, logger, identityaccess.SignupReq{Email: email, Password: longest, FirstName: "Jane", LastName: "Doe"})
+	created, err := svc.CreateProfile(ctx, logger, identityaccess.SignupReq{Email: email, Password: longest, FirstName: "Jane", LastName: "Doe"}, netip.Prefix{})
 	testhelpers.Ok(t, err, "failed to create profile")
 	profile, err := svc.GetProfileByID(ctx, created.ID)
 	testhelpers.Ok(t, err, "failed to get profile")
@@ -392,7 +392,7 @@ func TestProfileUpdate_MalformedStoredPassword(t *testing.T) {
 
 			created, err := svc.CreateProfile(ctx, slog.New(slog.DiscardHandler), identityaccess.SignupReq{
 				Email: strings.ReplaceAll(name, " ", "-") + "@example.com", Password: current, FirstName: "Jane", LastName: "Doe",
-			})
+			}, netip.Prefix{})
 			testhelpers.Ok(t, err, "failed to create profile")
 			_, err = connPool.Exec(ctx, `update accounts set password = $1 where id_account = $2`, tc.stored, created.Account.ID)
 			testhelpers.Ok(t, err, "failed to corrupt the stored password")

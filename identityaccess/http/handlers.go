@@ -53,9 +53,9 @@ type Handlers struct {
 	telemetry                metrics.TelemetryProvider
 	logger                   *slog.Logger
 
-	// ClientIPHeader names the request header with the address of the client, which is used to limit failed logins. Without
-	// it they are not limited per client. Clients can evade the limit, or use up that of others, unless a proxy that all
-	// requests pass sets the header itself. It must not change after the first request.
+	// ClientIPHeader names the request header with the address of the client, which is used to limit failed logins and
+	// signups. Without it they are not limited per client. Clients can evade the limits, or use up those of others, unless
+	// a proxy that all requests pass sets the header itself. It must not change after the first request.
 	ClientIPHeader string
 
 	// SignUpTimeout limits how long a signup may take. Only tests change it, before the first request.

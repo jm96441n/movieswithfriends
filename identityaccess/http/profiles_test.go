@@ -11,6 +11,7 @@ import (
 	"maps"
 	"net/http"
 	"net/http/httptest"
+	"net/netip"
 	"net/url"
 	"regexp"
 	"slices"
@@ -89,7 +90,7 @@ func (e *profileEditEnv) createProfile(t *testing.T, email string) identityacces
 
 	created, err := e.profileSvc.CreateProfile(context.Background(), slog.New(slog.DiscardHandler), identityaccess.SignupReq{
 		Email: email, Password: profileEditPassword, FirstName: "Jane", LastName: "Doe",
-	})
+	}, netip.Prefix{})
 	testhelpers.Ok(t, err, "failed to create profile")
 	return created
 }

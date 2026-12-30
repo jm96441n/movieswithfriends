@@ -9,6 +9,8 @@ import (
 const (
 	DummyPasswordHash = dummyPasswordHash
 	MaxTrackedKeys    = maxTrackedKeys
+
+	MaxPasswordCheckWait = maxPasswordCheckWait
 )
 
 // LoginAttempts gives tests access to loginAttempts.
@@ -37,9 +39,13 @@ func NewAuthenticatorWithCompare(repo *store.ProfileRepository, compare func(has
 	return &Authenticator{ProfileRepository: repo, compare: compare}
 }
 
-// SetClock replaces the clock that failed logins and incorrect current passwords are counted with.
+// SetClock replaces the clock that failed logins, incorrect current passwords and signups are counted with.
 func (a *Authenticator) SetClock(now func() time.Time) {
 	a.attempts.now = now
 	a.clientAttempts.now = now
 	a.currentPasswordAttempts.now = now
+	a.signupAttempts.now = now
 }
+
+// SetHash replaces the function that hashes new passwords.
+func (a *Authenticator) SetHash(hash func(password string) ([]byte, error)) { a.hash = hash }

@@ -158,13 +158,13 @@ func comparePassword(hash []byte, password string) error {
 // incorrect password. Its cost must be the one hashPassword uses.
 const dummyPasswordHash = "$2a$10$FvVyYdSoC3xBo1Vv08ZgDetmm4BUopomKtMArDxQtdBbZ5NIrM4y6"
 
-// maxPasswordCheckWait limits how long a request waits for the password checks of others. It must stay well below the
-// WriteTimeout of the server, which does not cancel the context of the request: one that waits longer would still use
-// the CPU, but its response could no longer be sent.
+// maxPasswordCheckWait limits how long a request waits for the password checks and hashing of others. It must stay
+// well below the WriteTimeout of the server, which does not cancel the context of the request: one that waits longer would
+// still use the CPU, but its response could no longer be sent.
 const maxPasswordCheckWait = 5 * time.Second
 
-// Authenticator checks credentials and sessions. It must not be copied, and all logins and profile updates must use the
-// same one, because it counts the failed logins and incorrect current passwords.
+// Authenticator checks credentials and sessions, and hashes new passwords. It must not be copied, and all logins, signups
+// and profile updates must use the same one, because it counts their attempts and limits how many use the CPU.
 type Authenticator struct {
 	ProfileRepository *store.ProfileRepository
 
@@ -174,13 +174,19 @@ type Authenticator struct {
 	// currentPasswordAttempts counts the current passwords in profile updates by account ID. It is separate from the
 	// logins, so that somebody who only knows the email cannot stop the owner from changing the password.
 	currentPasswordAttempts loginAttempts
+	// signupAttempts counts the signups by client network. It is separate from the logins, so that neither can stop
+	// the other.
+	signupAttempts loginAttempts
 
-	// passwordChecks has an element for each request whose password is being checked. Use startPasswordCheck to access it.
+	// passwordChecks has an element for each request whose password is being checked or hashed. Use startPasswordCheck to
+	// access it.
 	passwordChecks     chan struct{}
 	initPasswordChecks sync.Once
 
 	// compare replaces comparePassword in tests.
 	compare func(hash []byte, password string) error
+	// hash replaces hashPassword in tests.
+	hash func(password string) ([]byte, error)
 }
 
 // Authenticate returns the profile with the given email and password, or ErrInvalidCredentials if there is none. After
@@ -297,17 +303,54 @@ func (a *Authenticator) comparePassword(hash []byte, password string) error {
 	return comparePassword(hash, password)
 }
 
-// startPasswordCheck waits until fewer requests are checking a password than there are CPUs, so that parallel ones do not
-// pile up on them. The caller must call end after the check. It fails if ctx is done or maxPasswordCheckWait is over first.
+// startSignup counts a signup from the client network and returns a function that takes it back. After too many it counts
+// nothing and returns a *TooManySignupsError, which it logs. If the client is unknown, the signup is not limited.
+func (a *Authenticator) startSignup(ctx context.Context, logger *slog.Logger, client netip.Prefix) (takeBack func(), err error) {
+	if !client.IsValid() {
+		return func() {}, nil
+	}
+
+	attempt, retryAfter := a.signupAttempts.start(client.String(), MaxSignupsPerClient)
+	if retryAfter > 0 {
+		logger.WarnContext(ctx, "signup refused: too many signups from the client network", slog.Duration("retryAfter", retryAfter))
+		return nil, &TooManySignupsError{RetryAfter: retryAfter}
+	}
+	return func() { a.signupAttempts.takeBack(attempt) }, nil
+}
+
+// hashPassword hashes a new password. It waits like a password check, so the caller must not be in one.
+func (a *Authenticator) hashPassword(ctx context.Context, password string) ([]byte, error) {
+	endPasswordCheck, err := a.startPasswordCheck(ctx)
+	if err != nil {
+		return nil, fmt.Errorf("failed to wait for other password checks: %w", err)
+	}
+	defer endPasswordCheck()
+
+	if a.hash != nil {
+		return a.hash(password)
+	}
+	return hashPassword(password)
+}
+
+// startPasswordCheck waits until fewer requests are checking or hashing a password than there are CPUs, so that parallel
+// ones do not pile up on them. The caller must call end afterwards. It fails if it has to wait and ctx is done or
+// maxPasswordCheckWait is over first.
 func (a *Authenticator) startPasswordCheck(ctx context.Context) (end func(), err error) {
 	a.initPasswordChecks.Do(func() { a.passwordChecks = make(chan struct{}, runtime.GOMAXPROCS(0)) })
+
+	end = func() { <-a.passwordChecks }
+	select {
+	case a.passwordChecks <- struct{}{}:
+		return end, nil
+	default:
+	}
 
 	ctx, cancel := context.WithTimeout(ctx, maxPasswordCheckWait)
 	defer cancel()
 
 	select {
 	case a.passwordChecks <- struct{}{}:
-		return func() { <-a.passwordChecks }, nil
+		return end, nil
 	case <-ctx.Done():
 		return nil, ctx.Err()
 	}

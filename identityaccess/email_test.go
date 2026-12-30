@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"log/slog"
+	"net/netip"
 	"strings"
 	"testing"
 
@@ -81,7 +82,7 @@ func TestCreateProfile_Email(t *testing.T) {
 	signUp := func(email string) (identityaccess.Profile, error) {
 		return svc.CreateProfile(ctx, slog.New(slog.DiscardHandler), identityaccess.SignupReq{
 			Email: email, Password: "1Password", FirstName: "Jane", LastName: "Doe",
-		})
+		}, netip.Prefix{})
 	}
 
 	// The database rejects emails that are not normalized the way it expects, so each success shows that Go and Postgres agree.

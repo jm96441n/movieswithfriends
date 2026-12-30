@@ -513,3 +513,69 @@ func TestSignUpHandler_ShowsMessageOnceWithUndecodableCookie(t *testing.T) {
 		t.Errorf("expected one session cookie in the response to the signup, got %d", len(cookies))
 	}
 }
+
+func TestSignUpHandler_LimitsSignupsPerClient(t *testing.T) {
+	t.Parallel()
+
+	const client = "203.0.113.7"
+
+	env := newProfileEditEnv(t, "identityaccess_http_signup_client_limit_schema")
+	env.createProfile(t, "taken@example.com")
+	var buf bytes.Buffer
+	handlers := env.newHandlers(t, slog.New(slog.NewJSONHandler(&buf, &slog.HandlerOptions{Level: slog.LevelDebug})))
+	handlers.ClientIPHeader = clientIPHeader
+
+	form := url.Values{"firstName": {"Ingrid"}, "lastName": {"Bergman"}, "email": {"taken@example.com"}, "password": {"1Password"}}
+	signUp := func(clientIPs ...string) *httptest.ResponseRecorder {
+		buf.Reset()
+		req := httptest.NewRequest(http.MethodPost, "/signup", strings.NewReader(form.Encode()))
+		req.Header.Set("Content-Type", "application/x-www-form-urlencoded")
+		for _, ip := range clientIPs {
+			req.Header.Add(clientIPHeader, ip)
+		}
+		rec := httptest.NewRecorder()
+		handlers.SignUpHandler(rec, req)
+		return rec
+	}
+	assertNotLogged := func(secrets ...string) {
+		t.Helper()
+		for _, secret := range append(secrets, "example.com", "Ingrid", "Bergman", "1Password") {
+			testhelpers.Assert(t, !strings.Contains(buf.String(), secret), "expected %q not to be logged, got %s", secret, buf.String())
+		}
+	}
+
+	for range identityaccess.MaxSignupsPerClient {
+		rec := signUp(client)
+		testhelpers.Equals(t, http.StatusBadRequest, rec.Code)
+		testhelpers.Equals(t, "true", parseInputs(rec.Body.String())["email"]["aria-invalid"])
+	}
+
+	form.Set("email", "ingrid@example.com")
+	rec := signUp(client)
+	body := rec.Body.String()
+	testhelpers.Equals(t, http.StatusBadRequest, rec.Code)
+	testhelpers.Equals(t, 1, strings.Count(body, "Too many signups from your network. Try again in 15 minutes."))
+	// The message gets the focus instead of a field, because none is wrong.
+	testhelpers.Equals(t, 1, strings.Count(body, "data-focus-on-load"))
+	inputs := parseInputs(body)
+	for _, field := range []string{"firstName", "lastName", "email", "password"} {
+		want := form.Get(field)
+		if field == "password" {
+			want = ""
+		}
+		testhelpers.Equals(t, want, inputs[field]["value"])
+		testhelpers.Equals(t, "form-control", strings.TrimSpace(inputs[field]["class"]))
+	}
+	records := recordsAboveDebug(buf.String())
+	testhelpers.Assert(t, len(records) == 1, "expected one record above debug level, got %s", buf.String())
+	testhelpers.Assert(t, strings.Contains(records[0], `"level":"WARN","msg":"signup refused: too many signups from the client network"`), "expected a warning, got %s", records[0])
+	assertNotLogged(client)
+
+	// Neither another client nor an unknown one is refused.
+	testhelpers.Equals(t, http.StatusSeeOther, signUp("203.0.113.8").Code)
+	form.Set("email", "greta@example.com")
+	testhelpers.Equals(t, http.StatusSeeOther, signUp("secret-value").Code)
+	records = recordsAboveDebug(buf.String())
+	testhelpers.Assert(t, len(records) == 1 && strings.Contains(records[0], "the header is not an IP address"), "expected a warning about the header, got %s", buf.String())
+	assertNotLogged("secret-value")
+}

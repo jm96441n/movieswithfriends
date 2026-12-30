@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
+	"net/netip"
 	"time"
 
 	"github.com/jackc/pgx/v5"
@@ -85,8 +86,8 @@ type ProfileService struct {
 	auth        *Authenticator
 }
 
-// NewProfileService returns a service whose profiles check the current password with auth, which must be the Authenticator
-// that the logins use.
+// NewProfileService returns a service that limits signups, hashes passwords and checks the current password of its profiles
+// with auth, which must be the Authenticator that the logins use.
 func NewProfileService(db *store.ProfileRepository, invitations InvitationLinker, auth *Authenticator) *ProfileService {
 	return &ProfileService{db: db, invitations: invitations, auth: auth}
 }
@@ -110,8 +111,12 @@ func (p *ProfileService) GetProfileByID(ctx context.Context, profileID int) (*Pr
 }
 
 // CreateProfile signs up a new user. It returns a SignupValidationError or ErrAccountExists if the request is rejected, and
-// logs the rejection. Any other error is left for the caller to log.
-func (p *ProfileService) CreateProfile(ctx context.Context, logger *slog.Logger, req SignupReq) (Profile, error) {
+// logs the rejection. After too many signups from the client network it returns a *TooManySignupsError, which it logs too,
+// without hashing the password. Any other error is left for the caller to log, and does not count as a signup unless the
+// client disconnected after the password was hashed.
+//
+// The client network is as for Authenticator.Authenticate. If it is unknown, signups are not limited.
+func (p *ProfileService) CreateProfile(ctx context.Context, logger *slog.Logger, req SignupReq, client netip.Prefix) (Profile, error) {
 	ctx, span, _ := metrics.SpanFromContext(ctx, "profileService.CreateProfile")
 	defer span.End()
 	req.Email = NormalizeEmail(req.Email)
@@ -121,8 +126,15 @@ func (p *ProfileService) CreateProfile(ctx context.Context, logger *slog.Logger,
 		return Profile{}, err
 	}
 
-	hashedPassword, err := hashPassword(req.Password)
+	// Counted before the hashing, so that parallel signups cannot exceed the limit.
+	takeBack, err := p.auth.startSignup(ctx, logger, client)
 	if err != nil {
+		return Profile{}, err
+	}
+
+	hashedPassword, err := p.auth.hashPassword(ctx, req.Password)
+	if err != nil {
+		takeBack()
 		return Profile{}, fmt.Errorf("failed to hash password: %w", err)
 	}
 
@@ -131,6 +143,10 @@ func (p *ProfileService) CreateProfile(ctx context.Context, logger *slog.Logger,
 		if errors.Is(err, store.ErrDuplicateEmailAddress) {
 			logger.DebugContext(ctx, "signup rejected: email exists for account")
 			return Profile{}, ErrAccountExists
+		}
+		// A client that disconnects still counts, or it could have any number of passwords hashed by not waiting for them.
+		if !errors.Is(ctx.Err(), context.Canceled) {
+			takeBack()
 		}
 		return Profile{}, fmt.Errorf("failed to create account: %w", err)
 	}
@@ -174,7 +190,12 @@ func (p *Profile) Update(ctx context.Context, logger *slog.Logger, req ProfileUp
 	logger = logger.With(slog.Int("profileID", p.ID))
 	req.Email = NormalizeEmail(req.Email)
 
-	err := p.validateUpdateRequest(ctx, logger, req)
+	// The check of the current password and the hashing of the new one share the time to wait for others, because the server
+	// could not send the response after waiting that long twice.
+	passwordCtx, cancel := context.WithTimeout(ctx, maxPasswordCheckWait)
+	defer cancel()
+
+	err := p.validateUpdateRequest(passwordCtx, logger, req)
 	if err != nil {
 		var editErr *ProfileEditValidationError
 		if !errors.As(err, &editErr) {
@@ -198,7 +219,7 @@ func (p *Profile) Update(ctx context.Context, logger *slog.Logger, req ProfileUp
 	}
 
 	if req.NewPassword != "" {
-		pw, err := hashPassword(req.NewPassword)
+		pw, err := p.auth.hashPassword(passwordCtx, req.NewPassword)
 		if err != nil {
 			logger.ErrorContext(ctx, "error hashing password", slog.Any("error", err))
 			return err

@@ -24,6 +24,7 @@ func TestSignup(t *testing.T) {
 		"testSignupPasswordGroupCorners":         testSignupPasswordGroupCorners(ctx, connPool, page, port),
 		"testSignupIsSuccessful":                 testSignupIsSuccessful(ctx, connPool, page, port),
 		"testSignupFailsIfEmailIsInUse":          testSignupFailsIfEmailIsInUse(ctx, connPool, page, port),
+		"testSignupIsRefusedAfterTooMany":        testSignupIsRefusedAfterTooMany(ctx, connPool, page, port),
 		"testSignupFailsWithFormValidations":     testSignupFailsWithFormValidations(ctx, connPool, page, port),
 		"testSignupFocusesFirstInvalidField":     testSignupFocusesFirstInvalidField(ctx, connPool, page, port),
 		"testSignupInvalidFieldIsInViewOnPhones": testSignupInvalidFieldIsInViewOnPhones(ctx, connPool, page, port),
@@ -199,6 +200,44 @@ func testSignupFailsIfEmailIsInUse(ctx context.Context, testConn *pgxpool.Pool, 
 		helpers.Ok(t, page.Locator("button:has-text('Create Account')").Click(), "could not click create account button")
 		helpers.Ok(t, locatorChecker.Page(page).ToHaveURL(regexp.MustCompile(`/login$`)), "expected the corrected form to be accepted")
 		helpers.Ok(t, locatorChecker.Locator(page.Locator(".alert-danger")).ToHaveCount(0), "expected the error not to be shown again")
+	}
+}
+
+func testSignupIsRefusedAfterTooMany(ctx context.Context, testConn *pgxpool.Pool, page playwright.Page, appPort string) func(t *testing.T) {
+	return func(t *testing.T) {
+		helpers.Setup(ctx, t, testConn, page)
+
+		signupURL := fmt.Sprintf("http://localhost:%s/signup", appPort)
+		client := map[string]string{helpers.ClientIPHeader: "203.0.113.7"}
+		// The first one creates the account, and the others count although its email is in use
+		for range 20 {
+			_, err := page.Context().Request().Post(signupURL, playwright.APIRequestContextPostOptions{
+				Headers: client,
+				Form:    map[string]any{"firstName": "Buddy", "lastName": "TheElf", "email": "buddy@santa.com", "password": "1Password"},
+			})
+			helpers.Ok(t, err, "could not send a signup")
+		}
+		helpers.Ok(t, page.Context().ClearCookies(), "could not clear the messages of the signups")
+
+		helpers.Ok(t, page.SetExtraHTTPHeaders(client), "could not set the address of the client")
+		defer func() {
+			helpers.Ok(t, page.SetExtraHTTPHeaders(nil), "could not remove the address of the client")
+		}()
+		_, err := page.Goto(signupURL)
+		helpers.Ok(t, err, "could not goto signup page")
+		helpers.FillInField(t, helpers.FormField{Label: "First Name", Value: "Jovie"}, page)
+		helpers.FillInField(t, helpers.FormField{Label: "Last Name", Value: "TheElf"}, page)
+		helpers.FillInField(t, helpers.FormField{Label: "Email", Value: "jovie@santa.com"}, page)
+		helpers.FillInField(t, helpers.FormField{Label: "Password", Value: "1Password"}, page)
+		helpers.Ok(t, page.Locator("button:has-text('Create Account')").Click(), "could not click create account button")
+
+		checker := playwright.NewPlaywrightAssertions()
+		alert := checker.Locator(page.Locator(".alert-danger"))
+		helpers.Ok(t, alert.ToContainText(regexp.MustCompile(`Too many signups from your network\. Try again in \d+ minutes\.`)), "expected the signup to be refused")
+		helpers.Ok(t, alert.ToBeFocused(), "expected the message to be focused")
+		for id, want := range map[string]string{"firstName": "Jovie", "lastName": "TheElf", "email": "jovie@santa.com", "password": ""} {
+			helpers.Ok(t, checker.Locator(page.Locator("#"+id)).ToHaveValue(want), "unexpected value of %s", id)
+		}
 	}
 }
 

@@ -162,7 +162,7 @@ import (
 
 - All config via environment variables (use `.envrc` for local dev)
 - No hardcoded secrets in code
-- `CLIENT_IP_HEADER` (optional) names the request header with the client's address, such as `CF-Connecting-IP`, and turns on the limit of failed logins per client. Set it only if every request passes a proxy that sets this header itself, because otherwise clients can choose their address
+- `CLIENT_IP_HEADER` (optional) names the request header with the client's address, such as `CF-Connecting-IP`, and turns on the limits of failed logins and of signups per client. Set it only if every request passes a proxy that sets this header itself, because otherwise clients can choose their address
 - Docker Compose for local development
 - Multi-stage Dockerfile (dev and prod targets)
 

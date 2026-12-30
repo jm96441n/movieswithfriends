@@ -2,6 +2,7 @@ package http
 
 import (
 	"errors"
+	"log/slog"
 	"net/http"
 	"net/netip"
 )
@@ -12,6 +13,20 @@ var (
 	errClientIPRepeated  = errors.New("the header is repeated")
 	errClientIPMalformed = errors.New("the header is not an IP address")
 )
+
+// clientNetwork returns the range of addresses that counts as the client of the request, or the zero value if it is unknown.
+func (h *Handlers) clientNetwork(r *http.Request, logger *slog.Logger) netip.Prefix {
+	if h.ClientIPHeader == "" {
+		return netip.Prefix{}
+	}
+
+	client, err := clientNetwork(r.Header, h.ClientIPHeader)
+	if err != nil {
+		logger.WarnContext(r.Context(), "the request is not limited per client",
+			slog.String("header", h.ClientIPHeader), slog.Any("reason", err))
+	}
+	return client
+}
 
 // clientNetwork returns the range of addresses that counts as the client whose address is in the named header. For IPv6
 // it is the /64, because a single client usually has all of its addresses.

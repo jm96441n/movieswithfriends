@@ -7,7 +7,6 @@ import (
 	"log/slog"
 	"math"
 	"net/http"
-	"net/netip"
 	"time"
 
 	"github.com/jm96441n/movieswithfriends/identityaccess"
@@ -23,17 +22,7 @@ func (h *Handlers) LoginShowHandler(w http.ResponseWriter, r *http.Request) {
 func (h *Handlers) LoginHandler(w http.ResponseWriter, r *http.Request) {
 	logger := h.logger.With("handler", "LoginHandler")
 
-	var client netip.Prefix
-	if h.ClientIPHeader != "" {
-		var err error
-		client, err = clientNetwork(r.Header, h.ClientIPHeader)
-		if err != nil {
-			logger.WarnContext(r.Context(), "failed logins are not limited per client for this request",
-				slog.String("header", h.ClientIPHeader), slog.Any("reason", err))
-		}
-	}
-
-	profile, err := h.authenticator.Authenticate(r.Context(), logger, r.PostFormValue("email"), r.PostFormValue("password"), client)
+	profile, err := h.authenticator.Authenticate(r.Context(), logger, r.PostFormValue("email"), r.PostFormValue("password"), h.clientNetwork(r, logger))
 	if err != nil {
 		if errors.Is(err, identityaccess.ErrInvalidCredentials) {
 			h.flashMessager.SetFocusedErrorFlashMessage(w, r, "Email/Password combination is incorrect")

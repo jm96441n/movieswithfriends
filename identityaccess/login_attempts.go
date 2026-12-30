@@ -16,12 +16,15 @@ const (
 	// MaxFailedLoginsPerClient is how many failed logins a client network may have within FailedLoginWindow. It is higher
 	// than MaxFailedLogins because everybody in a household, an office or a mobile network can share an address.
 	MaxFailedLoginsPerClient = 100
-	// FailedLoginWindow is how long a failed login or an incorrect current password counts.
+	// MaxSignupsPerClient is how many signups a client network may send within FailedLoginWindow, whether or not the email
+	// is already in use. Signups with invalid fields do not count.
+	MaxSignupsPerClient = 20
+	// FailedLoginWindow is how long a failed login, an incorrect current password or a signup counts.
 	FailedLoginWindow = 15 * time.Minute
 
 	// maxTrackedKeys bounds the memory of a loginAttempts whose limit is MaxFailedLogins to about 60 MB. With a higher
-	// limit a key can use more, but every attempt that stays counted costs a password check, so filling the table takes
-	// more than an hour of CPU time.
+	// limit a key can use more, but every attempt that stays counted costs a password check or hash, so filling the table
+	// takes more than an hour of CPU time.
 	maxTrackedKeys = 100_000
 )
 
@@ -49,8 +52,18 @@ func (e *TooManyIncorrectPasswordsError) Error() string {
 	return fmt.Sprintf("too many incorrect current passwords, retry after %s", e.RetryAfter)
 }
 
+// TooManySignupsError is returned while a client network has sent too many signups.
+type TooManySignupsError struct {
+	// RetryAfter is how long further signups from the network are refused. It is always positive.
+	RetryAfter time.Duration
+}
+
+func (e *TooManySignupsError) Error() string {
+	return fmt.Sprintf("too many signups, retry after %s", e.RetryAfter)
+}
+
 // loginAttempts counts the failed attempts of each key, such as the failed logins of an email or the incorrect current
-// passwords of an account. The zero value is ready to use.
+// passwords of an account. For signups it also counts those that succeed. The zero value is ready to use.
 //
 // The count is only in memory: a restart loses it, and every instance of the app has its own.
 //

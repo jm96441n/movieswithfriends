@@ -276,7 +276,7 @@ func TestAuthenticator_Authenticate_ComparesPasswordForUnknownEmail(t *testing.T
 	svc := identityaccess.NewProfileService(repo, partymgmtstore.NewInvitationsRepository(connPool), &identityaccess.Authenticator{})
 	_, err := svc.CreateProfile(ctx, logger, identityaccess.SignupReq{
 		Email: "known@example.com", Password: "1Password", FirstName: "Jane", LastName: "Doe",
-	})
+	}, netip.Prefix{})
 	testhelpers.Ok(t, err, "failed to sign up")
 	known, err := repo.GetProfileByEmail(ctx, "known@example.com")
 	testhelpers.Ok(t, err, "failed to get the new profile")
