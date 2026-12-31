@@ -119,7 +119,7 @@ func newFullApp(t *testing.T, schema string) *fullApp {
 			Telemetry:            app.telemetry,
 		}),
 	)
-	server := httptest.NewServer(otelhttp.NewHandler(routes, "app", otelhttp.WithTracerProvider(tracerProvider), otelhttp.WithRouteTracking(), web.WithoutQueryInSpan()))
+	server := httptest.NewServer(otelhttp.NewHandler(routes, "app", otelhttp.WithTracerProvider(tracerProvider), otelhttp.WithRouteTracking(), web.WithoutPrivateDataInSpan()))
 	t.Cleanup(server.Close)
 	app.url = server.URL
 	return app

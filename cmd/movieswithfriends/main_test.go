@@ -751,18 +751,71 @@ func TestNewHTTPServer_Timeouts(t *testing.T) {
 	testhelpers.Equals(t, 10*time.Second, server.WriteTimeout)
 }
 
-func TestNewHTTPServer_QueryIsNotRecorded(t *testing.T) {
+func TestNewHTTPServer_PrivateDataIsNotRecorded(t *testing.T) {
 	t.Parallel()
 
+	const (
+		forwardedAddr = "203.0.113.7"
+		clientAddr    = "198.51.100.8"
+		peerAddr      = "192.0.2.9"
+		peerPort      = "54321"
+	)
+
 	exporter := tracetest.NewInMemoryExporter()
-	server := newHTTPServer("", http.NotFoundHandler(), slog.New(slog.DiscardHandler),
-		newStubTelemetry(sdktrace.WithSyncer(exporter)))
-	server.Handler.ServeHTTP(httptest.NewRecorder(), httptest.NewRequest(http.MethodGet, "/login?password=1Secret", nil))
+	reader := sdkmetric.NewManualReader()
+	telemetry := newStubTelemetry(sdktrace.WithSyncer(exporter))
+	telemetry.meterProvider = sdkmetric.NewMeterProvider(sdkmetric.WithReader(reader))
+	server := newHTTPServer("", http.NotFoundHandler(), slog.New(slog.DiscardHandler), telemetry)
+
+	req := httptest.NewRequest(http.MethodPost, "/login?password=1Secret", strings.NewReader("a=b"))
+	req.Header.Set("X-Forwarded-For", forwardedAddr)
+	req.Header.Set("CF-Connecting-IP", clientAddr)
+	req.RemoteAddr = net.JoinHostPort(peerAddr, peerPort)
+	server.Handler.ServeHTTP(httptest.NewRecorder(), req)
 
 	spans := exporter.GetSpans()
 	testhelpers.Equals(t, 1, len(spans))
-	recorded := fmt.Sprintf("%v %v", spans[0].Attributes, spans[0].Events)
-	testhelpers.Assert(t, !strings.Contains(recorded, "1Secret"), "expected the span not to contain the query, got %s", recorded)
+	points := requestDurations(t, reader)
+	testhelpers.Equals(t, 1, len(points))
+
+	recorded := fmt.Sprintf("%v %v %v", spans[0].Attributes, spans[0].Events, points[0].Attributes.ToSlice())
+	for _, private := range []string{"1Secret", forwardedAddr, clientAddr, peerAddr, peerPort} {
+		testhelpers.Assert(t, !strings.Contains(recorded, private), "expected telemetry not to contain %q, got %s", private, recorded)
+	}
+}
+
+// TestNewHTTPServer_PanicLogHidesClientAddress uses a real connection, because net/http writes the log.
+func TestNewHTTPServer_PanicLogHidesClientAddress(t *testing.T) {
+	t.Parallel()
+
+	var buf bytes.Buffer
+	clientAddr := make(chan string, 1)
+	handler := http.HandlerFunc(func(_ http.ResponseWriter, r *http.Request) {
+		clientAddr <- r.RemoteAddr
+		panic("broken handler")
+	})
+	server := newHTTPServer("", handler, slog.New(slog.NewJSONHandler(&buf, nil)), newStubTelemetry())
+
+	listener := listen(t)
+	serveErr := make(chan error, 1)
+	go func() { serveErr <- server.Serve(listener) }()
+
+	req, err := http.NewRequestWithContext(t.Context(), http.MethodGet, "http://"+listener.Addr().String(), nil)
+	testhelpers.Ok(t, err, "failed to create request")
+	res, err := (&http.Transport{DisableKeepAlives: true}).RoundTrip(req)
+	if err == nil {
+		_ = res.Body.Close()
+		t.Fatal("expected the panic to end the connection without a response")
+	}
+
+	// The connection is closed after the panic is logged, and Shutdown waits for that.
+	testhelpers.Ok(t, server.Shutdown(t.Context()), "failed to shut down")
+	testhelpers.Assert(t, errors.Is(receive(t, serveErr), http.ErrServerClosed), "expected the server to be closed")
+
+	logged := buf.String()
+	testhelpers.Assert(t, strings.Contains(logged, "http: panic serving a client: broken handler"), "expected the panic to be logged, got %s", logged)
+	addr := receive(t, clientAddr)
+	testhelpers.Assert(t, !strings.Contains(logged, addr), "expected the log not to contain %q, got %s", addr, logged)
 }
 
 type passthroughMiddlewares struct{}

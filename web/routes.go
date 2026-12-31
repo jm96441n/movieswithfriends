@@ -81,11 +81,18 @@ func keepPrivatePagesOutOfCaches(next http.HandlerFunc) http.HandlerFunc {
 	}
 }
 
-// WithoutQueryInSpan blanks the query that otelhttp records on the span of a request, because a hand-built request can put
-// a password in it. Every otelhttp handler needs this option.
-func WithoutQueryInSpan() otelhttp.Option {
+// WithoutPrivateDataInSpan blanks what otelhttp records on the span of a request that must not leave the app: the query,
+// because a hand-built request can put a password in it, and the network address of the visitor. Every otelhttp handler
+// needs this option.
+func WithoutPrivateDataInSpan() otelhttp.Option {
 	// Span options are applied after the attributes of the request, and the last value of an attribute wins.
-	return otelhttp.WithSpanOptions(trace.WithAttributes(attribute.String("url.query", "")))
+	return otelhttp.WithSpanOptions(trace.WithAttributes(
+		attribute.String("url.query", ""),
+		// From X-Forwarded-For, or else from the connection.
+		attribute.String("client.address", ""),
+		attribute.String("network.peer.address", ""),
+		attribute.Int("network.peer.port", 0),
+	))
 }
 
 // newCrossOriginProtection responds to rejected requests like the default does, but also logs them.

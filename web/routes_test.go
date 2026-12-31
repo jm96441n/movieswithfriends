@@ -164,7 +164,7 @@ func TestRoutes_QueryIsNotRecorded(t *testing.T) {
 		web.Routes(logger, fstest.MapFS{}, passthroughMiddlewares{}, failingRoutes{renderer}), "app",
 		otelhttp.WithTracerProvider(sdktrace.NewTracerProvider(sdktrace.WithSyncer(exporter))),
 		otelhttp.WithRouteTracking(),
-		web.WithoutQueryInSpan(),
+		web.WithoutPrivateDataInSpan(),
 	)
 
 	rec := httptest.NewRecorder()

@@ -9,12 +9,14 @@ import (
 	"fmt"
 	"io"
 	"io/fs"
+	"log"
 	"log/slog"
 	"net"
 	"net/http"
 	"net/url"
 	"os"
 	"os/signal"
+	"regexp"
 	"runtime/debug"
 	"slices"
 	"strconv"
@@ -488,15 +490,35 @@ func newHTTPServer(addr string, handler http.Handler, logger *slog.Logger, telem
 			otelhttp.WithTracerProvider(telemetry.TracerProvider()),
 			// Without it, spans have no http.route, because the route is only known after they start.
 			otelhttp.WithRouteTracking(),
-			web.WithoutQueryInSpan(),
+			web.WithoutPrivateDataInSpan(),
 		),
-		ErrorLog:    slog.NewLogLogger(logger.Handler(), slog.LevelError),
+		ErrorLog:    newServerErrorLog(logger),
 		IdleTimeout: time.Minute,
 		ReadTimeout: readTimeout,
 		// The time limits on calls during a request in partymgmt/tmdb_client.go, maxPasswordCheckWait in
 		// identityaccess/login.go and defaultSignUpTimeout in identityaccess/http/signup.go must stay well below this.
 		WriteTimeout: 10 * time.Second,
 	}
+}
+
+// panicPrefix matches how net/http starts the log of a panic in a handler, up to the address of the client.
+var panicPrefix = regexp.MustCompile(`^http: panic serving \S+: `)
+
+// newServerErrorLog returns the logger for net/http. It hides the client's address, because logs are exported too. The
+// other messages that name a client are about TLS and HTTP/2, which the server does not use.
+func newServerErrorLog(logger *slog.Logger) *log.Logger {
+	errorLog := slog.NewLogLogger(logger.Handler(), slog.LevelError)
+	errorLog.SetOutput(clientAddressHider{errorLog.Writer()})
+	return errorLog
+}
+
+type clientAddressHider struct{ next io.Writer }
+
+func (h clientAddressHider) Write(msg []byte) (int, error) {
+	if _, err := h.next.Write(panicPrefix.ReplaceAll(msg, []byte("http: panic serving a client: "))); err != nil {
+		return 0, err
+	}
+	return len(msg), nil
 }
 
 type DBCreds struct {
