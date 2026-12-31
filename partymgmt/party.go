@@ -18,6 +18,8 @@ import (
 
 var (
 	ErrInvitationNotFound = errors.New("invitation not found")
+	// ErrAlreadyMember is returned when inviting somebody who is in the party.
+	ErrAlreadyMember = errors.New("already a member of the party")
 	// ErrPartyNotFound also covers parties the watcher is not a member of, so that callers cannot tell them apart.
 	ErrPartyNotFound = errors.New("party not found")
 	ErrNotPartyOwner = errors.New("not the owner of the party")

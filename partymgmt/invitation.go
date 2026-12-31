@@ -2,6 +2,7 @@ package partymgmt
 
 import (
 	"context"
+	"errors"
 	"log/slog"
 	"time"
 
@@ -45,7 +46,8 @@ func (i InvitationsService) GetInvitationsForParty(ctx context.Context, idParty 
 
 // CreateInvite invites the email to the party, whether or not it has an account, and reports whether the party had already
 // invited it, which is not an error. It returns the errors of identityaccess.ValidateEmail for an email that no new account
-// may use, because nobody could sign up to accept it.
+// may use, because nobody could sign up to accept it, and ErrAlreadyMember for the email of a member. Only tell the owner of the
+// party about the latter, because it reveals that the email belongs to a member.
 func (i InvitationsService) CreateInvite(ctx context.Context, idParty int, email string) (alreadyInvited bool, err error) {
 	email = identityaccess.NormalizeEmail(email)
 	err = identityaccess.ValidateEmail(email)
@@ -53,5 +55,9 @@ func (i InvitationsService) CreateInvite(ctx context.Context, idParty int, email
 		return false, err
 	}
 
-	return i.db.CreateInvite(ctx, idParty, email)
+	alreadyInvited, err = i.db.CreateInvite(ctx, idParty, email)
+	if errors.Is(err, store.ErrAlreadyMember) {
+		return false, ErrAlreadyMember
+	}
+	return alreadyInvited, err
 }

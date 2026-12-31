@@ -470,6 +470,7 @@ func testFocusAfterInvite(ctx context.Context, testConn *pgxpool.Pool, page play
 			{"invited again", "buddy@santa.com", "buddy@santa.com", "buddy@santa.com is already invited"},
 			{"empty", "", "Email is required", ""},
 			{"malformed", "buddy", "Enter a valid email address, like name@example.com", ""},
+			{"already in the party", "santa@santa.com", "This person is already in the party", ""},
 			{"general error", "grinch@santa.com", "There was an error inviting this member, try again.", ""},
 		} {
 			for key, submitForm := range submit {
@@ -1035,9 +1036,9 @@ func testPartyPageAccess(ctx context.Context, testConn *pgxpool.Pool, page playw
 		open(ownedID, 200)
 		helpers.Ok(t, asserter.Locator(page.GetByRole("heading", playwright.PageGetByRoleOptions{Name: ownedName}).First()).ToBeVisible(), "expected the party page")
 		helpers.Ok(t, invite.Click(), "could not open the invite modal")
-		helpers.FillInField(t, helpers.FormField{Label: "Email Address", Value: account.Email}, page)
+		helpers.FillInField(t, helpers.FormField{Label: "Email Address", Value: "jovie@santa.com"}, page)
 		helpers.Ok(t, page.GetByRole("button", playwright.PageGetByRoleOptions{Name: "Send Invite"}).Click(), "could not send the invite")
-		helpers.Ok(t, asserter.Locator(page.Locator("#invite-modal-body").GetByText(account.Email)).ToBeVisible(), "expected the pending invite")
+		helpers.Ok(t, asserter.Locator(page.Locator("#invite-modal-body").GetByText("jovie@santa.com")).ToBeVisible(), "expected the pending invite")
 	}
 }
 

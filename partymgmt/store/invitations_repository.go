@@ -25,11 +25,22 @@ const getInvitationsForPartyQuery = `
   SELECT email, min(created_at) AS invited_at
   FROM invitations
   WHERE id_party = $1
+  AND NOT EXISTS (
+    SELECT 1 FROM party_members
+    WHERE party_members.id_party = invitations.id_party
+    AND party_members.id_member = COALESCE(invitations.id_profile, (
+      SELECT profiles.id_profile
+      FROM profiles
+      JOIN accounts ON accounts.id_account = profiles.id_account
+      WHERE accounts.email = invitations.email
+    ))
+  )
   GROUP BY email
   ORDER BY invited_at, email`
 
 // GetInvitationsForParty passes each invited email to assignFn once, with the date of its first invitation. An email can
-// have several invitations, see CreateInvite.
+// have several invitations, see CreateInvite. Leftover invitations of members are left out, including those that belong to
+// no profile but have the email of a member.
 func (i InvitationsRepository) GetInvitationsForParty(ctx context.Context, idParty int, assignFn invitationAssignFunc) error {
 	rows, err := i.db.Query(ctx, getInvitationsForPartyQuery, idParty)
 	if err != nil {
@@ -85,18 +96,26 @@ const createInviteQuery = `
       JOIN accounts ON accounts.id_account = profiles.id_account
       WHERE accounts.email = $2::text
     ) AS id_profile
+  ), member AS (
+    SELECT 1
+    FROM party_members
+    JOIN invited ON invited.id_profile = party_members.id_member
+    WHERE party_members.id_party = $1
   ), created AS (
     INSERT INTO invitations (id_party, email, id_profile)
     SELECT $1, $2::text, invited.id_profile
     FROM invited
-    WHERE NOT EXISTS (
+    WHERE NOT EXISTS (SELECT 1 FROM member)
+    AND NOT EXISTS (
       SELECT 1 FROM invitations
       WHERE invitations.id_party = $1 AND invitations.email = $2::text
       AND invitations.id_profile IS NOT DISTINCT FROM invited.id_profile
     )
   )
   -- This does not see the row inserted above.
-  SELECT EXISTS (SELECT 1 FROM invitations WHERE id_party = $1 AND email = $2::text)`
+  SELECT
+    EXISTS (SELECT 1 FROM member),
+    EXISTS (SELECT 1 FROM invitations WHERE id_party = $1 AND email = $2::text)`
 
 // CreateInvite invites the email to the party. The invitation belongs to the profile that has the email or, if there is
 // none, to no profile until LinkInvitations assigns it. The email has to be normalized, which is how accounts store it.
@@ -105,6 +124,9 @@ const createInviteQuery = `
 // others: a profile keeps its invitation when it changes its email, and whoever has the email now or gets it later needs
 // their own. That is why the table has no unique constraint on the party and email. The lock keeps simultaneous invites from
 // adding the same invitation twice. LinkInvitations can still give a profile a second one if it gets a former email back.
+//
+// If the email is that of a member, it returns ErrAlreadyMember and adds nothing. Somebody who joins at the same time can
+// still end up with an invitation, so whatever lists invitations has to leave out those of members.
 func (i InvitationsRepository) CreateInvite(ctx context.Context, idParty int, email string) (alreadyInvited bool, err error) {
 	ctx, span, _ := metrics.SpanFromContext(ctx, "InvitationsRepository.CreateInvite")
 	defer span.End()
@@ -120,9 +142,13 @@ func (i InvitationsRepository) CreateInvite(ctx context.Context, idParty int, em
 		return false, err
 	}
 
-	err = txn.QueryRow(ctx, createInviteQuery, idParty, email).Scan(&alreadyInvited)
+	var isMember bool
+	err = txn.QueryRow(ctx, createInviteQuery, idParty, email).Scan(&isMember, &alreadyInvited)
 	if err != nil {
 		return false, fmt.Errorf("failed to insert invitation: %w", err)
+	}
+	if isMember {
+		return false, ErrAlreadyMember
 	}
 
 	err = txn.Commit(ctx)

@@ -156,6 +156,75 @@ func TestCreateInvite_Again(t *testing.T) {
 	}
 }
 
+func TestCreateInvite_Member(t *testing.T) {
+	t.Parallel()
+
+	ctx := t.Context()
+	connPool := testhelpers.SetupConnPool(ctx, t, fmt.Sprintf("%s_create_invite_member_schema", baseSchemaName))
+	repo := store.NewInvitationsRepository(connPool)
+	partyRepo := store.NewPartyRepository(connPool)
+	watcherRepo := store.NewWatcherRepository(connPool)
+	// The list of invited parties needs an owner, who is also a member.
+	idOwner := seedProfile(ctx, t, connPool)
+	idParty, err := partyRepo.CreateParty(ctx, idOwner, "party", "party1")
+	testhelpers.Ok(t, err, "failed to create party")
+	idOtherParty, err := partyRepo.CreateParty(ctx, idOwner, "other party", "party2")
+	testhelpers.Ok(t, err, "failed to create other party")
+	idMember := seedProfileWithEmail(ctx, t, connPool, "member@example.com")
+
+	pending := func(t *testing.T, idParty int) []string {
+		t.Helper()
+		var emails []string
+		err := repo.GetInvitationsForParty(ctx, idParty, func(email string, _ time.Time) { emails = append(emails, email) })
+		testhelpers.Ok(t, err, "failed to list invitations")
+		return emails
+	}
+	invitedTo := func(t *testing.T) []int {
+		t.Helper()
+		var ids []int
+		err := watcherRepo.GetInvitedPartiesForWatcher(ctx, idMember, 10, func(_ context.Context, id int, _ string, _, _, _ int) { ids = append(ids, id) })
+		testhelpers.Ok(t, err, "failed to list invited parties")
+		return ids
+	}
+
+	// The invite does not see a membership that is not committed yet, so it leaves an invitation behind.
+	err = partyRepo.RunInTransaction(ctx, func(ctx context.Context, txn store.PartyRepository) error {
+		err := txn.CreatePartyMember(ctx, idMember, idParty)
+		if err != nil {
+			return err
+		}
+		_, err = repo.CreateInvite(ctx, idParty, "member@example.com")
+		return err
+	})
+	testhelpers.Ok(t, err, "failed to join and invite at the same time")
+	// LinkInvitations leaves this one to nobody when a member gets the email.
+	testhelpers.InsertInvitation(ctx, t, connPool, idParty, nil, "member@example.com")
+
+	testhelpers.Equals(t, []string(nil), pending(t, idParty))
+	testhelpers.Equals(t, []int(nil), invitedTo(t))
+
+	_, err = connPool.Exec(ctx, "delete from invitations")
+	testhelpers.Ok(t, err, "failed to delete invitations")
+	_, err = repo.CreateInvite(ctx, idParty, "member@example.com")
+	testhelpers.Assert(t, errors.Is(err, store.ErrAlreadyMember), "expected %v, got %v", store.ErrAlreadyMember, err)
+	var count int
+	testhelpers.Ok(t, connPool.QueryRow(ctx, "select count(*) from invitations").Scan(&count), "failed to count invitations")
+	testhelpers.Equals(t, 0, count)
+
+	// Being in one party does not matter for another.
+	_, err = repo.CreateInvite(ctx, idOtherParty, "member@example.com")
+	testhelpers.Ok(t, err, "failed to invite to the other party")
+	testhelpers.Equals(t, []string{"member@example.com"}, pending(t, idOtherParty))
+	testhelpers.Equals(t, []int{idOtherParty}, invitedTo(t))
+
+	// Once the member has changed their email, others can be invited with it.
+	_, err = connPool.Exec(ctx, "update accounts set email = 'changed@example.com' where email = 'member@example.com'")
+	testhelpers.Ok(t, err, "failed to change the email")
+	_, err = repo.CreateInvite(ctx, idParty, "member@example.com")
+	testhelpers.Ok(t, err, "failed to invite with the former email of a member")
+	testhelpers.Equals(t, []string{"member@example.com"}, pending(t, idParty))
+}
+
 func TestCreateInvite_AtTheSameTime(t *testing.T) {
 	t.Parallel()
 

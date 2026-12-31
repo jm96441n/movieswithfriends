@@ -177,6 +177,11 @@ const getInvitedPartiesForWatcherQuery = `
     from parties
     join invitations on invitations.id_party = parties.id_party
     where invitations.id_profile = $1
+    -- Joining while being invited can leave an invitation behind, see CreateInvite.
+    and not exists (
+      select 1 from party_members
+      where party_members.id_party = invitations.id_party and party_members.id_member = $1
+    )
   )
     select 
       current_member_parties.id_party,

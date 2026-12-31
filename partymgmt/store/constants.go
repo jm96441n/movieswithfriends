@@ -13,6 +13,7 @@ const (
 var (
 	ErrNoRecord                        = errors.New("store: no matching record found")
 	ErrMemberPartyCombinationNotUnique = errors.New("store: member party combination not unique")
+	ErrAlreadyMember                   = errors.New("store: already a member of the party")
 	ErrNoMovieToPick                   = errors.New("store: party has no unwatched movie to pick")
 	ErrDuplicatePartyShortID           = errors.New("party short id already exists")
 )

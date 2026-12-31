@@ -58,6 +58,8 @@
                 Email must be {{ .MaxEmailLength }} characters or fewer
               {{ else if .EmailMalformed }}
                 Enter a valid email address, like name@example.com
+              {{ else if .AlreadyMember }}
+                This person is already in the party
               {{ else }}
                 Email is required
               {{ end }}

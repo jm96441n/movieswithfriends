@@ -385,6 +385,41 @@ func TestCreateInviteHandler_InvitedAgain(t *testing.T) {
 	}
 }
 
+func TestCreateInviteHandler_Member(t *testing.T) {
+	t.Parallel()
+
+	ctx := t.Context()
+	connPool := testhelpers.SetupConnPool(ctx, t, "partymgmt_http_invite_member_schema")
+	app, f := newPartyApp(t, connPool), seedPartyFixture(ctx, t, connPool)
+	for email, idProfile := range map[string]int{"olive@example.com": f.idOwner, "mia@example.com": f.idMember} {
+		_, err := connPool.Exec(ctx, `with account as (insert into accounts (email, password) values ($1, 'hash') returning id_account)
+			update profiles set id_account = account.id_account from account where id_profile = $2`, email, idProfile)
+		testhelpers.Ok(t, err, "failed to insert account")
+	}
+
+	before := databaseState(ctx, t, connPool)
+	for name, email := range map[string]string{"owner": "olive@example.com", "member": "Mia@Example.com"} {
+		t.Run(name, func(t *testing.T) {
+			rec := app.send(f.idOwner, http.MethodPost, "/invitations", url.Values{"email": {email}, "partyID": {fmt.Sprint(f.idParty)}}, true)
+			testhelpers.Equals(t, http.StatusOK, rec.Code)
+			body := rec.Body.String()
+			for _, want := range []string{
+				"This person is already in the party",
+				fmt.Sprintf(`value="%s"`, email),
+				"is-invalid",
+				`aria-invalid="true" aria-describedby="inviteEmailFeedback"`,
+				pendingEmail,
+			} {
+				testhelpers.Assert(t, strings.Contains(body, want), "expected %q", want)
+			}
+			testhelpers.Assert(t, !strings.Contains(body, "Invited "+strings.ToLower(email)), "expected no success message")
+			testhelpers.Equals(t, before, databaseState(ctx, t, connPool))
+			testhelpers.Equals(t, "", app.errorLog.String())
+			testhelpers.Assert(t, !strings.Contains(app.infoLog.String(), "successfully invited user"), "expected no success to be logged")
+		})
+	}
+}
+
 func TestCreateInviteHandler_InvalidEmail(t *testing.T) {
 	t.Parallel()
 
