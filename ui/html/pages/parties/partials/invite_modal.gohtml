@@ -7,6 +7,8 @@
         {{- with .InvitedEmail }}
           {{- if $.AlreadyInvited -}}
             <div class="alert alert-info text-break m-3 mb-0">{{ . }} is already invited</div>
+          {{- else if $.FetchErrorMsg -}}
+            <div class="alert alert-info text-break m-3 mb-0">Invited {{ . }}</div>
           {{- else -}}
             {{/* On the screen, the new row in the pending invites is enough. */}}
             <span class="visually-hidden">Invited {{ . }}</span>

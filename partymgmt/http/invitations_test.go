@@ -385,6 +385,33 @@ func TestCreateInviteHandler_InvitedAgain(t *testing.T) {
 	}
 }
 
+// Without the pending invites, no new row shows that the invite worked.
+func TestCreateInviteHandler_PendingInvitesFail(t *testing.T) {
+	t.Parallel()
+
+	ctx := t.Context()
+	connPool := testhelpers.SetupConnPool(ctx, t, "partymgmt_http_pending_invites_fail_schema")
+	f := seedPartyFixture(ctx, t, connPool)
+	config := connPool.Config()
+	// Only in the query for the pending invites, unlike "FROM invitations", which creating an invite needs too.
+	config.ConnConfig.Tracer = cancelQueries{containing: "AS invited_at"}
+	pool, err := pgxpool.NewWithConfig(ctx, config)
+	testhelpers.Ok(t, err, "failed to create pool")
+	t.Cleanup(pool.Close)
+
+	for _, want := range []string{"Invited tom&amp;sam@example.com", "tom&amp;sam@example.com is already invited"} {
+		app := newPartyApp(t, pool)
+		rec := app.send(f.idOwner, http.MethodPost, "/invitations", url.Values{"email": {"tom&sam@example.com"}, "partyID": {fmt.Sprint(f.idParty)}}, true)
+		testhelpers.Equals(t, http.StatusOK, rec.Code)
+		body := rec.Body.String()
+		testhelpers.Assert(t, strings.Contains(body, `<div class="alert alert-info text-break m-3 mb-0">`+want+`</div>`), "expected %q on the screen, got %s", want, body)
+		testhelpers.Equals(t, 1, strings.Count(body, "sam@example.com"))
+		testhelpers.Equals(t, 1, strings.Count(body, "There was an error loading pending invites."))
+		logs := app.errorLog.String()
+		testhelpers.Assert(t, strings.Count(logs, "\n") == 1 && strings.Contains(logs, "Failed to get invitations"), "expected one record of the failure, got %s", logs)
+	}
+}
+
 func TestCreateInviteHandler_Member(t *testing.T) {
 	t.Parallel()
 
