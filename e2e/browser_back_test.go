@@ -520,6 +520,119 @@ func TestBrowserBack(t *testing.T) {
 		})
 	}
 
+	// htmx keeps the old page when it cannot get the requested one, so the browser has to load the page.
+	for name, fail := range map[string]func(playwright.Route) error{
+		"answered with an error": func(route playwright.Route) error {
+			return route.Fulfill(playwright.RouteFulfillOptions{Status: playwright.Int(500), Body: "Internal Server Error"})
+		},
+		"without a connection": func(route playwright.Route) error { return route.Abort() },
+	} {
+		for next, leave := range map[string]bool{"stays": false, "opens another page": true} {
+			t.Run("to a page that htmx requests, "+name+", while the user "+next, func(t *testing.T) {
+				page := newPage(t)
+				restores := make(chan playwright.Route, 10)
+				loads := make(chan string, 10)
+				helpers.Ok(t, page.Route(regexp.MustCompile(`/movies(\?search=.*)?$`), func(route playwright.Route) {
+					_, term, isSearch := strings.Cut(route.Request().URL(), "search=")
+					switch {
+					case route.Request().Headers()["hx-history-restore-request"] == "true":
+						restores <- route
+					case isSearch && term == "broken":
+						_ = route.Abort()
+					case isSearch:
+						_ = route.Fulfill(playwright.RouteFulfillOptions{ContentType: playwright.String("text/html"), Body: "Results for " + term + "."})
+					default:
+						loads <- route.Request().URL()
+						_ = route.Continue()
+					}
+				}), "could not answer the requests")
+				logins := make(chan playwright.Route, 10)
+				helpers.Ok(t, page.Route("**/login", func(route playwright.Route) { logins <- route }), "could not hold the login page")
+				receive := func(routes <-chan playwright.Route) playwright.Route {
+					t.Helper()
+					select {
+					case route := <-routes:
+						return route
+					case <-time.After(10 * time.Second):
+						t.Fatal("expected a request")
+						return nil
+					}
+				}
+
+				_, err := page.Goto(baseURL + "/movies")
+				helpers.Ok(t, err, "could not go to the search page")
+				<-loads
+				search(t, page, "matrix")
+				helpers.FillInField(t, helpers.FormField{Label: "Search", Value: "broken"}, page)
+				oldError := asserter.Locator(page.Locator("#htmx-error"))
+				helpers.Ok(t, oldError.ToHaveCount(1), "expected an error for the search")
+				_, err = page.Evaluate(`() => localStorage.removeItem("htmx-history-cache")`)
+				helpers.Ok(t, err, "could not clear the history of htmx")
+				_, err = page.GoBack()
+				helpers.Ok(t, err, "could not go back")
+				restore := receive(restores)
+
+				if leave {
+					_, err = page.Evaluate(`() => { location.href = '/login' }`)
+					helpers.Ok(t, err, "could not leave the page")
+					login := receive(logins)
+					// Fails if the browser has given up the request
+					_ = fail(restore)
+					// A reload would cancel the login page
+					page.WaitForTimeout(500)
+					helpers.Ok(t, login.Continue(), "could not load the login page")
+					helpers.Ok(t, asserter.Page(page).ToHaveURL(baseURL+"/login"), "expected the page that the user has opened")
+					helpers.Equals(t, 0, len(loads))
+					return
+				}
+
+				helpers.Ok(t, fail(restore), "could not fail the request")
+				helpers.Ok(t, oldError.ToHaveCount(0), "expected a new page without the old error")
+				helpers.Ok(t, page.WaitForLoadState(playwright.PageWaitForLoadStateOptions{State: playwright.LoadStateDomcontentloaded}), "could not wait for the scripts")
+				helpers.Ok(t, asserter.Page(page).ToHaveURL(baseURL+"/movies"), "expected the page without a search")
+				helpers.Ok(t, asserter.Locator(page.GetByLabel("Search", playwright.PageGetByLabelOptions{Exact: playwright.Bool(true)})).ToHaveValue(""), "expected an empty search box")
+				results := asserter.Locator(page.Locator("#search-results"))
+				helpers.Ok(t, results.Not().ToContainText("Results for"), "expected no results")
+
+				search(t, page, "alien")
+				helpers.Ok(t, results.ToHaveText("Results for alien."), "expected the results of the new search")
+				helpers.Equals(t, 1, len(loads))
+				helpers.Equals(t, 0, len(restores))
+			})
+		}
+	}
+
+	// The browser may keep the page that the user leaves in memory, still with the old content under the new URL.
+	t.Run("to a page that the user left while htmx was requesting it", func(t *testing.T) {
+		page := newPage(t)
+		_, err := page.Goto(baseURL + "/movies")
+		helpers.Ok(t, err, "could not go to the search page")
+		search(t, page, "matrix")
+		_, err = page.Evaluate(`() => localStorage.removeItem("htmx-history-cache")`)
+		helpers.Ok(t, err, "could not clear the history of htmx")
+		held := func(playwright.Route) {}
+		helpers.Ok(t, page.Route(baseURL+"/movies", held), "could not hold the search page")
+		helpers.Ok(t, page.Route("**/login", held), "could not hold the login page")
+		_, err = page.ExpectRequest(baseURL+"/movies", func() error {
+			_, err := page.GoBack()
+			return err
+		})
+		helpers.Ok(t, err, "expected htmx to request the page")
+
+		// The event stands in for coming back, because playwright turns off the cache that keeps whole pages in memory.
+		reload, err := page.ExpectRequest(baseURL+"/movies", func() error {
+			_, err := page.Evaluate(`() => {
+				addEventListener('beforeunload', () => setTimeout(() => {
+					dispatchEvent(new PageTransitionEvent('pageshow', { persisted: true }))
+				}), { once: true })
+				location.href = '/login'
+			}`)
+			return err
+		})
+		helpers.Ok(t, err, "expected the browser to load the page")
+		helpers.Assert(t, reload.IsNavigationRequest(), "expected a page load")
+	})
+
 	// The copies that htmx saves can have open menus and dialogs, but Bootstrap does not know the restored elements.
 	openSearches := func(t *testing.T) playwright.Page {
 		t.Helper()

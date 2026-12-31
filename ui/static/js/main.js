@@ -102,7 +102,8 @@ function addSearchTextToSavedPagesListener() {
 
 // When the user goes back, stops the search that is still running. Otherwise its response would push the URL of that search,
 // but htmx would put the results into the page that the user has left. An earlier page that htmx is still requesting is
-// stopped too, because it would replace the page that the user has gone to since
+// stopped too, because it would replace the page that the user has gone to since. If htmx cannot get the page, the browser
+// loads it, because htmx would keep the old page under the new URL
 function addStopSearchOnBackListener() {
   const isSearch = (evt) => evt.detail.elt.matches('input[name="search"]')
   let search = null
@@ -119,6 +120,8 @@ function addStopSearchOnBackListener() {
     if (!evt.detail.cacheMiss) {
       restoring?.abort()
     }
+    // A request that has failed sends no abort event
+    restoring = null
     // Aborting a search that has already ended does nothing
     search?.abort()
   })
@@ -128,15 +131,40 @@ function addStopSearchOnBackListener() {
     const { xhr } = evt.detail
     restoring?.abort()
     restoring = xhr
-    xhr.addEventListener('loadend', () => {
+    const end = () => {
       if (restoring === xhr) {
         restoring = null
       }
+    }
+    // After a failure, searches stay blocked until the page is loaded, because they would change the URL
+    xhr.addEventListener('load', () => {
+      if (xhr.status >= 400) {
+        location.reload()
+      } else {
+        end()
+      }
     })
+    xhr.addEventListener('error', () => location.reload())
+    xhr.addEventListener('abort', end)
     search?.abort()
   })
 
-  // Until then, htmx would still send a search that was waiting for the delay of the box or for the search before it
+  let unfinished = false
+  window.addEventListener('beforeunload', () => {
+    // Stays set when the user clicks a second time, which finds no request any more
+    unfinished ||= Boolean(restoring)
+    // Reloading after a late failure would cancel the page that the user is opening
+    restoring?.abort()
+  })
+  // The browser may have kept the page in memory, still with the old content under the new URL
+  window.addEventListener('pageshow', (evt) => {
+    if (evt.persisted && unfinished) {
+      location.reload()
+    }
+  })
+
+  // Until the page is there, htmx would still send a search that was waiting for the delay of the box or for the search
+  // before it
   document.body.addEventListener('htmx:beforeRequest', function (evt) {
     if (restoring && isSearch(evt)) {
       evt.preventDefault()
