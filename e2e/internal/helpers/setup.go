@@ -2,6 +2,8 @@ package helpers
 
 import (
 	"context"
+	"errors"
+	"fmt"
 	"regexp"
 	"strings"
 	"testing"
@@ -15,13 +17,23 @@ var Headless bool
 
 func Setup(ctx context.Context, t *testing.T, testConn *pgxpool.Pool, page playwright.Page) {
 	t.Helper()
+	// Separate cleanups, which run from last to first, because a failed one stops only itself. The next test would fail too
+	// if it found the data or cookies of this one.
+	t.Cleanup(func() {
+		Ok(t, page.Context().ClearCookies(), "failed to clear browser cookies")
+	})
+	t.Cleanup(func() {
+		cleanupAndResetDB(ctx, t, testConn)
+	})
 	t.Cleanup(func() {
 		// Leave the page first: once the account is gone, its pending htmx requests would open the login page, which
 		// interrupts the navigation of the next test.
 		_, err := page.Goto("about:blank")
+		if err != nil && strings.Contains(err.Error(), `interrupted by another navigation to "chrome-error:`) {
+			// The error page of a navigation that has just failed came first, but the blank page still follows it.
+			err = page.WaitForURL("about:blank", playwright.PageWaitForURLOptions{Timeout: playwright.Float(5000)})
+		}
 		Ok(t, err, "could not leave the page")
-		cleanupAndResetDB(ctx, t, testConn)
-		Ok(t, page.Context().ClearCookies(), "faild to clear browser cookies")
 	})
 }
 
@@ -53,7 +65,7 @@ func SetupSuite(ctx context.Context, t *testing.T) (*pgxpool.Pool, playwright.Pa
 
 	connPool := SetupDBConnPool(ctx, t, dbCtr)
 
-	return connPool, page, port.Port()
+	return connPool, retryingPage{page}, port.Port()
 }
 
 // NewIsolatedPage opens a page that shares no cookies with the given one, like a second browser.
@@ -70,12 +82,34 @@ func NewIsolatedPage(t *testing.T, page playwright.Page) playwright.Page {
 	Ok(t, err, "could not create page")
 	proxyAssetRequests(t, isolated)
 
-	return isolated
+	return retryingPage{isolated}
+}
+
+// retryingPage repeats a Goto once if chromium aborted it because the host's network interfaces changed (see
+// proxyAssetRequests). That is safe, because a Goto sends only GET requests. Clicks, Reload and GoBack are not repeated,
+// because they can send a form or depend on the history.
+type retryingPage struct {
+	playwright.Page
+}
+
+func (p retryingPage) Goto(url string, options ...playwright.PageGotoOptions) (playwright.Response, error) {
+	resp, err := p.Page.Goto(url, options...)
+	if err == nil || !strings.Contains(err.Error(), "net::ERR_NETWORK_CHANGED") {
+		return resp, err
+	}
+	fmt.Printf("opening %s again after: %v\n", url, err)
+	// Chromium opens its error page after reporting the error, which would interrupt the next attempt.
+	waitErr := p.WaitForURL("chrome-error://chromewebdata/", playwright.PageWaitForURLOptions{Timeout: playwright.Float(5000)})
+	if waitErr != nil {
+		return nil, errors.Join(err, waitErr)
+	}
+	return p.Page.Goto(url, options...)
 }
 
 // proxyAssetRequests fetches remote images and our own static files through the playwright driver rather than chromium.
 // Containers starting and stopping in parallel tests change the host's network interfaces, which makes chromium abort
-// in-flight requests, even those to localhost, with ERR_NETWORK_CHANGED and leaves the page without bootstrap or htmx.
+// requests that still wait for a connection, even to localhost, with ERR_NETWORK_CHANGED and leaves the page without
+// bootstrap or htmx.
 func proxyAssetRequests(t *testing.T, page playwright.Page) {
 	t.Helper()
 
