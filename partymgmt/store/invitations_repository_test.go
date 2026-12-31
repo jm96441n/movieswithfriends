@@ -23,9 +23,9 @@ func TestLinkInvitations(t *testing.T) {
 	connPool := testhelpers.SetupConnPool(ctx, t, fmt.Sprintf("%s_link_invitations_schema", baseSchemaName))
 	t.Cleanup(connPool.Close)
 
-	idParty := seedParty(ctx, t, connPool, "party", "party1")
-	idOtherParty := seedParty(ctx, t, connPool, "other party", "party2")
-	idJoinedParty := seedParty(ctx, t, connPool, "joined party", "party3")
+	idParty := seedParty(ctx, t, connPool, "party")
+	idOtherParty := seedParty(ctx, t, connPool, "other party")
+	idJoinedParty := seedParty(ctx, t, connPool, "joined party")
 	idNew := seedProfile(ctx, t, connPool)
 	idOther := seedProfile(ctx, t, connPool)
 	partyRepo := store.NewPartyRepository(connPool)
@@ -67,7 +67,7 @@ func TestCreateInvite(t *testing.T) {
 	ctx := context.Background()
 	connPool := testhelpers.SetupConnPool(ctx, t, fmt.Sprintf("%s_create_invite_schema", baseSchemaName))
 
-	idParty := seedParty(ctx, t, connPool, "party", "party1")
+	idParty := seedParty(ctx, t, connPool, "party")
 	idIngrid := seedProfileWithEmail(ctx, t, connPool, "ingrid@example.com")
 	seedProfileWithEmail(ctx, t, connPool, "not-ingrid@example.com")
 
@@ -120,7 +120,7 @@ func TestCreateInvite_Again(t *testing.T) {
 			if tc.noHolder {
 				invited = "nobody@example.com"
 			}
-			idParty := seedParty(ctx, t, connPool, name, name[:6])
+			idParty := seedParty(ctx, t, connPool, name)
 			t.Cleanup(func() {
 				_, err := connPool.Exec(ctx, "delete from invitations; delete from parties")
 				testhelpers.Ok(t, err, "failed to delete the party")
@@ -166,9 +166,9 @@ func TestCreateInvite_Member(t *testing.T) {
 	watcherRepo := store.NewWatcherRepository(connPool)
 	// The list of invited parties needs an owner, who is also a member.
 	idOwner := seedProfile(ctx, t, connPool)
-	idParty, err := partyRepo.CreateParty(ctx, idOwner, "party", "party1")
+	idParty, err := partyRepo.CreateParty(ctx, idOwner, "party")
 	testhelpers.Ok(t, err, "failed to create party")
-	idOtherParty, err := partyRepo.CreateParty(ctx, idOwner, "other party", "party2")
+	idOtherParty, err := partyRepo.CreateParty(ctx, idOwner, "other party")
 	testhelpers.Ok(t, err, "failed to create other party")
 	idMember := seedProfileWithEmail(ctx, t, connPool, "member@example.com")
 
@@ -231,7 +231,7 @@ func TestCreateInvite_AtTheSameTime(t *testing.T) {
 	ctx := t.Context()
 	connPool := testhelpers.SetupConnPool(ctx, t, fmt.Sprintf("%s_create_invite_same_time_schema", baseSchemaName))
 	repo := store.NewInvitationsRepository(connPool)
-	idParty := seedParty(ctx, t, connPool, "party", "party1")
+	idParty := seedParty(ctx, t, connPool, "party")
 
 	var created atomic.Int64
 	var wg sync.WaitGroup
@@ -261,7 +261,7 @@ func TestInvitedEmailLock(t *testing.T) {
 	connPool := testhelpers.SetupConnPool(ctx, t, fmt.Sprintf("%s_invited_email_lock_schema", baseSchemaName))
 	repo := store.NewInvitationsRepository(connPool)
 
-	idParty := seedParty(ctx, t, connPool, "party", "party1")
+	idParty := seedParty(ctx, t, connPool, "party")
 	idIngrid := seedProfile(ctx, t, connPool)
 	idSam := seedProfile(ctx, t, connPool)
 
@@ -324,8 +324,8 @@ func TestLinkInvitationsMigration(t *testing.T) {
 	connPool := testhelpers.SetupConnPool(ctx, t, fmt.Sprintf("%s_link_invitations_migration_schema", baseSchemaName))
 	t.Cleanup(connPool.Close)
 
-	idParty := seedParty(ctx, t, connPool, "party", "party1")
-	idJoinedParty := seedParty(ctx, t, connPool, "joined party", "party2")
+	idParty := seedParty(ctx, t, connPool, "party")
+	idJoinedParty := seedParty(ctx, t, connPool, "joined party")
 	// Later migrations only allow normalized emails.
 	_, err := connPool.Exec(ctx, `alter table accounts drop constraint accounts_email_normalized;
 		alter table invitations drop constraint invitations_email_normalized`)

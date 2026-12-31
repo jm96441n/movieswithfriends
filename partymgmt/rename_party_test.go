@@ -19,7 +19,7 @@ func TestPartyService_RenameParty(t *testing.T) {
 	svc := partymgmt.NewPartyService(store.NewPartyRepository(connPool))
 
 	var idParty int
-	err := connPool.QueryRow(ctx, "insert into parties (name, short_id) values ('Old Name', 'abcdef') returning id_party").Scan(&idParty)
+	err := connPool.QueryRow(ctx, "insert into parties (name) values ('Old Name') returning id_party").Scan(&idParty)
 	testhelpers.Ok(t, err, "failed to insert party")
 
 	longest := strings.Repeat("é", partymgmt.MaxPartyNameLength)

@@ -94,12 +94,11 @@ func (p PartyRepository) getQuerier(ctx context.Context) querier {
 	return p.db
 }
 
-const getPartyByIDQuery = `select id_party, name, short_id from parties where id_party = $1`
+const getPartyByIDQuery = `select id_party, name from parties where id_party = $1`
 
 type GetPartyResult struct {
-	ID      int
-	Name    string
-	ShortID string
+	ID   int
+	Name string
 }
 
 // LogValue implements slog.LogValuer so that logging the result never exposes the name of the party.
@@ -111,7 +110,7 @@ func (p PartyRepository) GetPartyByID(ctx context.Context, id int) (GetPartyResu
 	ctx, span, _ := metrics.SpanFromContext(ctx, "PartyRepository.GetPartyByID")
 	defer span.End()
 	res := GetPartyResult{}
-	err := p.db.QueryRow(ctx, getPartyByIDQuery, id).Scan(&res.ID, &res.Name, &res.ShortID)
+	err := p.db.QueryRow(ctx, getPartyByIDQuery, id).Scan(&res.ID, &res.Name)
 	if err != nil {
 		if errors.Is(err, pgx.ErrNoRows) {
 			return GetPartyResult{}, ErrNoRecord
@@ -169,10 +168,10 @@ func (p PartyRepository) GetPartyByIDWithStats(ctx context.Context, partyID int,
 }
 
 const (
-	createPartyQuery = `INSERT INTO parties (name, id_owner, short_id) VALUES ($1, $2, $3) returning id_party;`
+	createPartyQuery = `INSERT INTO parties (name, id_owner) VALUES ($1, $2) returning id_party;`
 )
 
-func (p PartyRepository) CreateParty(ctx context.Context, idWatcher int, name, shortID string) (int, error) {
+func (p PartyRepository) CreateParty(ctx context.Context, idWatcher int, name string) (int, error) {
 	ctx, span, _ := metrics.SpanFromContext(ctx, "PartyRepository.CreateParty")
 	defer span.End()
 	txn, err := p.db.Begin(ctx)
@@ -184,16 +183,8 @@ func (p PartyRepository) CreateParty(ctx context.Context, idWatcher int, name, s
 
 	var id int
 
-	err = txn.QueryRow(ctx, createPartyQuery, name, idWatcher, shortID).Scan(&id)
+	err = txn.QueryRow(ctx, createPartyQuery, name, idWatcher).Scan(&id)
 	if err != nil {
-		var pgErr *pgconn.PgError
-		if errors.As(err, &pgErr) {
-			if pgErr.Code == pgUniqueViolationCode {
-				if pgErr.ConstraintName == "unique_parties_short_id" {
-					return 0, ErrDuplicatePartyShortID
-				}
-			}
-		}
 		return 0, err
 	}
 

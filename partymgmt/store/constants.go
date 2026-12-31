@@ -4,10 +4,7 @@ import "errors"
 
 type WatchStatusEnum string
 
-const (
-	pgForeignKeyViolationCode = "23503"
-	pgUniqueViolationCode     = "23505"
-)
+const pgForeignKeyViolationCode = "23503"
 
 // errors
 var (
@@ -15,7 +12,6 @@ var (
 	ErrMemberPartyCombinationNotUnique = errors.New("store: member party combination not unique")
 	ErrAlreadyMember                   = errors.New("store: already a member of the party")
 	ErrNoMovieToPick                   = errors.New("store: party has no unwatched movie to pick")
-	ErrDuplicatePartyShortID           = errors.New("party short id already exists")
 )
 
 const (

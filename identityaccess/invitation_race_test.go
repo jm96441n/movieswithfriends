@@ -79,7 +79,7 @@ func TestInvitationDuringEmailAssignment(t *testing.T) {
 		var idOwner int
 		err := connPool.QueryRow(ctx, "insert into profiles (first_name, last_name) values ('Olive', 'Test') returning id_profile").Scan(&idOwner)
 		testhelpers.Ok(t, err, "failed to insert owner")
-		idParty, err := partymgmtstore.NewPartyRepository(connPool).CreateParty(ctx, idOwner, "party", "party1")
+		idParty, err := partymgmtstore.NewPartyRepository(connPool).CreateParty(ctx, idOwner, "party")
 		testhelpers.Ok(t, err, "failed to create party")
 		return idParty
 	}

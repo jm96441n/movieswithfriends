@@ -566,9 +566,9 @@ func TestProfileEditHandler_PendingInvitations(t *testing.T) {
 
 	idOwner := env.createProfile(t, "olive@example.com").ID
 	idProfile := env.createProfile(t, "jane@example.com").ID
-	idParty, err := partyRepo.CreateParty(ctx, idOwner, "invited", "party1")
+	idParty, err := partyRepo.CreateParty(ctx, idOwner, "invited")
 	testhelpers.Ok(t, err, "failed to create party")
-	idJoined, err := partyRepo.CreateParty(ctx, idOwner, "joined", "party2")
+	idJoined, err := partyRepo.CreateParty(ctx, idOwner, "joined")
 	testhelpers.Ok(t, err, "failed to create party")
 	testhelpers.Ok(t, partyRepo.CreatePartyMember(ctx, idProfile, idJoined), "failed to join party")
 	for _, id := range []int{idParty, idJoined} {
@@ -888,7 +888,7 @@ func TestWatchHistory_ShowsRuntimeOfEachMovie(t *testing.T) {
 	handlers := env.newHandlers(t, slog.New(slog.DiscardHandler))
 	profile := env.createProfile(t, "jane@example.com")
 
-	idParty, err := partymgmtstore.NewPartyRepository(env.connPool).CreateParty(ctx, profile.ID, "Movie Club", "abcdef")
+	idParty, err := partymgmtstore.NewPartyRepository(env.connPool).CreateParty(ctx, profile.ID, "Movie Club")
 	testhelpers.Ok(t, err, "failed to create party")
 
 	// The newest is listed first, so the last movie is on the second page.
@@ -938,7 +938,7 @@ func TestWatchHistory_LeavesOutMissingWatchDate(t *testing.T) {
 	ctx := context.Background()
 	env := newProfileEditEnv(t, "identityaccess_http_watch_history_no_date_schema")
 	profile := env.createProfile(t, "jane@example.com")
-	idParty, err := partymgmtstore.NewPartyRepository(env.connPool).CreateParty(ctx, profile.ID, "Movie Club", "abcdef")
+	idParty, err := partymgmtstore.NewPartyRepository(env.connPool).CreateParty(ctx, profile.ID, "Movie Club")
 	testhelpers.Ok(t, err, "failed to create party")
 	env.addWatchedMovies(t, idParty, profile.ID, nil, nil)
 	_, err = env.connPool.Exec(ctx, `update party_movies set watch_date = case when title = 'Movie 0' then timestamptz '2024-03-15 12:00:00+00' end
@@ -969,7 +969,7 @@ func TestGetPaginatedWatchHistoryHandler_Page(t *testing.T) {
 	handlers := env.newHandlers(t, slog.New(slog.DiscardHandler))
 
 	watcher := env.createProfile(t, "jane@example.com")
-	idParty, err := partymgmtstore.NewPartyRepository(env.connPool).CreateParty(ctx, watcher.ID, "Movie Club", "abcdef")
+	idParty, err := partymgmtstore.NewPartyRepository(env.connPool).CreateParty(ctx, watcher.ID, "Movie Club")
 	testhelpers.Ok(t, err, "failed to create party")
 	env.addWatchedMovies(t, idParty, watcher.ID, make([]*int, 11)...) // 3 pages
 	watcherCookies := env.sessionCookies(t, watcher.ID)
@@ -1140,11 +1140,11 @@ func TestProfileShowHandler_Parties(t *testing.T) {
 		email := fmt.Sprintf("guest%d@example.com", i)
 		profile := env.createProfile(t, email)
 		if tc.owns {
-			_, err := partyRepo.CreateParty(ctx, profile.ID, "Own Party", fmt.Sprintf("own%d", i))
+			_, err := partyRepo.CreateParty(ctx, profile.ID, "Own Party")
 			testhelpers.Ok(t, err, "failed to create party")
 		}
 		if tc.invited {
-			idParty, err := partyRepo.CreateParty(ctx, host.ID, "Host Party", fmt.Sprintf("host%d", i))
+			idParty, err := partyRepo.CreateParty(ctx, host.ID, "Host Party")
 			testhelpers.Ok(t, err, "failed to create party")
 			testhelpers.InsertInvitation(ctx, t, env.connPool, idParty, &profile.ID, email)
 		}

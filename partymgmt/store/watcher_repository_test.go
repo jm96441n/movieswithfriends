@@ -3,7 +3,6 @@ package store_test
 import (
 	"context"
 	"errors"
-	"fmt"
 	"slices"
 	"testing"
 	"time"
@@ -22,7 +21,7 @@ func TestGetWatchedMoviesForWatcher_Runtime(t *testing.T) {
 	t.Cleanup(func() { testhelpers.CleanupAndResetDB(ctx, t, connPool, schemaName) })
 
 	idMember := seedProfile(ctx, t, connPool)
-	idParty, err := store.NewPartyRepository(connPool).CreateParty(ctx, idMember, "test-party", "abcdef")
+	idParty, err := store.NewPartyRepository(connPool).CreateParty(ctx, idMember, "test-party")
 	testhelpers.Ok(t, err, "failed to create party")
 
 	want := map[int]int{}
@@ -61,7 +60,7 @@ func TestGetWatchedMoviesForWatcher_Pages(t *testing.T) {
 	repo := store.NewWatcherRepository(connPool)
 
 	idMember := seedProfile(ctx, t, connPool)
-	idParty, err := store.NewPartyRepository(connPool).CreateParty(ctx, idMember, "test-party", "abcdef")
+	idParty, err := store.NewPartyRepository(connPool).CreateParty(ctx, idMember, "test-party")
 	testhelpers.Ok(t, err, "failed to create party")
 
 	type watched struct {
@@ -124,8 +123,8 @@ func TestGetWatcherPartiesWithoutMovie(t *testing.T) {
 	idWatcher := seedProfile(ctx, t, connPool)
 	idOther := seedProfile(ctx, t, connPool)
 	idThird := seedProfile(ctx, t, connPool)
-	createParty := func(idOwner int, name, shortID string, others ...store.WatchStatusEnum) int {
-		idParty, err := partyRepo.CreateParty(ctx, idOwner, name, shortID)
+	createParty := func(idOwner int, name string, others ...store.WatchStatusEnum) int {
+		idParty, err := partyRepo.CreateParty(ctx, idOwner, name)
 		testhelpers.Ok(t, err, "failed to create party")
 		for _, status := range others {
 			seedPartyMovie(ctx, t, connPool, idParty, idOwner, status)
@@ -133,17 +132,17 @@ func TestGetWatcherPartiesWithoutMovie(t *testing.T) {
 		return idParty
 	}
 
-	withOnly := createParty(idWatcher, "only the movie", "aaaaaa")
-	withOthers := createParty(idWatcher, "the movie and others", "bbbbbb", store.WatchStatusUnwatched, store.WatchStatusWatched)
-	createParty(idWatcher, "two others", "cccccc", store.WatchStatusUnwatched, store.WatchStatusWatched)
-	createParty(idWatcher, "no movies", "dddddd")
-	shared := createParty(idOther, "several members", "eeeeee", store.WatchStatusWatched, store.WatchStatusSelected, store.WatchStatusUnwatched)
+	withOnly := createParty(idWatcher, "only the movie")
+	withOthers := createParty(idWatcher, "the movie and others", store.WatchStatusUnwatched, store.WatchStatusWatched)
+	createParty(idWatcher, "two others", store.WatchStatusUnwatched, store.WatchStatusWatched)
+	createParty(idWatcher, "no movies")
+	shared := createParty(idOther, "several members", store.WatchStatusWatched, store.WatchStatusSelected, store.WatchStatusUnwatched)
 	for _, idMember := range []int{idWatcher, idThird} {
 		testhelpers.Ok(t, partyRepo.CreatePartyMember(ctx, idMember, shared), "failed to add member")
 	}
-	invited := createParty(idOther, "only invited", "ffffff", store.WatchStatusUnwatched)
+	invited := createParty(idOther, "only invited", store.WatchStatusUnwatched)
 	testhelpers.InsertInvitation(ctx, t, connPool, invited, &idWatcher, "invited@example.com")
-	createParty(idOther, "not a member", "gggggg", store.WatchStatusUnwatched)
+	createParty(idOther, "not a member", store.WatchStatusUnwatched)
 	testhelpers.Ok(t, partyRepo.AddMovieToParties(ctx, []int{withOnly, withOthers}, idMovie, idWatcher), "failed to add movie")
 
 	byTMDBID := func(t *testing.T, tmdbID int) map[string]int {
@@ -195,16 +194,16 @@ func TestPartiesToAddMovieAreOrderedByName(t *testing.T) {
 		name string
 	}
 	// createParties returns the parties in the order in which the queries should list them.
-	createParties := func(shortIDPrefix string) []party {
+	createParties := func() []party {
 		var created []party
-		for i, name := range []string{"delta", "Bravo", "Charlie", "bravo", "alpha", "Bravo"} {
-			id, err := partyRepo.CreateParty(ctx, idWatcher, name, fmt.Sprintf("%s%d", shortIDPrefix, i))
+		for _, name := range []string{"delta", "Bravo", "Charlie", "bravo", "alpha", "Bravo"} {
+			id, err := partyRepo.CreateParty(ctx, idWatcher, name)
 			testhelpers.Ok(t, err, "failed to create party")
 			created = append(created, party{id, name})
 		}
 		return []party{created[4], created[1], created[3], created[5], created[2], created[0]}
 	}
-	with, without := createParties("with"), createParties("none")
+	with, without := createParties(), createParties()
 	// Not in the wanted order, so that the rows of party_movies are not in it either.
 	for _, p := range slices.Backward(with) {
 		testhelpers.Ok(t, partyRepo.AddMovieToParties(ctx, []int{p.id}, idMovie, idWatcher), "failed to add movie")
@@ -252,10 +251,10 @@ func TestQueriesReturnErrorsFromReadingRows(t *testing.T) {
 	idMovie, err := store.NewMoviesRepository(connPool).CreateMovie(ctx, store.CreateMovieParams{Title: "Ronin", TMDBID: tmdbID})
 	testhelpers.Ok(t, err, "failed to create movie")
 	idWatcher := seedProfile(ctx, t, connPool)
-	withMovie, err := partyRepo.CreateParty(ctx, idWatcher, "with the movie", "aaaaaa")
+	withMovie, err := partyRepo.CreateParty(ctx, idWatcher, "with the movie")
 	testhelpers.Ok(t, err, "failed to create party")
 	testhelpers.Ok(t, partyRepo.AddMovieToParties(ctx, []int{withMovie}, idMovie, idWatcher), "failed to add movie")
-	_, err = partyRepo.CreateParty(ctx, idWatcher, "without the movie", "bbbbbb")
+	_, err = partyRepo.CreateParty(ctx, idWatcher, "without the movie")
 	testhelpers.Ok(t, err, "failed to create party")
 
 	// The queries stay valid, but divide by zero as soon as they read a member.

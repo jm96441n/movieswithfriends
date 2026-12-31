@@ -7,7 +7,6 @@ import (
 	"fmt"
 	"log"
 	"log/slog"
-	"math/rand"
 	"net"
 	"net/netip"
 	"net/url"
@@ -130,23 +129,12 @@ func seedAccountAndProfile(db *pgxpool.Pool, email, pw string) (iamstore.CreateP
 
 func seedPartyWithOwner(db *pgxpool.Pool, partyName string, ownerID int) (int, error) {
 	repo := partymgmtstore.NewPartyRepository(db)
-	return repo.CreateParty(context.Background(), ownerID, partyName, generateRandomString())
+	return repo.CreateParty(context.Background(), ownerID, partyName)
 }
 
 func seedPartyMember(db *pgxpool.Pool, profileID, partyID int) error {
 	repo := partymgmtstore.NewPartyRepository(db)
 	return repo.CreatePartyMember(context.Background(), profileID, partyID)
-}
-
-const charset = "abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789"
-
-// generate a random 6 character string
-func generateRandomString() string {
-	b := make([]byte, 6)
-	for i := range b {
-		b[i] = charset[rand.Intn(len(charset))]
-	}
-	return string(b)
 }
 
 type DBCreds struct {

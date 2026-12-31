@@ -54,7 +54,7 @@ func (p PartyRepository) queryInviteToken(ctx context.Context, query string, arg
 	return token, err
 }
 
-const getPartyByInviteTokenQuery = `SELECT id_party, name, short_id FROM parties WHERE invite_token = $1`
+const getPartyByInviteTokenQuery = `SELECT id_party, name FROM parties WHERE invite_token = $1`
 
 // GetPartyByInviteToken returns ErrNoRecord when no party has the token.
 func (p PartyRepository) GetPartyByInviteToken(ctx context.Context, token string) (GetPartyResult, error) {
@@ -76,7 +76,7 @@ func (p PartyRepository) LockPartyByInviteToken(ctx context.Context, token strin
 
 func (p PartyRepository) queryPartyByInviteToken(ctx context.Context, query, token string) (GetPartyResult, error) {
 	var party GetPartyResult
-	err := p.getQuerier(ctx).QueryRow(ctx, query, token).Scan(&party.ID, &party.Name, &party.ShortID)
+	err := p.getQuerier(ctx).QueryRow(ctx, query, token).Scan(&party.ID, &party.Name)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return GetPartyResult{}, ErrNoRecord
 	}

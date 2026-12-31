@@ -29,16 +29,16 @@ func TestAddMovieToPartyModal(t *testing.T) {
 
 	repo := store.NewPartyRepository(connPool)
 	for _, party := range []struct {
-		idOwner       int
-		name, shortID string
-		movies        []int
+		idOwner int
+		name    string
+		movies  []int
 	}{
-		{f.idOwner, "Has Only It", "modal1", []int{idMovie}},
-		{f.idOwner, "Has It And Others", "modal2", []int{idMovie, f.idSelected, f.idUnwatched}},
-		{f.idOwner, "Empty", "modal3", nil},
-		{f.idOutsider, "Not A Member", "modal4", []int{f.idSelected}},
+		{f.idOwner, "Has Only It", []int{idMovie}},
+		{f.idOwner, "Has It And Others", []int{idMovie, f.idSelected, f.idUnwatched}},
+		{f.idOwner, "Empty", nil},
+		{f.idOutsider, "Not A Member", []int{f.idSelected}},
 	} {
-		idParty, err := repo.CreateParty(ctx, party.idOwner, party.name, party.shortID)
+		idParty, err := repo.CreateParty(ctx, party.idOwner, party.name)
 		testhelpers.Ok(t, err, "failed to create party")
 		for _, id := range party.movies {
 			testhelpers.Ok(t, repo.AddMovieToParties(ctx, []int{idParty}, id, party.idOwner), "failed to add movie")

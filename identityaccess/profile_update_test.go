@@ -282,7 +282,7 @@ func TestProfileUpdate_PendingInvitations(t *testing.T) {
 			}
 			idProfile, idOther := signUp(email), signUp(takenEmail)
 
-			idParty, err := partymgmtstore.NewPartyRepository(connPool).CreateParty(ctx, idOther, "party", "party1")
+			idParty, err := partymgmtstore.NewPartyRepository(connPool).CreateParty(ctx, idOther, "party")
 			testhelpers.Ok(t, err, "failed to create party")
 			for _, invited := range []string{email, newEmail, takenEmail, "sam@example.com"} {
 				testhelpers.InsertInvitation(ctx, t, connPool, idParty, nil, invited)

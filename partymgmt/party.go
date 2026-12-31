@@ -6,7 +6,6 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
-	"math/rand"
 	"net/url"
 	"strings"
 	"time"
@@ -30,8 +29,6 @@ var (
 
 // MaxPartyNameLength is the number of characters that fit in the database column.
 const MaxPartyNameLength = 100
-
-const charset = "abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789"
 
 type PartyService struct {
 	db store.PartyRepository
@@ -118,7 +115,6 @@ func (p PartyActivity) LogValue() slog.Value {
 type Party struct {
 	ID           int
 	Name         string
-	ShortID      string
 	Members      []PartyMember
 	MemberCount  int
 	MovieCount   int
@@ -172,27 +168,7 @@ func (s PartyService) CreateParty(ctx context.Context, idMember int, name string
 		return 0, err
 	}
 
-	successFullyCreated := false
-	var id int
-	for i := 0; i < 5; i++ {
-		shortID := generateRandomString()
-		id, err = s.db.CreateParty(ctx, idMember, name, shortID)
-		if errors.Is(err, store.ErrDuplicatePartyShortID) {
-			continue
-		}
-		if err != nil {
-			return 0, err
-		}
-
-		successFullyCreated = true
-		break
-	}
-
-	if !successFullyCreated {
-		return 0, errors.New("failed to create party")
-	}
-
-	return id, nil
+	return s.db.CreateParty(ctx, idMember, name)
 }
 
 // cleanPartyName returns the name without surrounding whitespace, or ErrPartyNameRequired or ErrPartyNameTooLong. Like
@@ -455,13 +431,4 @@ func (p *Party) loadRecentActivity(ctx context.Context) error {
 			MovieTitle: title,
 		})
 	})
-}
-
-// generate a random 6 character string
-func generateRandomString() string {
-	b := make([]byte, 6)
-	for i := range b {
-		b[i] = charset[rand.Intn(len(charset))]
-	}
-	return string(b)
 }

@@ -86,7 +86,7 @@ func TestDeclineInviteHandler(t *testing.T) {
 	idStranger := insertProfile(ctx, t, connPool, "Sam")
 
 	partyRepo := store.NewPartyRepository(connPool)
-	idParty, err := partyRepo.CreateParty(ctx, idOwner, "Movie Club", "abcdef")
+	idParty, err := partyRepo.CreateParty(ctx, idOwner, "Movie Club")
 	testhelpers.Ok(t, err, "failed to create party")
 	testhelpers.InsertInvitation(ctx, t, connPool, idParty, &idInvited, "ingrid@example.com")
 
@@ -145,7 +145,7 @@ func TestAcceptInviteHandler(t *testing.T) {
 		telemetry                   *countingTelemetry
 	}
 
-	setup := func(t *testing.T, shortID string) fixture {
+	setup := func(t *testing.T) fixture {
 		t.Helper()
 		f := fixture{
 			idOwner:   insertProfile(ctx, t, connPool, "Olive"),
@@ -153,7 +153,7 @@ func TestAcceptInviteHandler(t *testing.T) {
 			telemetry: &countingTelemetry{},
 		}
 		var err error
-		f.idParty, err = partyRepo.CreateParty(ctx, f.idOwner, "Movie Club", shortID)
+		f.idParty, err = partyRepo.CreateParty(ctx, f.idOwner, "Movie Club")
 		testhelpers.Ok(t, err, "failed to create party")
 		return f
 	}
@@ -207,7 +207,7 @@ func TestAcceptInviteHandler(t *testing.T) {
 
 	tests := map[string]func(t *testing.T){
 		"without an invitation the request is rejected": func(t *testing.T) {
-			f := setup(t, "reject")
+			f := setup(t)
 			for _, idParty := range []int{f.idParty, 999999} {
 				for _, htmx := range []bool{true, false} {
 					res := accept(f, idParty, htmx)
@@ -227,8 +227,8 @@ func TestAcceptInviteHandler(t *testing.T) {
 			assertState(t, f, 1, 0)
 		},
 		"an invitation to another party does not help": func(t *testing.T) {
-			f := setup(t, "other1")
-			invited := setup(t, "other2")
+			f := setup(t)
+			invited := setup(t)
 			invited.idWatcher = f.idWatcher
 			invite(t, invited)
 
@@ -237,7 +237,7 @@ func TestAcceptInviteHandler(t *testing.T) {
 			testhelpers.Equals(t, 1, countRows(ctx, t, connPool, "invitations", invited.idParty))
 		},
 		"the invited person joins once, even when accepting again": func(t *testing.T) {
-			f := setup(t, "repeat")
+			f := setup(t)
 			invite(t, f)
 			for range 2 {
 				assertAccepted(t, accept(f, f.idParty, true))
@@ -245,14 +245,14 @@ func TestAcceptInviteHandler(t *testing.T) {
 			}
 		},
 		"a member's leftover invitation is removed": func(t *testing.T) {
-			f := setup(t, "member")
+			f := setup(t)
 			testhelpers.Ok(t, partyRepo.CreatePartyMember(ctx, f.idWatcher, f.idParty), "failed to add member")
 			invite(t, f)
 			assertAccepted(t, accept(f, f.idParty, true))
 			assertState(t, f, 2, 0)
 		},
 		"concurrent accepts join once": func(t *testing.T) {
-			f := setup(t, "concur")
+			f := setup(t)
 			invite(t, f)
 
 			responses := make([]response, 4)
@@ -339,9 +339,9 @@ func TestCreateInviteHandler(t *testing.T) {
 		update profiles set id_account = account.id_account from account where id_profile = $1`, idRegistered)
 	testhelpers.Ok(t, err, "failed to insert account")
 
-	invite := func(t *testing.T, shortID, email string) (body string, idProfile *int) {
+	invite := func(t *testing.T, email string) (body string, idProfile *int) {
 		t.Helper()
-		idParty, err := store.NewPartyRepository(connPool).CreateParty(ctx, idOwner, "Movie Club", shortID)
+		idParty, err := store.NewPartyRepository(connPool).CreateParty(ctx, idOwner, "Movie Club")
 		testhelpers.Ok(t, err, "failed to create party")
 
 		rec := app.send(idOwner, http.MethodPost, "/invitations", url.Values{"email": {email}, "partyID": {fmt.Sprint(idParty)}}, true)
@@ -357,9 +357,9 @@ func TestCreateInviteHandler(t *testing.T) {
 		return strings.ReplaceAll(body, fmt.Sprintf(`value="%d"`, idParty), "PARTY"), idProfile
 	}
 
-	registeredBody, idProfile := invite(t, "party1", " Ingrid@Example.com ")
+	registeredBody, idProfile := invite(t, " Ingrid@Example.com ")
 	testhelpers.Equals(t, &idRegistered, idProfile)
-	unregisteredBody, idProfile := invite(t, "party2", "sam@example.com")
+	unregisteredBody, idProfile := invite(t, "sam@example.com")
 	testhelpers.Equals(t, (*int)(nil), idProfile)
 
 	testhelpers.Assert(t, strings.Contains(registeredBody, ">EMAIL</div>"), "expected the pending invitation in the response")

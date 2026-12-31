@@ -463,6 +463,40 @@ func TestMigrations_TimeDefaultsDoNotDependOnSessionTimeZone(t *testing.T) {
 	}
 }
 
+func TestMigrations_GoingDownGivesPartiesUniqueShortIDs(t *testing.T) {
+	t.Parallel()
+
+	const (
+		// beforeDropShortID is the version before the one that drops parties.short_id.
+		beforeDropShortID = 20261229033240
+		// The old default of 7 hex digits would almost certainly repeat itself among this many parties.
+		partyCount = 100_000
+	)
+
+	ctx := t.Context()
+	connPool := testhelpers.SetupConnPool(ctx, t, "migrations_party_short_ids")
+	provider := newProvider(t, connPool)
+
+	_, err := connPool.Exec(ctx, "INSERT INTO parties (name, invite_token) SELECT 'Party ' || i, 'token' || i FROM generate_series(1, $1::int) i", partyCount)
+	testhelpers.Ok(t, err, "failed to insert parties")
+	const otherColumns = "SELECT md5(string_agg((to_jsonb(p) - 'short_id')::text, ',' ORDER BY id_party)) FROM parties p"
+	want := queryStrings(ctx, t, connPool, otherColumns)
+
+	_, err = provider.DownTo(ctx, beforeDropShortID)
+	testhelpers.Ok(t, err, "failed to migrate down")
+	testhelpers.Equals(t, want, queryStrings(ctx, t, connPool, otherColumns))
+	testhelpers.Equals(t, []string{fmt.Sprint(partyCount)}, queryStrings(ctx, t, connPool, "SELECT count(DISTINCT short_id)::text FROM parties"))
+
+	// New parties get the old default again.
+	testhelpers.Equals(t, []string{"7"}, queryStrings(ctx, t, connPool, "INSERT INTO parties (name) VALUES ('New') RETURNING length(short_id)::text"))
+	_, err = connPool.Exec(ctx, "DELETE FROM parties WHERE name = 'New'")
+	testhelpers.Ok(t, err, "failed to delete party")
+
+	_, err = provider.Up(ctx)
+	testhelpers.Ok(t, err, "failed to migrate up again")
+	testhelpers.Equals(t, want, queryStrings(ctx, t, connPool, otherColumns))
+}
+
 func queryStrings(ctx context.Context, t *testing.T, connPool *pgxpool.Pool, query string) []string {
 	t.Helper()
 

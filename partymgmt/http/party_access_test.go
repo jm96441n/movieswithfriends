@@ -553,7 +553,7 @@ func seedPartyFixture(ctx context.Context, t *testing.T, conn *pgxpool.Pool) par
 
 	repo := store.NewPartyRepository(conn)
 	var err error
-	f.idParty, err = repo.CreateParty(ctx, f.idOwner, "Movie Club", fmt.Sprintf("p%05d", n))
+	f.idParty, err = repo.CreateParty(ctx, f.idOwner, "Movie Club")
 	testhelpers.Ok(t, err, "failed to create party")
 	testhelpers.Ok(t, repo.CreatePartyMember(ctx, f.idMember, f.idParty), "failed to add member")
 	for _, idMovie := range []int{f.idSelected, f.idUnwatched} {

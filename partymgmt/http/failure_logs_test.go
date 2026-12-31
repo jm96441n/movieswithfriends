@@ -58,7 +58,7 @@ func TestHandlers_LogServerErrorsOnce(t *testing.T) {
 		"party, undecodable movie":  {http.MethodGet, "/parties/{party}", "", "failed to get party {party}: failed to get movies for party: failed to unmarshal unwatchedMovies: "},
 		"party, invitations":        {http.MethodGet, "/parties/{party}", "FROM invitations", "failed to get invitations for party {party}: "},
 		"party, invite link":        {http.MethodGet, "/parties/{party}", "invite_token", "failed to get invite link of party {party}: "},
-		"edit party":                {http.MethodGet, "/parties/{party}/edit", "short_id from parties", "failed to get party {party}: "},
+		"edit party":                {http.MethodGet, "/parties/{party}/edit", "name from parties", "failed to get party {party}: "},
 		"rename party":              {http.MethodPost, "/parties/{party}/edit", "UPDATE parties", "failed to rename party {party}: "},
 		"parties":                   {http.MethodGet, "/parties/", lists, "failed to get parties and invites of watcher {owner}: "},
 		"pick movie":                {http.MethodPost, "/parties/{party}/movies", "FOR NO KEY UPDATE", "failed to select movie for party {party}: "},

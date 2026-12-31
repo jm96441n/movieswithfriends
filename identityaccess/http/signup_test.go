@@ -61,18 +61,18 @@ func TestSignUpHandler_PendingInvitations(t *testing.T) {
 	var idOwner int
 	err := connPool.QueryRow(ctx, "insert into profiles (first_name, last_name) values ('Olive', 'Test') returning id_profile").Scan(&idOwner)
 	testhelpers.Ok(t, err, "failed to insert owner")
-	for shortID, emails := range map[string][]string{
+	for name, emails := range map[string][]string{
 		"party1": {"Ingrid@Example.com"},
 		"party2": {" INGRID@example.com "},
 		"party3": {"sam@example.com"},
 	} {
-		idParty, err := partyRepo.CreateParty(ctx, idOwner, shortID, shortID)
+		idParty, err := partyRepo.CreateParty(ctx, idOwner, name)
 		testhelpers.Ok(t, err, "failed to create party")
 		for _, email := range emails {
 			_, err := invitationsSvc.CreateInvite(ctx, idParty, email)
 			testhelpers.Ok(t, err, "failed to invite")
 		}
-		if shortID == "party1" {
+		if name == "party1" {
 			testhelpers.InsertInvitation(ctx, t, connPool, idParty, nil, "ingrid@example.com")
 		}
 	}

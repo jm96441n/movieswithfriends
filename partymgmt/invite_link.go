@@ -65,7 +65,7 @@ func (s PartyService) GetPartyByInviteToken(ctx context.Context, token string) (
 	if err != nil {
 		return Party{}, fmt.Errorf("failed to get party by invite link: %w", err)
 	}
-	return Party{ID: res.ID, Name: res.Name, ShortID: res.ShortID, db: s.db}, nil
+	return Party{ID: res.ID, Name: res.Name, db: s.db}, nil
 }
 
 // JoinByInviteToken makes the watcher a member of the party with the token and removes their invitation to it, if any. It
@@ -84,7 +84,7 @@ func (s PartyService) JoinByInviteToken(ctx context.Context, idWatcher int, toke
 		if err != nil {
 			return err
 		}
-		party = Party{ID: res.ID, Name: res.Name, ShortID: res.ShortID, db: s.db}
+		party = Party{ID: res.ID, Name: res.Name, db: s.db}
 
 		_, err = db.DeleteInvite(ctx, idWatcher, party.ID)
 		if err != nil {

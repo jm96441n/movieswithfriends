@@ -47,7 +47,7 @@ func TestSetupConnPool_StartsEmptyWhenRepeated(t *testing.T) {
 			testhelpers.Ok(t, err, "failed to count parties")
 			testhelpers.Equals(t, 0, parties)
 
-			_, err = connPool.Exec(ctx, "INSERT INTO parties (name, short_id) VALUES ('Party', 'abcdef')")
+			_, err = connPool.Exec(ctx, "INSERT INTO parties (name) VALUES ('Party')")
 			testhelpers.Ok(t, err, "failed to insert party")
 		})
 	}
@@ -66,7 +66,7 @@ func TestCleanupAndResetDB_MixedCaseSchemaName(t *testing.T) {
 
 	ctx := t.Context()
 	connPool := testhelpers.SetupConnPool(ctx, t, schema)
-	_, err := connPool.Exec(ctx, "INSERT INTO parties (name, short_id) VALUES ('Party', 'abcdef')")
+	_, err := connPool.Exec(ctx, "INSERT INTO parties (name) VALUES ('Party')")
 	testhelpers.Ok(t, err, "failed to insert party")
 
 	testhelpers.CleanupAndResetDB(ctx, t, connPool, schema)

@@ -26,7 +26,7 @@ func TestMemberAndMovieCounts(t *testing.T) {
 	// The first party has two members and two movies, the second has one of each.
 	f := seedPartyFixture(ctx, t, connPool)
 	repo := store.NewPartyRepository(connPool)
-	idSmall, err := repo.CreateParty(ctx, f.idOwner, "Small Club", "small1")
+	idSmall, err := repo.CreateParty(ctx, f.idOwner, "Small Club")
 	testhelpers.Ok(t, err, "failed to create party")
 	testhelpers.Ok(t, repo.AddMovieToParties(ctx, []int{idSmall}, f.idSelected, f.idOwner), "failed to add movie")
 	testhelpers.InsertInvitation(ctx, t, connPool, idSmall, &f.idInvited, "small@example.com")

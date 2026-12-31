@@ -25,25 +25,22 @@ func TestGetPartyByID(t *testing.T) {
 	schemaName := fmt.Sprintf("%s_get_party_by_id_schema", baseSchemaName)
 	connPool := testhelpers.SetupConnPool(ctx, t, schemaName)
 	repo := store.NewPartyRepository(connPool)
-	idParty := seedParty(ctx, t, connPool, "test-party", "abcdef")
+	idParty := seedParty(ctx, t, connPool, "test-party")
 
 	testCases := map[string]struct {
-		idParty              int
-		expectedErr          error
-		expectedPartyName    string
-		expectedPartyShortID string
+		idParty           int
+		expectedErr       error
+		expectedPartyName string
 	}{
 		"partyExists": {
-			idParty:              idParty,
-			expectedErr:          nil,
-			expectedPartyName:    "test-party",
-			expectedPartyShortID: "abcdef",
+			idParty:           idParty,
+			expectedErr:       nil,
+			expectedPartyName: "test-party",
 		},
 		"partyDoesNotExist": {
-			idParty:              0,
-			expectedErr:          store.ErrNoRecord,
-			expectedPartyName:    "",
-			expectedPartyShortID: "",
+			idParty:           0,
+			expectedErr:       store.ErrNoRecord,
+			expectedPartyName: "",
 		},
 	}
 
@@ -52,7 +49,6 @@ func TestGetPartyByID(t *testing.T) {
 			res, err := repo.GetPartyByID(ctx, tc.idParty)
 			testhelpers.Assert(t, errors.Is(err, tc.expectedErr), "expected %v, got %v", tc.expectedErr, err)
 			testhelpers.Assert(t, tc.expectedPartyName == res.Name, "expected %v, got %v", tc.expectedPartyName, res.Name)
-			testhelpers.Assert(t, tc.expectedPartyShortID == res.ShortID, "expected %v, got %v", tc.expectedPartyShortID, res.ShortID)
 			testhelpers.Assert(t, tc.idParty == res.ID, "expected %v, got %v", tc.idParty, res.ID)
 		})
 	}
@@ -71,7 +67,7 @@ func TestCreatePartySuccess(t *testing.T) {
 
 	originalPartyCount := getPartyCount(ctx, t, connPool)
 
-	partyID, err := repo.CreateParty(context.Background(), idMember, "test-party", "abcdef")
+	partyID, err := repo.CreateParty(context.Background(), idMember, "test-party")
 
 	// ensure no error from creation
 	testhelpers.Ok(t, err, "expected error to be nil, got %v", err)
@@ -86,34 +82,8 @@ func TestCreatePartySuccess(t *testing.T) {
 	testhelpers.Assert(t, idOwner == idMember, "expected %v, got %v", idMember, idOwner)
 
 	// check values are correct
-	gotPartyName, gotPartyShortID := getParty(ctx, t, connPool, partyID)
+	gotPartyName := getPartyName(ctx, t, connPool, partyID)
 	testhelpers.Assert(t, gotPartyName == "test-party", "expected %v, got %v", "test-party", gotPartyName)
-	testhelpers.Assert(t, gotPartyShortID == "abcdef", "expected %v, got %v", "abcdef", gotPartyShortID)
-}
-
-func TestCreatePartyFailsDueToDuplicateShortID(t *testing.T) {
-	ctx := context.Background()
-
-	t.Parallel()
-	schemaName := fmt.Sprintf("%s_create_party_fail_dupe_short_id_schema", baseSchemaName)
-	connPool := testhelpers.SetupConnPool(ctx, t, schemaName)
-	repo := store.NewPartyRepository(connPool)
-
-	// create profile
-	idMember := seedProfile(ctx, t, connPool)
-	seedParty(ctx, t, connPool, "another-one", "abcdef")
-
-	originalPartyCount := getPartyCount(ctx, t, connPool)
-
-	_, err := repo.CreateParty(context.Background(), idMember, "test-party", "abcdef")
-
-	// ensure no error from creation
-	testhelpers.Assert(t, errors.Is(err, store.ErrDuplicatePartyShortID), "expected error to be %v, got %v", store.ErrDuplicatePartyShortID, err)
-
-	// ensure party was not persited
-	got := getPartyCount(ctx, t, connPool)
-	want := originalPartyCount
-	testhelpers.Assert(t, got == want, "expected %v, got %v", want, got)
 }
 
 func TestRenameParty(t *testing.T) {
@@ -124,9 +94,9 @@ func TestRenameParty(t *testing.T) {
 	t.Cleanup(connPool.Close)
 	repo := store.NewPartyRepository(connPool)
 
-	idParty, err := repo.CreateParty(ctx, seedProfile(ctx, t, connPool), "test-party", "abcdef")
+	idParty, err := repo.CreateParty(ctx, seedProfile(ctx, t, connPool), "test-party")
 	testhelpers.Ok(t, err, "failed to create party")
-	idOther := seedParty(ctx, t, connPool, "other-party", "ghijkl")
+	idOther := seedParty(ctx, t, connPool, "other-party")
 
 	// row returns the columns of a party that renaming must keep.
 	row := func(id int) string {
@@ -141,7 +111,7 @@ func TestRenameParty(t *testing.T) {
 	// Names do not have to be unique.
 	testhelpers.Ok(t, repo.RenameParty(ctx, idParty, "other-party"), "failed to rename party")
 
-	name, _ := getParty(ctx, t, connPool, idParty)
+	name := getPartyName(ctx, t, connPool, idParty)
 	testhelpers.Equals(t, "other-party", name)
 	testhelpers.Equals(t, party, row(idParty))
 	testhelpers.Equals(t, other, row(idOther))
@@ -190,7 +160,7 @@ func TestCreatePartyMember(t *testing.T) {
 			t.Cleanup(func() { testhelpers.CleanupAndResetDB(ctx, t, connPool, schemaName) })
 
 			// create party and profile
-			idParty := seedParty(ctx, t, connPool, "test-party", "abcdef")
+			idParty := seedParty(ctx, t, connPool, "test-party")
 			idMember := seedProfile(ctx, t, connPool)
 
 			// run the test specific seeding
@@ -220,7 +190,7 @@ func TestCreatePartyMember_ExistingMemberKeepsTransactionUsable(t *testing.T) {
 	connPool := testhelpers.SetupConnPool(ctx, t, schemaName)
 	t.Cleanup(func() { testhelpers.CleanupAndResetDB(ctx, t, connPool, schemaName) })
 
-	idParty := seedParty(ctx, t, connPool, "test-party", "abcdef")
+	idParty := seedParty(ctx, t, connPool, "test-party")
 	idMember := seedProfile(ctx, t, connPool)
 	idOther := seedProfile(ctx, t, connPool)
 
@@ -236,10 +206,10 @@ func TestCreatePartyMember_ExistingMemberKeepsTransactionUsable(t *testing.T) {
 	testhelpers.Equals(t, 2, getPartyMemberCount(ctx, t, connPool, idParty))
 }
 
-func seedParty(ctx context.Context, t *testing.T, conn *pgxpool.Pool, name, shortID string) int {
+func seedParty(ctx context.Context, t *testing.T, conn *pgxpool.Pool, name string) int {
 	t.Helper()
 	var idParty int
-	err := conn.QueryRow(ctx, "insert into parties (name, short_id) values($1, $2) returning id_party", name, shortID).Scan(&idParty)
+	err := conn.QueryRow(ctx, "insert into parties (name) values($1) returning id_party", name).Scan(&idParty)
 	testhelpers.Ok(t, err, "failed to insert party")
 
 	return idParty
@@ -278,12 +248,12 @@ func getOwnerForParty(ctx context.Context, t *testing.T, conn *pgxpool.Pool, par
 	return idOwner
 }
 
-func getParty(ctx context.Context, t *testing.T, conn *pgxpool.Pool, partyID int) (string, string) {
+func getPartyName(ctx context.Context, t *testing.T, conn *pgxpool.Pool, partyID int) string {
 	t.Helper()
-	var name, shortID string
-	err := conn.QueryRow(ctx, "select name, short_id from parties where id_party = $1", partyID).Scan(&name, &shortID)
-	testhelpers.Ok(t, err, "failed to get party")
-	return name, shortID
+	var name string
+	err := conn.QueryRow(ctx, "select name from parties where id_party = $1", partyID).Scan(&name)
+	testhelpers.Ok(t, err, "failed to get party name")
+	return name
 }
 
 func TestGetRecentActivity(t *testing.T) {
@@ -296,8 +266,8 @@ func TestGetRecentActivity(t *testing.T) {
 
 	idOwner := seedProfile(ctx, t, connPool)
 	idMember := seedProfile(ctx, t, connPool)
-	idParty := seedParty(ctx, t, connPool, "test-party", "abcdef")
-	idOtherParty := seedParty(ctx, t, connPool, "other-party", "ghijkl")
+	idParty := seedParty(ctx, t, connPool, "test-party")
+	idOtherParty := seedParty(ctx, t, connPool, "other-party")
 
 	exec := func(query string, args ...any) {
 		t.Helper()
@@ -373,14 +343,12 @@ func TestSelectMovieForParty(t *testing.T) {
 		"several selected movies become one":     {movies: []movie{{ann, selected}, {bob, selected}}, wantPicks: []int{0, 1}},
 	}
 
-	n := 0
 	for name, tc := range tests {
 		t.Run(name, func(t *testing.T) {
 			picked := map[int]bool{}
 			// Enough rounds to see every possible pick.
 			for range 40 {
-				n++
-				idParty := seedParty(ctx, t, connPool, "test-party", fmt.Sprintf("p%d", n))
+				idParty := seedParty(ctx, t, connPool, "test-party")
 				want := map[int]store.WatchStatusEnum{}
 				ids := make([]int, len(tc.movies))
 				for i, m := range tc.movies {
@@ -420,7 +388,7 @@ func TestSelectMovieForParty(t *testing.T) {
 	}
 
 	t.Run("members have equal chances", func(t *testing.T) {
-		idParty := seedParty(ctx, t, connPool, "test-party", "fair")
+		idParty := seedParty(ctx, t, connPool, "test-party")
 		for range 19 {
 			seedPartyMovie(ctx, t, connPool, idParty, ann, unwatched)
 		}
@@ -450,8 +418,8 @@ func TestSelectMovieForParty_Concurrent(t *testing.T) {
 	repo := store.NewPartyRepository(connPool)
 	idMember := seedProfile(ctx, t, connPool)
 
-	for round := range 30 {
-		idParty := seedParty(ctx, t, connPool, "test-party", fmt.Sprintf("p%d", round))
+	for range 30 {
+		idParty := seedParty(ctx, t, connPool, "test-party")
 		want := map[int]store.WatchStatusEnum{}
 		var toWatch []int
 		for i := range 8 {
@@ -541,7 +509,7 @@ func TestGetMoviesForParty_Details(t *testing.T) {
 	t.Cleanup(func() { testhelpers.CleanupAndResetDB(ctx, t, connPool, schemaName) })
 	repo := store.NewPartyRepository(connPool)
 	idProfile := seedProfile(ctx, t, connPool)
-	idParty := seedParty(ctx, t, connPool, "test-party", "abcdef")
+	idParty := seedParty(ctx, t, connPool, "test-party")
 
 	complete := seedPartyMovie(ctx, t, connPool, idParty, idProfile, store.WatchStatusSelected)
 	_, err := connPool.Exec(ctx, `update movies set runtime = 170, rating = 7.853, release_date = '1995-12-15', tagline = 'A Los Angeles crime saga',
@@ -643,7 +611,7 @@ func TestGetMoviesForParty_Order(t *testing.T) {
 		t.Run(name, func(t *testing.T) {
 			testhelpers.CleanupAndResetDB(ctx, t, connPool, schemaName)
 			idProfile := seedProfile(ctx, t, connPool)
-			idParty := seedParty(ctx, t, connPool, "test-party", "abcdef")
+			idParty := seedParty(ctx, t, connPool, "test-party")
 			indexes := map[int]int{}
 			for i, m := range tc.movies {
 				idMovie := seedPartyMovie(ctx, t, connPool, idParty, idProfile, m.status)
@@ -733,7 +701,7 @@ func TestAddMovieToParties(t *testing.T) {
 		t.Run(name, func(t *testing.T) {
 			var ids [3]int
 			for i := range ids {
-				ids[i] = seedParty(ctx, t, connPool, "test-party", fmt.Sprintf("party%d", i))
+				ids[i] = seedParty(ctx, t, connPool, "test-party")
 			}
 			t.Cleanup(func() {
 				_, err := connPool.Exec(ctx, "truncate parties cascade")
@@ -770,8 +738,8 @@ func TestAddMovieToParties(t *testing.T) {
 	}
 
 	t.Run("does not wait for a pick", func(t *testing.T) {
-		idParty := seedParty(ctx, t, connPool, "test-party", "picked")
-		idMovie := seedPartyMovie(ctx, t, connPool, seedParty(ctx, t, connPool, "test-party", "others"), idProfile, unwatched)
+		idParty := seedParty(ctx, t, connPool, "test-party")
+		idMovie := seedPartyMovie(ctx, t, connPool, seedParty(ctx, t, connPool, "test-party"), idProfile, unwatched)
 
 		// The lock that SelectMovieForParty holds.
 		txn, err := connPool.Begin(ctx)
