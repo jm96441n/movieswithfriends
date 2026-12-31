@@ -93,6 +93,7 @@ func testCanViewProfile(ctx context.Context, testConn *pgxpool.Pool, page playwr
 
 		err = pageAssertions.Locator(recentlyWatchedMovies).ToHaveCount(5)
 		helpers.Ok(t, err, "expected 5 recently watched movies, got %v", err)
+		helpers.ExpectHtmxSettled(t, page)
 
 		// click the Last button and show that pagination shows correctly
 		helpers.Ok(t, pagination.Locator("text=Last").Click(), "could not click 'Last' button in pagination")
@@ -107,6 +108,7 @@ func testCanViewProfile(ctx context.Context, testConn *pgxpool.Pool, page playwr
 		// the oldest movie is from party1
 		err = pageAssertions.Locator(runtimes).ToHaveText([]string{"2h 5m"})
 		helpers.Ok(t, err, "expected the runtime to be updated with the page, got %v", err)
+		helpers.ExpectHtmxSettled(t, page)
 
 		// click the First button and show that pagination shows correctly
 		helpers.Ok(t, pagination.Locator("text=First").Click(), "could not click 'First' button in pagination")
@@ -116,6 +118,7 @@ func testCanViewProfile(ctx context.Context, testConn *pgxpool.Pool, page playwr
 
 		err = pageAssertions.Locator(recentlyWatchedMovies).ToHaveCount(5)
 		helpers.Ok(t, err, "expected 5 recently watched movies, got %v", err)
+		helpers.ExpectHtmxSettled(t, page)
 
 		// going back after paging opens the whole profile page, not only the list
 		helpers.Ok(t, pagination.Locator("text=3").Click(), "could not click button 3 in pagination")
@@ -288,6 +291,7 @@ func testAnswerInvitationsOnProfile(ctx context.Context, testConn *pgxpool.Pool,
 			helpers.Ok(t, asserter.Locator(page.Locator("#party-list")).ToHaveCount(1), "expected one party list")
 			helpers.Ok(t, asserter.Locator(page.Locator("#movies-table")).ToHaveCount(1), "expected one watch history")
 			helpers.Ok(t, asserter.Locator(page.Locator(".recently-watched-movie")).ToHaveCount(historyRows), "expected %d watched movies", historyRows)
+			helpers.ExpectHtmxSettled(t, page)
 		}
 		viewParty := playwright.LocatorGetByRoleOptions{Name: "View Party"}
 

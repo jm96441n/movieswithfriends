@@ -324,6 +324,7 @@ func testInviteThenSignUp(ctx context.Context, testConn *pgxpool.Pool, page play
 
 		helpers.Ok(t, button(declinedName, "Decline").Click(), "could not decline")
 		helpers.Ok(t, asserter.Locator(card(declinedName)).ToHaveCount(0), "expected the declined invitation to be gone")
+		helpers.ExpectHtmxSettled(t, buddy)
 		helpers.Ok(t, button(acceptedName, "Accept").Click(), "could not accept")
 		helpers.Ok(t, asserter.Locator(card(acceptedName).GetByRole("link", playwright.LocatorGetByRoleOptions{Name: "View Party"})).ToBeVisible(), "expected to be in the party")
 	}
@@ -361,6 +362,7 @@ func testInviteLink(ctx context.Context, testConn *pgxpool.Pool, page playwright
 		helpers.Ok(t, button("Send Invite").Click(), "could not send the invite")
 		helpers.Ok(t, asserter.Locator(dialog.Locator("#invite-modal-body").GetByText("rudolph@santa.com")).ToBeVisible(), "expected the pending invite")
 		helpers.Ok(t, asserter.Locator(address).ToHaveValue(oldLink), "expected the link to stay")
+		helpers.ExpectHtmxSettled(t, page)
 
 		page.Once("dialog", func(confirm playwright.Dialog) { _ = confirm.Accept() })
 		helpers.Ok(t, button("Reset Link").Click(), "could not reset the link")
@@ -482,8 +484,7 @@ func testFocusAfterInvite(ctx context.Context, testConn *pgxpool.Pool, page play
 					helpers.Ok(t, submitForm(), "could not send the invite")
 					helpers.Ok(t, asserter.Locator(dialog.Locator("[data-old]")).ToHaveCount(0), "expected a new form")
 					helpers.Ok(t, asserter.Locator(body.GetByText(tc.message).First()).ToBeVisible(), "expected %q", tc.message)
-					// htmx removes this class just before it focuses the field and makes the new button work.
-					helpers.Ok(t, asserter.Locator(dialog.Locator("#invite-modal-body.htmx-added")).ToHaveCount(0), "expected htmx to finish")
+					helpers.ExpectHtmxSettled(t, page)
 					helpers.Ok(t, asserter.Locator(email).ToBeFocused(), "expected the focus in the email field")
 					helpers.Ok(t, asserter.Locator(status).ToHaveText(tc.status), "expected the status %q", tc.status)
 					helpers.Ok(t, asserter.Locator(status).ToHaveAttribute("data-original", "true"), "expected the same live region")
@@ -547,9 +548,8 @@ func testFocusAfterClosingAlert(ctx context.Context, testConn *pgxpool.Pool, pag
 				helpers.Ok(t, err, "failed to repair the database")
 			})
 			sendInvite(t)
-			// htmx removes this class just before it focuses the field.
 			helpers.Ok(t, asserter.Locator(dialog.GetByRole("alert")).ToHaveCount(2), "expected both errors")
-			helpers.Ok(t, asserter.Locator(dialog.Locator("#invite-modal-body.htmx-added")).ToHaveCount(0), "expected htmx to finish")
+			helpers.ExpectHtmxSettled(t, page)
 		}
 
 		for _, tc := range []struct {
@@ -711,11 +711,13 @@ func (p *invitationsPage) expectAccepted(t *testing.T, i int) {
 	t.Helper()
 	viewParty := p.card(i).GetByRole("link", playwright.LocatorGetByRoleOptions{Name: "View Party"})
 	helpers.Ok(t, playwright.NewPlaywrightAssertions().Locator(viewParty).ToBeVisible(), "expected to be in the party")
+	helpers.ExpectHtmxSettled(t, p.page)
 }
 
 func (p *invitationsPage) expectDeclined(t *testing.T, i int) {
 	t.Helper()
 	helpers.Ok(t, playwright.NewPlaywrightAssertions().Locator(p.card(i)).ToHaveCount(0), "expected the declined invitation to be gone")
+	helpers.ExpectHtmxSettled(t, p.page)
 }
 
 func (p *invitationsPage) expectFailures(t *testing.T, count int) {

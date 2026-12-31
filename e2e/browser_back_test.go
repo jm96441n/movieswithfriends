@@ -448,6 +448,7 @@ func TestBrowserBack(t *testing.T) {
 		helpers.Ok(t, err, "could not go to the search page")
 		search(t, page, "matrix")
 		search(t, page, "heat")
+		helpers.ExpectHtmxSettled(t, page)
 		return page
 	}
 	goBack := func(t *testing.T, page playwright.Page) {

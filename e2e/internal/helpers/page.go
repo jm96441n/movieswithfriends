@@ -158,6 +158,13 @@ func InfoFlashMessageShouldBe(t *testing.T, page playwright.Page, pageAssertions
 	Ok(t, pageAssertions.Locator(locator).ToHaveText(message), "expected info flash message to be %q", message)
 }
 
+// ExpectHtmxSettled waits until htmx has made new content work. Only call it once the new content is on the page: htmx
+// adds the class together with the content, and removes it when it makes the buttons work and moves the focus.
+func ExpectHtmxSettled(t *testing.T, page playwright.Page) {
+	t.Helper()
+	Ok(t, playwright.NewPlaywrightAssertions().Locator(page.Locator(".htmx-added")).ToHaveCount(0), "expected htmx to finish")
+}
+
 // ExpectFieldInView checks that the top and bottom bars of a phone do not cover the field, its label or its message.
 func ExpectFieldInView(t *testing.T, page playwright.Page, id string) {
 	t.Helper()
