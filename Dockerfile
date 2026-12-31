@@ -27,6 +27,8 @@ USER myuser
 RUN go mod download && go run ./tools/assetbuilder/ && CGO_ENABLED=0 go build -o /go/bin/app ./cmd/movieswithfriends/ 
 
 FROM gcr.io/distroless/static-debian12:nonroot AS prod
+# Links the package on ghcr.io to this repository
+LABEL org.opencontainers.image.source=https://github.com/jm96441n/movieswithfriends
 COPY --from=builder /etc/passwd /etc/passwd
 COPY --from=builder /etc/group /etc/group
 USER myuser

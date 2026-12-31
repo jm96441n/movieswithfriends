@@ -165,6 +165,7 @@ import (
 - `CLIENT_IP_HEADER` (optional) names the request header with the client's address, such as `CF-Connecting-IP`, and turns on the limits of failed logins and of signups per client. Set it only if every request passes a proxy that sets this header itself, because otherwise clients can choose their address
 - Docker Compose for local development
 - Multi-stage Dockerfile (dev and prod targets)
+- `.github/workflows/ci.yml` tests pull requests and pushes to `main`; a push to `main` that passes publishes `ghcr.io/jm96441n/movieswithfriends:main`, which goes live by itself
 
 ## Architecture Principles
 

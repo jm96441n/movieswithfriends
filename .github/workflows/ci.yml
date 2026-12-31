@@ -1,0 +1,73 @@
+name: CI
+
+# Do not skip pushes with a path filter: only the newest commit of main is published, so if its run is skipped, the
+# commits before it are not published either.
+on:
+  pull_request:
+  push:
+    branches: [main]
+
+permissions:
+  contents: read
+
+defaults:
+  run:
+    shell: bash
+
+jobs:
+  test:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: cachix/install-nix-action@f0447bf06aa65bf41cbcb8dc59be1676534b620c # v32.1.1
+      - run: nix develop -c go test -count=1 -p 2 ./...
+
+  lint:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: cachix/install-nix-action@f0447bf06aa65bf41cbcb8dc59be1676534b620c # v32.1.1
+      - run: nix develop -c make lint
+      # The end-to-end tests need secrets and call the real TMDB, so they are only checked, not run.
+      - run: nix develop .. -c go vet ./...
+        working-directory: e2e
+
+  publish:
+    needs: [test, lint]
+    if: github.event_name == 'push' && github.ref == 'refs/heads/main' && github.repository == 'jm96441n/movieswithfriends'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    permissions:
+      contents: read
+      packages: write
+    # One job at a time, so that no other job pushes between the check for the newest commit and the push of the image.
+    # Without "queue: max", a new job cancels the one that waits, even if that one has the newer commit.
+    # actionlint 1.7.12 does not know this key yet.
+    concurrency:
+      group: publish-image
+      queue: max
+    env:
+      IMAGE: ghcr.io/jm96441n/movieswithfriends:main
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - run: docker build --target prod --tag "$IMAGE" .
+      # Runs of older commits can end late or be started again, and must not replace a newer image.
+      - name: Push the image if this is still the newest commit of main
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
+        run: |
+          newest=$(git ls-remote --exit-code origin refs/heads/main | cut -f1)
+          if [[ "$newest" != "$GITHUB_SHA" ]]; then
+            echo "::notice::Not published, because main has moved on to $newest"
+            exit 0
+          fi
+          docker login ghcr.io --username "$GITHUB_ACTOR" --password-stdin <<<"$GITHUB_TOKEN"
+          docker push "$IMAGE"
