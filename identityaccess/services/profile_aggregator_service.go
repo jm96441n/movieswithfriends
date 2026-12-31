@@ -33,6 +33,14 @@ type MovieData struct {
 	WatchedMovies []partymgmt.PartyMovie
 }
 
+// LogValue implements slog.LogValuer so that logging the data never exposes the names of the parties.
+func (d MovieData) LogValue() slog.Value {
+	return slog.GroupValue(
+		slog.Int("numPages", d.NumPages),
+		slog.Int("curPage", d.CurPage),
+	)
+}
+
 type ProfilePageData struct {
 	Profile        *identityaccess.Profile
 	Parties        []partymgmt.Party
