@@ -486,6 +486,8 @@ func newHTTPServer(addr string, handler http.Handler, logger *slog.Logger, telem
 			otelhttp.WithMessageEvents(otelhttp.ReadEvents),
 			otelhttp.WithMeterProvider(telemetry.MeterProvider()),
 			otelhttp.WithTracerProvider(telemetry.TracerProvider()),
+			// Without it, spans have no http.route, because the route is only known after they start.
+			otelhttp.WithRouteTracking(),
 			web.WithoutQueryInSpan(),
 		),
 		ErrorLog:    slog.NewLogLogger(logger.Handler(), slog.LevelError),

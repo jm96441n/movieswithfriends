@@ -29,16 +29,22 @@ import (
 	"sync"
 	"syscall"
 	"testing"
+	"testing/fstest"
 	"time"
 
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgxpool"
 	"github.com/jackc/pgx/v5/stdlib"
 	"github.com/pressly/goose/v3"
+	"go.opentelemetry.io/otel"
+	"go.opentelemetry.io/otel/attribute"
 	"go.opentelemetry.io/otel/metric"
 	"go.opentelemetry.io/otel/metric/noop"
+	sdkmetric "go.opentelemetry.io/otel/sdk/metric"
+	"go.opentelemetry.io/otel/sdk/metric/metricdata"
 	sdktrace "go.opentelemetry.io/otel/sdk/trace"
 	"go.opentelemetry.io/otel/sdk/trace/tracetest"
+	"go.opentelemetry.io/otel/trace"
 	collogspb "go.opentelemetry.io/proto/otlp/collector/logs/v1"
 	logspb "go.opentelemetry.io/proto/otlp/logs/v1"
 	"google.golang.org/grpc"
@@ -46,6 +52,7 @@ import (
 	"github.com/jm96441n/movieswithfriends/metrics"
 	"github.com/jm96441n/movieswithfriends/migrations"
 	"github.com/jm96441n/movieswithfriends/testhelpers"
+	"github.com/jm96441n/movieswithfriends/web"
 )
 
 // runMainEnv makes the test binary behave like the real one, so tests can check its exit code and output.
@@ -758,17 +765,116 @@ func TestNewHTTPServer_QueryIsNotRecorded(t *testing.T) {
 	testhelpers.Assert(t, !strings.Contains(recorded, "1Secret"), "expected the span not to contain the query, got %s", recorded)
 }
 
+type passthroughMiddlewares struct{}
+
+func (passthroughMiddlewares) AuthenticateMiddleware() func(http.HandlerFunc) http.HandlerFunc {
+	return func(next http.HandlerFunc) http.HandlerFunc { return next }
+}
+
+func (passthroughMiddlewares) AuthenticatedMiddleware() func(http.HandlerFunc) http.HandlerFunc {
+	return func(next http.HandlerFunc) http.HandlerFunc { return next }
+}
+
+// labelingRoutes has a route whose handler adds a label to the metrics of the request.
+type labelingRoutes struct{}
+
+func (labelingRoutes) RegisterRoutes() []web.Route {
+	return []web.Route{{Path: "GET /parties/{id}", Handler: func(_ http.ResponseWriter, r *http.Request) {
+		_, span, labeler := metrics.SpanFromContext(r.Context(), "handler")
+		defer span.End()
+		labeler.Add(metrics.ErrorOccurredAttribute())
+	}}}
+}
+
+// TestNewHTTPServer_RecordsRequestsOnce is not parallel, because it sets the global meter provider like the app does.
+func TestNewHTTPServer_RecordsRequestsOnce(t *testing.T) {
+	tests := map[string]struct {
+		method      string
+		path        string
+		wantStatus  int
+		wantName    string
+		wantRoute   string
+		wantLabeled bool
+	}{
+		"route":                 {http.MethodGet, "/parties/42", http.StatusOK, "GET /parties/{id}", "/parties/{id}", true},
+		"asset":                 {http.MethodGet, "/dist/app.js", http.StatusOK, "GET /dist/", "/dist/", false},
+		"no route":              {http.MethodGet, "/unknown/42", http.StatusNotFound, "GET", "", false},
+		"rejected cross-origin": {http.MethodPost, "/parties/42", http.StatusForbidden, "POST", "", false},
+	}
+
+	for name, tc := range tests {
+		t.Run(name, func(t *testing.T) {
+			exporter := tracetest.NewInMemoryExporter()
+			reader := sdkmetric.NewManualReader()
+			telemetry := newStubTelemetry(sdktrace.WithSyncer(exporter))
+			telemetry.meterProvider = sdkmetric.NewMeterProvider(sdkmetric.WithReader(reader))
+			previous := otel.GetMeterProvider()
+			otel.SetMeterProvider(telemetry.meterProvider)
+			t.Cleanup(func() { otel.SetMeterProvider(previous) })
+
+			logger := slog.New(slog.DiscardHandler)
+			assets := fstest.MapFS{"app.js": {Data: []byte("app()")}}
+			server := newHTTPServer("", web.Routes(logger, assets, passthroughMiddlewares{}, labelingRoutes{}), logger, telemetry)
+
+			req := httptest.NewRequest(tc.method, tc.path, nil)
+			req.Header.Set("Origin", "https://other.example")
+			req.Header.Set("Accept-Encoding", "gzip")
+			rec := httptest.NewRecorder()
+			server.Handler.ServeHTTP(rec, req)
+			testhelpers.Equals(t, tc.wantStatus, rec.Code)
+
+			var serverSpans tracetest.SpanStubs
+			for _, span := range exporter.GetSpans() {
+				if span.SpanKind == trace.SpanKindServer {
+					serverSpans = append(serverSpans, span)
+				}
+			}
+			testhelpers.Equals(t, 1, len(serverSpans))
+			testhelpers.Equals(t, tc.wantName, serverSpans[0].Name)
+			spanAttributes := attribute.NewSet(serverSpans[0].Attributes...)
+			spanRoute, _ := spanAttributes.Value("http.route")
+			testhelpers.Equals(t, tc.wantRoute, spanRoute.AsString())
+
+			points := requestDurations(t, reader)
+			testhelpers.Equals(t, 1, len(points))
+			testhelpers.Equals(t, uint64(1), points[0].Count)
+			metricRoute, _ := points[0].Attributes.Value("http.route")
+			testhelpers.Equals(t, tc.wantRoute, metricRoute.AsString())
+			testhelpers.Equals(t, tc.wantLabeled, points[0].Attributes.HasValue("error"))
+		})
+	}
+}
+
+// requestDurations returns the data points of http.server.request.duration.
+func requestDurations(t *testing.T, reader sdkmetric.Reader) []metricdata.HistogramDataPoint[float64] {
+	t.Helper()
+
+	var collected metricdata.ResourceMetrics
+	testhelpers.Ok(t, reader.Collect(t.Context(), &collected), "failed to collect metrics")
+
+	var points []metricdata.HistogramDataPoint[float64]
+	for _, scope := range collected.ScopeMetrics {
+		for _, m := range scope.Metrics {
+			if histogram, ok := m.Data.(metricdata.Histogram[float64]); ok && m.Name == "http.server.request.duration" {
+				points = append(points, histogram.DataPoints...)
+			}
+		}
+	}
+	return points
+}
+
 // stubTelemetry has only the methods that newHTTPServer uses.
 type stubTelemetry struct {
 	metrics.TelemetryProvider
+	meterProvider  metric.MeterProvider
 	tracerProvider *sdktrace.TracerProvider
 }
 
 func newStubTelemetry(opts ...sdktrace.TracerProviderOption) stubTelemetry {
-	return stubTelemetry{tracerProvider: sdktrace.NewTracerProvider(opts...)}
+	return stubTelemetry{meterProvider: noop.NewMeterProvider(), tracerProvider: sdktrace.NewTracerProvider(opts...)}
 }
 
-func (stubTelemetry) MeterProvider() metric.MeterProvider { return noop.NewMeterProvider() }
+func (s stubTelemetry) MeterProvider() metric.MeterProvider { return s.meterProvider }
 
 func (s stubTelemetry) TracerProvider() *sdktrace.TracerProvider { return s.tracerProvider }
 

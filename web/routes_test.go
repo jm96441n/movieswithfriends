@@ -150,7 +150,7 @@ func TestRenderer_ServerErrorLogLimitsValues(t *testing.T) {
 	}, parseLogRecord(t, buf.Bytes()))
 }
 
-// TestRoutes_QueryIsNotRecorded wraps the routes in a second otelhttp handler like the app does.
+// TestRoutes_QueryIsNotRecorded wraps the routes in an otelhttp handler like the app does.
 func TestRoutes_QueryIsNotRecorded(t *testing.T) {
 	t.Parallel()
 
@@ -163,6 +163,7 @@ func TestRoutes_QueryIsNotRecorded(t *testing.T) {
 	handler := otelhttp.NewHandler(
 		web.Routes(logger, fstest.MapFS{}, passthroughMiddlewares{}, failingRoutes{renderer}), "app",
 		otelhttp.WithTracerProvider(sdktrace.NewTracerProvider(sdktrace.WithSyncer(exporter))),
+		otelhttp.WithRouteTracking(),
 		web.WithoutQueryInSpan(),
 	)
 
@@ -180,8 +181,7 @@ func TestRoutes_QueryIsNotRecorded(t *testing.T) {
 		recorded := fmt.Sprintf("%v %v", span.Attributes, span.Events)
 		testhelpers.Assert(t, !strings.Contains(recorded, "1Secret"), "expected span %q not to contain the query, got %s", span.Name, recorded)
 	}
-	// Both otelhttp handlers name their span after the route.
-	testhelpers.Equals(t, []string{"serverError", "POST /login", "POST /login"}, names)
+	testhelpers.Equals(t, []string{"serverError", "POST /login"}, names)
 }
 
 // failingAuthentication rejects every request that needs to look up the user.

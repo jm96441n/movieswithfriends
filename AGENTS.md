@@ -130,7 +130,7 @@ import (
   span.SetAttributes(attribute.String("user.id", userID))
   ```
 - Use structured logging with `slog`
-- Instrument HTTP handlers with telemetry middleware
+- `newHTTPServer` wraps the whole app in the telemetry middleware; do not wrap routes again, because each request would be counted twice
 
 ### Web Layer
 
@@ -140,7 +140,7 @@ import (
   func (h *Handlers) Name(w http.ResponseWriter, r *http.Request)
   ```
 - Handlers for routes that take a party ID have a third parameter, `partyRequest`; register them through `membersOnly` or `ownerOnly`, which check access (routes for invited people are the exception)
-- `web.Routes` adds the auth and telemetry middleware; set `AuthenticatedRoute` on routes that need a login
+- `web.Routes` adds the auth middleware; set `AuthenticatedRoute` on routes that need a login
 - `web.Routes` parses the query and form and rejects invalid ones (a GET with a malformed query still loads); read values with `r.FormValue`, or `r.PostFormValue` for credentials
 - Redirect with `web.Redirect(w, r, "/path")` in every handler that an htmx request can reach, because htmx follows an `http.Redirect` and swaps the whole target page into the current one; `http.Redirect` with `http.StatusSeeOther` is fine for handlers that only plain forms reach
 - Choose between a page and a fragment with `web.WantsFragment(w, r)` instead of reading `HX-Request`; it also sets `Vary`, so call it before writing the response

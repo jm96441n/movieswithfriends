@@ -32,7 +32,8 @@ type AuthMiddlewares interface {
 	AuthenticatedMiddleware() func(http.HandlerFunc) http.HandlerFunc
 }
 
-// Routes builds the app handler. It serves assets under /dist/ and the routes of each registerer.
+// Routes builds the app handler. It serves assets under /dist/ and the routes of each registerer. The caller has to wrap it
+// in one otelhttp handler with route tracking, because a second one would count every request twice.
 func Routes(logger *slog.Logger, assets fs.FS, authMiddlewares AuthMiddlewares, registerers ...routeRegisterer) http.Handler {
 	router := http.NewServeMux()
 
@@ -54,16 +55,15 @@ func Routes(logger *slog.Logger, assets fs.FS, authMiddlewares AuthMiddlewares, 
 			if !r.SkipAuthentication {
 				handlerFunc = authenticatorMW(handlerFunc)
 			}
-			handlerFunc = otelhttp.NewHandler(handlerFunc, r.Path, WithoutQueryInSpan()).(http.HandlerFunc)
 
 			router.Handle(r.Path, handlerFunc)
 		}
 	}
 
-	// Rejects state-changing requests that browsers report as coming from another origin.
-	handler := newCrossOriginProtection(logger).Handler(router)
+	// Rejects state-changing requests that browsers report as coming from another origin. The route middleware adds the
+	// matched route to the telemetry of the otelhttp handler around the app.
+	handler := newCrossOriginProtection(logger).Handler(otelhttp.RouteMiddleware(router))
 
-	// Compresses outside the handlers of the routes, so their telemetry records sizes before compression.
 	return compress(handler)
 }
 
