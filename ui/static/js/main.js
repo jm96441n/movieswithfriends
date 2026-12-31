@@ -14,6 +14,7 @@ document.addEventListener('DOMContentLoaded', () => {
   addHtmxErrorAlertListener()
   addAlertCloseListener()
   addNotificationMenuListeners()
+  addInviteStatusListeners()
   addInviteLinkListeners()
   openInviteDialogFromLink()
 })
@@ -190,6 +191,23 @@ function openInviteDialogFromLink() {
   history.replaceState(history.state, '', location.pathname + location.search)
   // A click, so that Bootstrap moves the focus to the button when the dialog is closed
   document.querySelector('[data-bs-target="#inviteModal"]')?.click()
+}
+
+// The status is about the last invite, and outside the form that the next response replaces
+function addInviteStatusListeners() {
+  const clear = () => document.getElementById('inviteStatus')?.replaceChildren()
+
+  document.body.addEventListener('htmx:beforeSend', function (evt) {
+    if (evt.detail.target.id === 'invite-modal-body') {
+      clear()
+    }
+  })
+  // Not when the dialog closes, because a late response could still fill the status after that
+  document.body.addEventListener('show.bs.modal', function (evt) {
+    if (evt.target.id === 'inviteModal') {
+      clear()
+    }
+  })
 }
 
 function addInviteLinkListeners() {

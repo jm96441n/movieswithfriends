@@ -378,8 +378,8 @@ func TestCreateInviteHandler_InvitedAgain(t *testing.T) {
 		testhelpers.Equals(t, http.StatusOK, rec.Code)
 		body := rec.Body.String()
 		testhelpers.Equals(t, 1, strings.Count(body, ">sam@example.com</div>"))
-		testhelpers.Equals(t, i == 0, strings.Contains(body, ">Invited sam@example.com</div>"))
-		testhelpers.Equals(t, i == 1, strings.Contains(body, ">sam@example.com is already invited</div>"))
+		testhelpers.Equals(t, i == 0, strings.Contains(body, `<span class="visually-hidden">Invited sam@example.com</span>`))
+		testhelpers.Equals(t, i == 1, strings.Contains(body, `<div class="alert alert-info text-break m-3 mb-0">sam@example.com is already invited</div>`))
 		testhelpers.Assert(t, strings.Contains(body, `value=""`), "expected an empty field")
 		testhelpers.Assert(t, !strings.Contains(body, "is-invalid"), "expected no error")
 	}

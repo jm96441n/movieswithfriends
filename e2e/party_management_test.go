@@ -453,6 +453,7 @@ func testFocusAfterInvite(ctx context.Context, testConn *pgxpool.Pool, page play
 		// Screen readers only announce the text reliably if it is put into an element that was already there.
 		status := dialog.Locator("#inviteStatus")
 		helpers.Ok(t, asserter.Locator(status).ToHaveRole(*playwright.AriaRoleStatus), "expected a live region")
+		notice := status.Locator(".alert") // Everything else in the status is only for screen readers.
 		_, err = status.Evaluate("status => status.dataset.original = 'true'", nil)
 		helpers.Ok(t, err, "could not mark the status")
 
@@ -489,10 +490,35 @@ func testFocusAfterInvite(ctx context.Context, testConn *pgxpool.Pool, page play
 					helpers.Ok(t, asserter.Locator(email).ToBeFocused(), "expected the focus in the email field")
 					helpers.Ok(t, asserter.Locator(status).ToHaveText(tc.status), "expected the status %q", tc.status)
 					helpers.Ok(t, asserter.Locator(status).ToHaveAttribute("data-original", "true"), "expected the same live region")
+					notices := 0
+					if tc.name == "invited again" {
+						notices = 1
+						helpers.Ok(t, asserter.Locator(notice).ToHaveText(tc.status), "expected the status on screen")
+						helpers.Ok(t, asserter.Locator(notice).ToBeInViewport(), "expected the status on screen")
+					}
+					helpers.Ok(t, asserter.Locator(notice).ToHaveCount(notices), "expected %d visible messages", notices)
 					helpers.Ok(t, asserter.Locator(body.GetByText("buddy@santa.com")).ToHaveCount(1), "expected one pending invite")
 				})
 			}
 		}
+
+		inviteAgain := func() {
+			t.Helper()
+			helpers.Ok(t, email.Fill("buddy@santa.com"), "could not enter the email")
+			helpers.Ok(t, email.Press("Enter"), "could not send the invite")
+			helpers.Ok(t, asserter.Locator(notice).ToBeVisible(), "expected the status on screen")
+			helpers.ExpectHtmxSettled(t, page)
+		}
+
+		// The message is about the last invite, so it also goes away if the next one gets no response.
+		inviteAgain()
+		helpers.Ok(t, page.Route("**/invitations", func(route playwright.Route) { _ = route.Abort() }), "could not block requests")
+		helpers.Ok(t, email.Fill("elf@santa.com"), "could not enter the email")
+		helpers.Ok(t, email.Press("Enter"), "could not send the invite")
+		helpers.Ok(t, asserter.Locator(dialog.GetByRole("alert")).ToHaveText("Something went wrong, please try again."), "expected an error")
+		helpers.Ok(t, asserter.Locator(status).ToBeEmpty(), "expected no old message")
+		helpers.Ok(t, page.Unroute("**/invitations"), "could not allow requests")
+		inviteAgain()
 
 		// The dialog still keeps the focus inside.
 		helpers.Ok(t, dialog.Locator(".modal-header .btn-close").Press("Shift+Tab"), "could not move the focus")
@@ -503,6 +529,7 @@ func testFocusAfterInvite(ctx context.Context, testConn *pgxpool.Pool, page play
 		helpers.Ok(t, asserter.Locator(openInvite).ToBeFocused(), "expected the focus on the button that opens the dialog")
 		helpers.Ok(t, openInvite.Click(), "could not open the invite modal again")
 		helpers.Ok(t, asserter.Locator(dialog).ToBeFocused(), "expected the focus on the dialog")
+		helpers.Ok(t, asserter.Locator(status).ToBeEmpty(), "expected no old message")
 	}
 }
 
@@ -1274,6 +1301,11 @@ func testLongWordsFitOnPhones(ctx context.Context, testConn *pgxpool.Pool, page 
 		expectFit(".card", 5)
 		helpers.Ok(t, page.GetByRole("button", playwright.PageGetByRoleOptions{Name: "Invite", Exact: playwright.Bool(true)}).Click(), "could not open the invite modal")
 		helpers.Ok(t, playwright.NewPlaywrightAssertions().Locator(page.GetByText(email)).ToBeVisible(), "expected the pending invite")
+		expectFit("#inviteModal .modal-content", 1)
+		field := page.GetByLabel("Email Address")
+		helpers.Ok(t, field.Fill(email), "could not enter the email")
+		helpers.Ok(t, field.Press("Enter"), "could not send the invite")
+		helpers.Ok(t, playwright.NewPlaywrightAssertions().Locator(page.GetByText(email+" is already invited")).ToBeVisible(), "expected the status on screen")
 		expectFit("#inviteModal .modal-content", 1)
 
 		// Without watched movies, the watch history has a hint with the title of the selected movie.

@@ -2,9 +2,16 @@
   <!-- Invite Modal -->
   <div id="invite-modal-body" class="modal-body">
     {{ if .Submitted }}
-      <!-- Only the text goes into the status, because screen readers may miss a new element with role="status" -->
+      <!-- Only the content of the status is replaced, because screen readers may miss a new element with role="status" -->
       <div hx-swap-oob="innerHTML:#inviteStatus">
-        {{- with .InvitedEmail }}{{ if $.AlreadyInvited }}{{ . }} is already invited{{ else }}Invited {{ . }}{{ end }}{{ end -}}
+        {{- with .InvitedEmail }}
+          {{- if $.AlreadyInvited -}}
+            <div class="alert alert-info text-break m-3 mb-0">{{ . }} is already invited</div>
+          {{- else -}}
+            {{/* On the screen, the new row in the pending invites is enough. */}}
+            <span class="visually-hidden">Invited {{ . }}</span>
+          {{- end }}
+        {{- end -}}
       </div>
     {{ end }}
     {{ if gt (len .CreateErrorMsg) 0 }}
