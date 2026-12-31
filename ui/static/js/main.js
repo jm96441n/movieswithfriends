@@ -101,7 +101,8 @@ function addSearchTextToSavedPagesListener() {
 }
 
 // When the user goes back, stops the search that is still running. Otherwise its response would push the URL of that search,
-// but htmx would put the results into the page that the user has left
+// but htmx would put the results into the page that the user has left. An earlier page that htmx is still requesting is
+// stopped too, because it would replace the page that the user has gone to since
 function addStopSearchOnBackListener() {
   const isSearch = (evt) => evt.detail.elt.matches('input[name="search"]')
   let search = null
@@ -113,12 +114,19 @@ function addStopSearchOnBackListener() {
     }
   })
 
-  // Aborting a search that has already ended does nothing
-  document.body.addEventListener('htmx:historyRestore', () => search?.abort())
+  document.body.addEventListener('htmx:historyRestore', function (evt) {
+    // With cacheMiss, this is the page that htmx has requested, so there is no earlier one
+    if (!evt.detail.cacheMiss) {
+      restoring?.abort()
+    }
+    // Aborting a search that has already ended does nothing
+    search?.abort()
+  })
 
   // Without a copy of the page, htmx requests it, and the old page stays until the response arrives
   document.body.addEventListener('htmx:historyCacheMiss', function (evt) {
     const { xhr } = evt.detail
+    restoring?.abort()
     restoring = xhr
     xhr.addEventListener('loadend', () => {
       if (restoring === xhr) {
