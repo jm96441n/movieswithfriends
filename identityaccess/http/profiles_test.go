@@ -1219,11 +1219,15 @@ func TestProfileHandlers_LogFailuresOnce(t *testing.T) {
 	}
 	databaseDown := withPool(newClosedPool(t))
 
-	config := env.connPool.Config()
-	config.ConnConfig.Tracer = cancelQueries{containing: "count(party_movies.*)"}
-	countFailsPool, err := pgxpool.NewWithConfig(ctx, config)
-	testhelpers.Ok(t, err, "failed to create pool")
-	t.Cleanup(countFailsPool.Close)
+	failingQuery := func(containing string) *profileEditEnv {
+		config := env.connPool.Config()
+		config.ConnConfig.Tracer = cancelQueries{containing: containing}
+		connPool, err := pgxpool.NewWithConfig(ctx, config)
+		testhelpers.Ok(t, err, "failed to create pool")
+		t.Cleanup(connPool.Close)
+		return withPool(connPool)
+	}
+	watchCountFails := failingQuery("count(party_movies.*)")
 
 	// Sessions cannot be read without a key.
 	unreadable := web.NewCookieStore(nil)
@@ -1247,8 +1251,28 @@ func TestProfileHandlers_LogFailuresOnce(t *testing.T) {
 	tests := map[string]testCase{
 		"show, watch count fails": {
 			handler: func(h *identityaccesshttp.Handlers) http.HandlerFunc { return h.ProfileShowHandler },
-			env:     withPool(countFailsPool), wantCode: http.StatusInternalServerError,
+			env:     watchCountFails, wantCode: http.StatusInternalServerError,
 			wantLevel: "ERROR", wantMsg: "failed to load profile %d: ", wantAttr: `"path":"/profile/path"`,
+		},
+		"show, number of parties fails": {
+			handler: func(h *identityaccesshttp.Handlers) http.HandlerFunc { return h.ProfileShowHandler },
+			env:     failingQuery("select count(*) from party_members"), wantCode: http.StatusInternalServerError,
+			wantLevel: "ERROR", wantMsg: "failed to load profile %d: failed to get num parties for profile: ", wantAttr: `"path":"/profile/path"`,
+		},
+		"show, watch time fails": {
+			handler: func(h *identityaccesshttp.Handlers) http.HandlerFunc { return h.ProfileShowHandler },
+			env:     failingQuery("sum(movies.runtime)"), wantCode: http.StatusInternalServerError,
+			wantLevel: "ERROR", wantMsg: "failed to load profile %d: failed to get total watch time: ", wantAttr: `"path":"/profile/path"`,
+		},
+		"watch history, watch count fails": {
+			handler: func(h *identityaccesshttp.Handlers) http.HandlerFunc {
+				return func(w http.ResponseWriter, r *http.Request) {
+					r.Header.Set("HX-Request", "true")
+					h.GetPaginatedWatchHistoryHandler(w, r)
+				}
+			},
+			env: watchCountFails, wantCode: http.StatusInternalServerError,
+			wantLevel: "ERROR", wantMsg: "failed to load watch history of profile %d: ", wantAttr: `"path":"/profile/path"`,
 		},
 		"edit, session renewal fails": {
 			handler: func(h *identityaccesshttp.Handlers) http.HandlerFunc { return h.ProfileEditHandler },

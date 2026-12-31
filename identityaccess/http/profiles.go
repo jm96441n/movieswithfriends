@@ -25,7 +25,7 @@ func (h *Handlers) ProfileShowHandler(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	pageData, err := h.profileAggregatorService.GetProfilePageData(ctx, logger, profileID)
+	pageData, err := h.profileAggregatorService.GetProfilePageData(ctx, profileID)
 	if err != nil {
 		h.handleFailedToLoadProfile(w, r, logger, fmt.Errorf("failed to load profile %d: %w", profileID, err))
 		return
@@ -182,7 +182,7 @@ func (h *Handlers) GetPaginatedWatchHistoryHandler(w http.ResponseWriter, r *htt
 
 	movieData, err := h.profileAggregatorService.GetWatchPaginatedHistory(ctx, profileID, pageNum)
 	if err != nil {
-		h.renderer.ServerError(w, r, err)
+		h.renderer.ServerError(w, r, fmt.Errorf("failed to load watch history of profile %d: %w", profileID, err))
 		return
 	}
 

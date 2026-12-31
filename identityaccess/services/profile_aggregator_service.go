@@ -81,7 +81,7 @@ type watchHistoryResult struct {
 	err       error
 }
 
-func (p *ProfileAggregatorService) GetProfilePageData(ctx context.Context, logger *slog.Logger, profileID int) (ProfilePageData, error) {
+func (p *ProfileAggregatorService) GetProfilePageData(ctx context.Context, profileID int) (ProfilePageData, error) {
 	ctx, span, _ := metrics.SpanFromContext(ctx, "profileAggregatorService.GetProfilePageData")
 	defer span.End()
 	profResultCh := make(chan profileResult)
@@ -95,7 +95,7 @@ func (p *ProfileAggregatorService) GetProfilePageData(ctx context.Context, logge
 	}()
 
 	go func() {
-		stats, err := p.getProfileStats(ctx, logger, profileID)
+		stats, err := p.getProfileStats(ctx, profileID)
 		statsResultCh <- statsResult{stats: stats, err: err}
 	}()
 
@@ -162,10 +162,10 @@ func (p *ProfileAggregatorService) getProfile(ctx context.Context, profileID int
 	}, nil
 }
 
-func (p *ProfileAggregatorService) getProfileStats(ctx context.Context, logger *slog.Logger, profileID int) (identityaccess.ProfileStats, error) {
+func (p *ProfileAggregatorService) getProfileStats(ctx context.Context, profileID int) (identityaccess.ProfileStats, error) {
 	ctx, span, _ := metrics.SpanFromContext(ctx, "profileAggregatorService.getProfileStats")
 	defer span.End()
-	stats, err := p.profileRepository.GetProfileStats(ctx, logger, profileID)
+	stats, err := p.profileRepository.GetProfileStats(ctx, profileID)
 	if err != nil {
 		return identityaccess.ProfileStats{}, err
 	}

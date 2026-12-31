@@ -3,6 +3,7 @@ package store
 import (
 	"context"
 	"errors"
+	"fmt"
 	"log/slog"
 	"time"
 
@@ -124,19 +125,17 @@ const getTotalWatchTimeQuery = `
   where party_members.id_member = $1 AND party_movies.watch_status = 'watched';
 `
 
-func (p *ProfileRepository) GetProfileStats(ctx context.Context, logger *slog.Logger, profileID int) (GetProfileStatsResult, error) {
+func (p *ProfileRepository) GetProfileStats(ctx context.Context, profileID int) (GetProfileStatsResult, error) {
 	ctx, span, _ := metrics.SpanFromContext(ctx, "profileRepository.GetProfileStats")
 	defer span.End()
 	res := GetProfileStatsResult{}
 	err := p.db.QueryRow(ctx, getNumPartiesForProfileQuery, profileID).Scan(&res.NumParties)
 	if err != nil {
-		logger.DebugContext(ctx, "failed to get num parties for profile", slog.Any("error", err))
-		return GetProfileStatsResult{}, err
+		return GetProfileStatsResult{}, fmt.Errorf("failed to get num parties for profile: %w", err)
 	}
 	err = p.db.QueryRow(ctx, getTotalWatchTimeQuery, profileID).Scan(&res.WatchTime, &res.MoviesWatched)
 	if err != nil {
-		logger.DebugContext(ctx, "failed to get total watch time", slog.Any("error", err))
-		return GetProfileStatsResult{}, err
+		return GetProfileStatsResult{}, fmt.Errorf("failed to get total watch time: %w", err)
 	}
 	return res, nil
 }
