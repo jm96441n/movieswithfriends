@@ -902,7 +902,27 @@ func testPartyPageShowsActivity(ctx context.Context, testConn *pgxpool.Pool, pag
 		} {
 			helpers.Ok(t, asserter.Locator(activity.Filter(playwright.LocatorFilterOptions{HasText: text})).ToHaveCount(1), "expected event %q", text)
 		}
+
+		lists := page.Locator(".card:has(.list-group)")
+		helpers.Ok(t, asserter.Locator(lists).ToHaveCount(4), "expected the members, the activity and both movie lists")
+		for i, rows := range []int{2, 5, 1, 1} {
+			expectRowsFitCard(t, lists.Nth(i), rows)
+		}
 	}
+}
+
+// expectRowsFitCard checks that a card's visible rows have a single line between them and that the last one follows the
+// card's rounded corners.
+func expectRowsFitCard(t *testing.T, card playwright.Locator, wantRows int) {
+	t.Helper()
+
+	got, err := card.Evaluate(`(card) => [...card.querySelectorAll('.list-group-item')].filter((row) => row.getClientRects().length > 0).map((row) => {
+		const css = getComputedStyle(row)
+		return css.borderWidth + ' / ' + css.borderRadius
+	}).join('\n')`, nil)
+	helpers.Ok(t, err, "could not read the styles of the rows")
+	want := strings.Repeat("0px 0px 1px / 0px\n", wantRows-1) + "0px / 0px 0px 12px 12px"
+	helpers.Equals(t, want, got.(string))
 }
 
 func testPickMovie(ctx context.Context, testConn *pgxpool.Pool, page playwright.Page, appPort string) func(*testing.T) {
@@ -959,18 +979,23 @@ func testShowAllUnwatchedMovies(ctx context.Context, testConn *pgxpool.Pool, pag
 		helpers.Ok(t, asserter.Locator(card.GetByRole("link")).ToHaveCount(10), "expected the 10 movies added last")
 		helpers.Ok(t, asserter.Locator(movie("Movie 4")).ToBeVisible(), "expected the last of the 10 movies")
 
+		expectRowsFitCard(t, card, 11)
+
 		// The next stop after the button is the first movie that it reveals.
 		helpers.Ok(t, button("Show all 14", false).Press("Enter"), "could not open the rest of the list")
 		helpers.Ok(t, asserter.Locator(button("Show fewer", true)).ToBeFocused(), "expected the focus to stay on the button")
 		helpers.Ok(t, asserter.Locator(card.GetByRole("link")).ToHaveCount(14), "expected all movies")
 		helpers.Ok(t, page.Keyboard().Press("Tab"), "could not press Tab")
 		helpers.Ok(t, asserter.Locator(movie("Movie 3")).ToBeFocused(), "expected the focus on the first revealed movie")
+		helpers.Ok(t, asserter.Locator(movie("Movie 3")).ToHaveCSS("outline-offset", "-2px"), "expected the focus ring inside the row, where the next row does not cover it")
 
 		// Bootstrap ignores the button until the list has finished opening.
 		helpers.Ok(t, asserter.Locator(page.Locator("#older-unwatched-movies.show")).ToBeVisible(), "expected the list to finish opening")
+		expectRowsFitCard(t, card, 15)
 		helpers.Ok(t, button("Show fewer", true).Click(), "could not close the rest of the list")
 		helpers.Ok(t, asserter.Locator(button("Show all 14", false)).ToBeVisible(), "expected the first label again")
 		helpers.Ok(t, asserter.Locator(card.GetByRole("link")).ToHaveCount(10), "expected the rest to be hidden again")
+		expectRowsFitCard(t, card, 11)
 
 		helpers.Ok(t, button("Show all 14", false).Click(), "could not open the rest of the list")
 		helpers.Ok(t, movie("Movie 0").Click(), "could not open the movie added first")

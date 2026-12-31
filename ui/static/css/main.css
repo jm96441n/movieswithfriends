@@ -437,14 +437,26 @@ main:focus-visible {
   margin-left: -0.625rem;
 }
 
+/* Lists that fill a card: the last row follows the card's rounded corners */
+.card-body > .list-group-flush,
+.card-body > .list-group-flush .list-group-flush {
+  border-bottom-right-radius: 0.75rem;
+  border-bottom-left-radius: 0.75rem;
+}
+
 /* Clickable list rows (party movie lists) */
-a > .list-group-item {
+a.list-group-item {
   transition: background-color 0.15s ease;
 }
 
-a:hover > .list-group-item,
-a > .list-group-item:hover {
+a.list-group-item:hover {
   background-color: rgba(var(--mwf-primary-rgb), 0.06);
+}
+
+/* The next row covers what is outside a row, so draw the focus ring inside */
+a.list-group-item:focus-visible,
+.mwf-show-more:focus-visible {
+  outline-offset: -2px;
 }
 
 /* Row that shows and hides the rest of a list */
@@ -459,6 +471,13 @@ a > .list-group-item:hover {
 .mwf-show-more:focus {
   background-color: rgba(var(--mwf-primary-rgb), 0.06);
   color: var(--mwf-accent-strong);
+}
+
+/* The last visible row while the rest is hidden */
+.mwf-show-more.collapsed {
+  border-bottom-width: 0;
+  border-bottom-right-radius: inherit;
+  border-bottom-left-radius: inherit;
 }
 
 .mwf-show-more.collapsed .mwf-show-more-open,

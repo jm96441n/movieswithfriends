@@ -614,7 +614,7 @@ func TestPartyPage_SelectedMovieDetails(t *testing.T) {
 	detailsLine := regexp.MustCompile(`(?s)id="selected-movie-details">(.*?)</p>`)
 	ratingBadge := regexp.MustCompile(`(?s)id="selected-movie-rating"\s*>(.*?)</span`)
 	// The titles also appear in Recent Activity, so these match the title within a row of each list.
-	unwatchedRow := regexp.MustCompile(`class="list-group-item unwatched-movie">\s*<div [^>]*>\s*<div [^>]*>\s*<h6 [^>]*>Unwatched \d+</h6>`)
+	unwatchedRow := regexp.MustCompile(`class="list-group-item unwatched-movie"\s*>\s*<div [^>]*>\s*<div [^>]*>\s*<h6 [^>]*>Unwatched \d+</h6>`)
 	watchedRow := regexp.MustCompile(`<h6 [^>]*>Other \d+</h6>\s*<small [^>]*>Watched on Mar 15, 2024</small`)
 
 	for name, tc := range tests {
@@ -724,7 +724,7 @@ func TestPartyPage_UnwatchedMoviesBehindButton(t *testing.T) {
 	ctx := context.Background()
 	connPool := testhelpers.SetupConnPool(ctx, t, "partymgmt_http_long_watchlist_schema")
 	app := newPartyApp(t, connPool)
-	row := regexp.MustCompile(`<a\s+href="/movies/(\d+)"[^>]*>\s*<div class="list-group-item unwatched-movie">`)
+	row := regexp.MustCompile(`<a\s+href="/movies/(\d+)"\s+class="list-group-item unwatched-movie"\s*>`)
 	button := regexp.MustCompile(`<button[^>]*\sdata-bs-target="#older-unwatched-movies"[^>]*>`)
 
 	tests := map[string]struct {

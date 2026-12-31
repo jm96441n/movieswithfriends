@@ -291,19 +291,17 @@
                   </div>
                 {{ end }}
                 {{ with $older }}
-                  <div class="d-grid">
-                    <button
-                      type="button"
-                      class="list-group-item list-group-item-action mwf-show-more text-center collapsed"
-                      data-bs-toggle="collapse"
-                      data-bs-target="#older-unwatched-movies"
-                      aria-expanded="false"
-                      aria-controls="older-unwatched-movies"
-                    >
-                      <span class="mwf-show-more-closed">Show all {{ len $unwatched }}</span>
-                      <span class="mwf-show-more-open">Show fewer</span>
-                    </button>
-                  </div>
+                  <button
+                    type="button"
+                    class="list-group-item list-group-item-action mwf-show-more text-center collapsed"
+                    data-bs-toggle="collapse"
+                    data-bs-target="#older-unwatched-movies"
+                    aria-expanded="false"
+                    aria-controls="older-unwatched-movies"
+                  >
+                    <span class="mwf-show-more-closed">Show all {{ len $unwatched }}</span>
+                    <span class="mwf-show-more-open">Show fewer</span>
+                  </button>
                   <div class="collapse" id="older-unwatched-movies">
                     <div class="list-group list-group-flush">
                       {{ range . }}
@@ -336,20 +334,18 @@
                 {{ range .WatchedMovies }}
                   <a
                     href="/movies/{{ .ID }}"
-                    class="text-decoration-none text-body"
+                    class="list-group-item"
                   >
-                    <div class="list-group-item">
-                      <div class="d-flex align-items-center">
-                        <div class="flex-grow-1 text-break">
-                          <h6 class="mb-1">{{ .Title }}</h6>
-                          {{ if not .WatchDate.IsZero }}
-                            <small class="text-muted"
-                              >Watched on {{ formatFullDate .WatchDate }}</small
-                            >
-                          {{ end }}
-                        </div>
-                        <i aria-hidden="true" class="fas fa-chevron-right text-muted small"></i>
+                    <div class="d-flex align-items-center">
+                      <div class="flex-grow-1 text-break">
+                        <h6 class="mb-1">{{ .Title }}</h6>
+                        {{ if not .WatchDate.IsZero }}
+                          <small class="text-muted"
+                            >Watched on {{ formatFullDate .WatchDate }}</small
+                          >
+                        {{ end }}
                       </div>
+                      <i aria-hidden="true" class="fas fa-chevron-right text-muted small"></i>
                     </div>
                   </a>
                 {{ else }}
@@ -409,19 +405,17 @@
 {{ define "unwatched_movie" }}
   <a
     href="/movies/{{ .ID }}"
-    class="text-decoration-none text-body"
+    class="list-group-item unwatched-movie"
   >
-    <div class="list-group-item unwatched-movie">
-      <div class="d-flex align-items-center">
-        <div class="flex-grow-1 text-break">
-          <h6 class="mb-1">{{ .Title }}</h6>
-          <small class="text-muted">
-            Added by {{ .AddedBy.FirstName }} •
-            {{ formatFullDate .AddedOn }}
-          </small>
-        </div>
-        <i aria-hidden="true" class="fas fa-chevron-right text-muted small"></i>
+    <div class="d-flex align-items-center">
+      <div class="flex-grow-1 text-break">
+        <h6 class="mb-1">{{ .Title }}</h6>
+        <small class="text-muted">
+          Added by {{ .AddedBy.FirstName }} •
+          {{ formatFullDate .AddedOn }}
+        </small>
       </div>
+      <i aria-hidden="true" class="fas fa-chevron-right text-muted small"></i>
     </div>
   </a>
 {{ end }}
