@@ -66,8 +66,8 @@ func (i InvitationsService) CreateInvite(ctx context.Context, idParty int, email
 }
 
 // RevokeInvite does not check who is asking, see RequireOwner. It revokes the pending invitation with all others to the same
-// email or the same person, and returns the email. It returns ErrInvitationNotFound when the invitation is not pending in the
-// party, for example because it was accepted. Nobody is notified.
+// email, but not those of the same person to other emails, and returns the email. It returns ErrInvitationNotFound when the
+// invitation is not pending in the party, for example because it was accepted. Nobody is notified.
 func (i InvitationsService) RevokeInvite(ctx context.Context, idParty, idInvitation int) (email string, err error) {
 	email, err = i.db.RevokeInvitation(ctx, idParty, idInvitation)
 	if errors.Is(err, store.ErrNoRecord) {

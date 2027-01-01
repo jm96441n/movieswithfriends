@@ -282,10 +282,10 @@ func TestRevokeInvitation(t *testing.T) {
 			existing: []invitation{{email, &idFormerHolder}, {email, &idHolder}, {email, &idHolder}, {email, nil}, {otherEmail, nil}},
 			wantLeft: []int{4},
 		},
-		// Otherwise the person could still accept the other one.
+		// The owner sees the other email in the list and can revoke it separately.
 		"same person with another email": {
 			existing: []invitation{{"changed@example.com", &idFormerHolder}, {email, &idFormerHolder}, {email, &idHolder}},
-			wantLeft: []int{2},
+			wantLeft: []int{1, 2},
 		},
 		"leftover of a member":                {existing: []invitation{{email, &idMember}}, wantLeft: []int{0}, wantErr: store.ErrNoRecord},
 		"former email of a member, now taken": {existing: []invitation{{email, &idHolder}, {email, &idMember}}, wantLeft: []int{1}},

@@ -85,7 +85,8 @@ func TestRevokeInvite_LockOrder(t *testing.T) {
 		testhelpers.Assert(t, !db.isMember(ctx, t, idInvited, idParty), "expected the person not to be in the party")
 	})
 
-	// Somebody can have several invitations. Locking them in different orders could deadlock.
+	// Somebody can have several invitations to one email, see store.InvitationsRepository.CreateInvite. Locking them in
+	// different orders could deadlock.
 	for name, run := range map[string]func(idParty, idInvited, idInvitation int) error{
 		"accepting": func(idParty, idInvited, _ int) error { return accept(idParty, idInvited) },
 		"revoking":  func(idParty, _, idInvitation int) error { return revoke(idParty, idInvitation) },
@@ -93,8 +94,8 @@ func TestRevokeInvite_LockOrder(t *testing.T) {
 		t.Run(name+" locks the invitations by ID", func(t *testing.T) {
 			idInvited := db.insertProfile(ctx, t)
 			idParty := db.createParty(ctx, t)
-			first := testhelpers.InsertInvitation(ctx, t, db.pool, idParty, &idInvited, "first-"+name+"@example.com")
-			second := testhelpers.InsertInvitation(ctx, t, db.pool, idParty, &idInvited, "second-"+name+"@example.com")
+			first := testhelpers.InsertInvitation(ctx, t, db.pool, idParty, &idInvited, name+"@example.com")
+			second := testhelpers.InsertInvitation(ctx, t, db.pool, idParty, &idInvited, name+"@example.com")
 			// This moves the first row behind the second one, so that a scan of the table finds it last.
 			_, err := db.pool.Exec(ctx, "update invitations set updated_at = now() where id_invitation = $1", first)
 			testhelpers.Ok(t, err, "failed to update invitation")
@@ -113,11 +114,11 @@ func TestRevokeInvite_LockOrder(t *testing.T) {
 		})
 	}
 
-	// The person who is getting the email may already have an invitation with their old one.
+	// The person who is getting the email keeps the invitation to their old one.
 	t.Run("revoking waits for linking", func(t *testing.T) {
 		idInvited := db.insertProfile(ctx, t)
 		idParty := db.createParty(ctx, t)
-		testhelpers.InsertInvitation(ctx, t, db.pool, idParty, &idInvited, "old-linking@example.com")
+		idOld := testhelpers.InsertInvitation(ctx, t, db.pool, idParty, &idInvited, "old-linking@example.com")
 		id := testhelpers.InsertInvitation(ctx, t, db.pool, idParty, nil, "linking@example.com")
 		tx := begin(t)
 		testhelpers.Ok(t, repo.LinkInvitations(ctx, tx, idInvited, "linking@example.com"), "failed to link")
@@ -126,7 +127,11 @@ func TestRevokeInvite_LockOrder(t *testing.T) {
 		testhelpers.Ok(t, tx.Commit(ctx), "failed to commit")
 
 		testhelpers.Ok(t, <-revoked, "failed to revoke")
-		testhelpers.Equals(t, 0, countInvitations(t, idParty))
+		testhelpers.Equals(t, 1, countInvitations(t, idParty))
+		var idLeft int
+		err := db.pool.QueryRow(ctx, "select id_invitation from invitations where id_party = $1", idParty).Scan(&idLeft)
+		testhelpers.Ok(t, err, "failed to get the invitation that is left")
+		testhelpers.Equals(t, idOld, idLeft)
 	})
 }
 
@@ -141,8 +146,8 @@ func TestRevokeInvite_Concurrent(t *testing.T) {
 		idInvited := db.insertProfile(ctx, t)
 		idParty := db.createParty(ctx, t)
 		ids := [2]int{
-			testhelpers.InsertInvitation(ctx, t, db.pool, idParty, &idInvited, "concurrent-a@example.com"),
-			testhelpers.InsertInvitation(ctx, t, db.pool, idParty, &idInvited, "concurrent-b@example.com"),
+			testhelpers.InsertInvitation(ctx, t, db.pool, idParty, &idInvited, "concurrent@example.com"),
+			testhelpers.InsertInvitation(ctx, t, db.pool, idParty, &idInvited, "concurrent@example.com"),
 		}
 
 		var errs [3]error

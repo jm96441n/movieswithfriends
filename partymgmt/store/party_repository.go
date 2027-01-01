@@ -729,7 +729,7 @@ func (p PartyRepository) GetPartyOwnerAndName(ctx context.Context, idParty int) 
 }
 
 // The rows are locked in the order of their IDs, as in revokeInvitationsQuery, so that the two cannot deadlock if the
-// watcher has several invitations.
+// watcher has several invitations to the same email.
 const deleteInviteQuery = `
   DELETE FROM invitations
   WHERE id_invitation IN (

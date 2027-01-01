@@ -173,16 +173,16 @@ const revokeInvitationsQuery = `
   WHERE id_invitation IN (
     SELECT id_invitation
     FROM invitations
-    WHERE id_party = $1
-    AND (email = $2 OR id_profile IN (SELECT id_profile FROM invitations WHERE id_party = $1 AND email = $2))
+    WHERE id_party = $1 AND email = $2
     AND ` + notOfMemberCondition + `
     ORDER BY id_invitation
     FOR UPDATE
   )
   RETURNING id_invitation`
 
-// RevokeInvitation deletes the invitation and all others of the party to the same email, and returns the email. The people
-// these belong to could still accept an invitation to another email of theirs, so it deletes those too.
+// RevokeInvitation deletes the invitation and all other pending ones of the party to the same email, whoever they belong to,
+// and returns the email. Invitations of the same people to other emails stay, because the owner sees and revokes those
+// separately.
 //
 // It returns ErrNoRecord and changes nothing if the invitation is not pending in the party, for example because it was
 // accepted in the meantime. Accepting deletes the invitations before it adds the member, so one of the two waits for the
@@ -203,12 +203,6 @@ func (i InvitationsRepository) RevokeInvitation(ctx context.Context, idParty, id
 	}
 	if err != nil {
 		return "", fmt.Errorf("failed to get the invited email: %w", err)
-	}
-
-	// Otherwise somebody who is getting the email could keep an invitation to their former one.
-	err = lockInvitedEmail(ctx, txn, email)
-	if err != nil {
-		return "", err
 	}
 
 	rows, err := txn.Query(ctx, revokeInvitationsQuery, idParty, email)
