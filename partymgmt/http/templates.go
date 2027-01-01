@@ -47,6 +47,10 @@ type InviteModalTemplateData struct {
 	InvitedEmail string
 	// AlreadyInvited is set if InvitedEmail had been invited before.
 	AlreadyInvited bool
+	// RevokedEmail is the email whose invitation was just revoked, if any.
+	RevokedEmail string
+	// InvitationGone is set if the invitation to revoke was not pending any more.
+	InvitationGone bool
 	// Email is the text in the form, which may be invalid.
 	Email string
 	// HasEmailError is only set on an error, so that the form never marks the email valid.
@@ -57,6 +61,9 @@ type InviteModalTemplateData struct {
 	EmailMalformed bool
 	AlreadyMember  bool
 }
+
+// AfterRevoke reports whether this is the response to revoking an invitation, which replaces the focused button.
+func (d InviteModalTemplateData) AfterRevoke() bool { return d.RevokedEmail != "" || d.InvitationGone }
 
 func (InviteModalTemplateData) MaxEmailLength() int { return identityaccess.MaxEmailLength }
 

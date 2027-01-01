@@ -58,6 +58,7 @@ type partyFixture struct {
 	idOwner, idMember, idInvited, idOutsider int
 	idParty                                  int
 	idSelected, idUnwatched, idOtherMovie    int
+	idInvitation                             int
 }
 
 type partyRouteTest struct {
@@ -105,6 +106,12 @@ var partyRoutes = map[string]partyRouteTest{
 	"POST /invitations": {
 		request: func(_ partyFixture, idParty int) (string, url.Values) {
 			return "/invitations", url.Values{"email": {"olive@example.com"}, "partyID": {fmt.Sprint(idParty)}}
+		},
+		wantOwner: http.StatusOK, wantMember: http.StatusForbidden,
+	},
+	"POST /parties/{id}/invitations/{invitation_id}/revoke": {
+		request: func(f partyFixture, idParty int) (string, url.Values) {
+			return fmt.Sprintf("/parties/%d/invitations/%d/revoke", idParty, f.idInvitation), nil
 		},
 		wantOwner: http.StatusOK, wantMember: http.StatusForbidden,
 	},
@@ -626,7 +633,7 @@ func seedPartyFixture(ctx context.Context, t *testing.T, conn *pgxpool.Pool) par
 	}
 	_, err = conn.Exec(ctx, "update party_movies set watch_status = 'selected' where id_party = $1 and id_movie = $2", f.idParty, f.idSelected)
 	testhelpers.Ok(t, err, "failed to select movie")
-	testhelpers.InsertInvitation(ctx, t, conn, f.idParty, &f.idInvited, pendingEmail)
+	f.idInvitation = testhelpers.InsertInvitation(ctx, t, conn, f.idParty, &f.idInvited, pendingEmail)
 	return f
 }
 

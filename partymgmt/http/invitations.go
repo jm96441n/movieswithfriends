@@ -46,15 +46,52 @@ func (h *Handlers) createInvite(w http.ResponseWriter, r *http.Request, party pa
 		templateData.AlreadyInvited = alreadyInvited
 	}
 
-	invited, err := h.invitationsService.GetInvitationsForParty(ctx, partyID)
+	h.loadPendingInvites(ctx, logger, &templateData)
+	h.renderer.RenderPartial(w, r, http.StatusOK, "parties/partials/invite_modal.gohtml", templateData)
+}
+
+// loadPendingInvites adds the pending invites of the party to the data, or a message if it fails.
+func (h *Handlers) loadPendingInvites(ctx context.Context, logger *slog.Logger, templateData *InviteModalTemplateData) {
+	invited, err := h.invitationsService.GetInvitationsForParty(ctx, templateData.PartyID)
 	if err != nil {
 		logger.ErrorContext(ctx, "Failed to get invitations", slog.Any("error", err))
 		templateData.FetchErrorMsg = "There was an error loading pending invites."
+		return
+	}
+	templateData.PendingInvites = invited
+}
+
+// revokeInvite handles the owner revoking a pending invitation in the invite dialog. The response only has the pending
+// invites, so that the text in the form stays.
+func (h *Handlers) revokeInvite(w http.ResponseWriter, r *http.Request, party partyRequest) {
+	ctx, span, _ := metrics.SpanFromContext(r.Context(), "revokeInvite")
+	defer span.End()
+	idParty := party.idParty()
+	logger := h.logger.With("handler", "revokeInvite", "party_id", idParty)
+
+	templateData := InviteModalTemplateData{PartyID: idParty}
+	idInvitation, err := parseID(r.PathValue("invitation_id"))
+	if err != nil {
+		// Like an invitation that does not exist, so that the dialog stays usable.
+		err = fmt.Errorf("%w: %w", partymgmt.ErrInvitationNotFound, err)
 	} else {
-		templateData.PendingInvites = invited
+		logger = logger.With("invitation_id", idInvitation)
+		templateData.RevokedEmail, err = h.invitationsService.RevokeInvite(ctx, idParty, idInvitation)
+	}
+	switch {
+	case errors.Is(err, partymgmt.ErrInvitationNotFound):
+		// The dialog may be outdated.
+		logger.WarnContext(ctx, "rejected revoking an invitation that is not pending", slog.Any("error", err))
+		templateData.InvitationGone = true
+	case err != nil:
+		h.renderer.ServerError(w, r, err)
+		return
+	default:
+		logger.InfoContext(ctx, "revoked invitation")
 	}
 
-	h.renderer.RenderPartial(w, r, http.StatusOK, "parties/partials/invite_modal.gohtml", templateData)
+	h.loadPendingInvites(ctx, logger, &templateData)
+	h.renderer.RenderPartial(w, r, http.StatusOK, "parties/partials/pending_invites.gohtml", templateData)
 }
 
 // AcceptInviteHandler handles accepting a party invitation.

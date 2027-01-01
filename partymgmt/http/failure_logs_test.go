@@ -41,7 +41,7 @@ func TestHandlers_LogServerErrorsOnce(t *testing.T) {
 	)
 	form := url.Values{"partyID": {"{party}"}, "partyName": {"Secret Club"}}
 
-	// {owner}, {member}, {invited}, {party} and {movie} stand for the IDs of the fixture. The invited person makes the requests to
+	// {owner}, {member}, {invited}, {party}, {movie} and {invitation} stand for the IDs of the fixture. The invited person makes the requests to
 	// /party_members and /invitations, and the owner all others.
 	tests := map[string]struct {
 		method, target string
@@ -64,6 +64,7 @@ func TestHandlers_LogServerErrorsOnce(t *testing.T) {
 		"rename party":              {http.MethodPost, "/parties/{party}/edit", "UPDATE parties", "failed to rename party {party}: "},
 		"remove member":             {http.MethodPost, "/parties/{party}/members/{member}/remove", "FOR NO KEY UPDATE", "failed to remove member {member} from party {party}: failed to lock party: "},
 		"leave party":               {http.MethodPost, "/parties/{party}/leave", "FOR NO KEY UPDATE", "failed to remove member {owner} from party {party}: failed to lock party: "},
+		"revoke invitation":         {http.MethodPost, "/parties/{party}/invitations/{invitation}/revoke", "DELETE FROM invitations", "failed to revoke invitation {invitation} of party {party}: failed to delete invitations: "},
 		"parties":                   {http.MethodGet, "/parties/", lists, "failed to get parties and invites of watcher {owner}: "},
 		"pick movie":                {http.MethodPost, "/parties/{party}/movies", "FOR NO KEY UPDATE", "failed to select movie for party {party}: "},
 		"movie":                     {http.MethodGet, "/movies/{movie}", "id_movie", "failed to retrieve movie {movie} from db: "},
@@ -83,7 +84,7 @@ func TestHandlers_LogServerErrorsOnce(t *testing.T) {
 
 			f := seedPartyFixture(ctx, t, connPool)
 			replacer := strings.NewReplacer("{owner}", strconv.Itoa(f.idOwner), "{member}", strconv.Itoa(f.idMember), "{invited}", strconv.Itoa(f.idInvited),
-				"{party}", strconv.Itoa(f.idParty), "{movie}", strconv.Itoa(f.idUnwatched))
+				"{party}", strconv.Itoa(f.idParty), "{movie}", strconv.Itoa(f.idUnwatched), "{invitation}", strconv.Itoa(f.idInvitation))
 
 			pool := connPool
 			if tc.failing == "" {

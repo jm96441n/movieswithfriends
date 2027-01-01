@@ -1,0 +1,67 @@
+{{ define "pending_invites" }}
+  {{ if .AfterRevoke }}
+    <div hx-swap-oob="innerHTML:#inviteStatus">
+      {{- if .InvitationGone -}}
+        <div class="alert alert-info m-3 mb-0">This invitation was already gone. It may have been accepted, declined or revoked.</div>
+      {{- else if .FetchErrorMsg -}}
+        <div class="alert alert-info text-break m-3 mb-0">Revoked the invitation for {{ .RevokedEmail }}</div>
+      {{- else -}}
+        {{/* On the screen, the missing row in the pending invites is enough. */}}
+        <span class="visually-hidden">Revoked the invitation for {{ .RevokedEmail }}</span>
+      {{- end -}}
+    </div>
+  {{ end }}
+  {{ if gt (len .FetchErrorMsg) 0 }}
+    <div class="flex-grow-1">
+      <div class="alert alert-danger alert-dismissible fade show" role="alert">
+        {{ .FetchErrorMsg }}
+        <button
+          type="button"
+          class="btn-close"
+          data-bs-dismiss="alert"
+          aria-label="Close"
+        ></button>
+      </div>
+    </div>
+  {{ end }}
+  {{ if or .PendingInvites .AfterRevoke }}
+    <!-- Pending Invites -->
+    <div class="mb-3">
+      {{/* After revoking, htmx focuses the heading, because the clicked button is gone. */}}
+      <h6 class="mb-3" {{ if .AfterRevoke }}tabindex="-1" autofocus{{ end }}>
+        Pending Invites
+      </h6>
+      {{ if .PendingInvites }}
+        <div class="list-group list-group-flush">
+          {{ range .PendingInvites }}
+            <div class="list-group-item px-0">
+              <div class="d-flex justify-content-between align-items-center">
+                <div>
+                  <div class="text-break">{{ .Email }}</div>
+                  <small class="text-muted"
+                    >Invited {{ formatFullDate .InviteDate }}</small
+                  >
+                </div>
+                <button
+                  type="button"
+                  class="btn btn-outline-danger btn-sm flex-shrink-0 ms-3"
+                  aria-label="Revoke invitation for {{ .Email }}"
+                  hx-post="/parties/{{ $.PartyID }}/invitations/{{ .ID }}/revoke"
+                  hx-target="#pending-invites"
+                  hx-swap="innerHTML"
+                  hx-confirm="Revoke the invitation for {{ .Email }}? They can no longer accept it, but you can invite them again."
+                >
+                  Revoke
+                </button>
+              </div>
+            </div>
+          {{ end }}
+        </div>
+      {{ else if not .FetchErrorMsg }}
+        <p class="text-muted mb-0">No pending invites.</p>
+      {{ end }}
+    </div>
+  {{ end }}
+{{ end }}
+
+{{ template "pending_invites" . }}

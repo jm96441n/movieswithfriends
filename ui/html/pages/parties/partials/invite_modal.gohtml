@@ -82,45 +82,8 @@
       </div>
     </form>
 
-    {{ if gt (len .FetchErrorMsg) 0 }}
-      <div class="flex-grow-1">
-        <div
-          class="alert alert-danger alert-dismissible fade show"
-          role="alert"
-        >
-          {{ .FetchErrorMsg }}
-          <button
-            type="button"
-            class="btn-close"
-            data-bs-dismiss="alert"
-            aria-label="Close"
-          ></button>
-        </div>
-      </div>
-    {{ end }}
-    {{ if gt (len .PendingInvites) 0 }}
-      <!-- Pending Invites -->
-      <div class="mb-3">
-        <h6 class="mb-3">Pending Invites</h6>
-        <div class="list-group list-group-flush">
-          {{ range .PendingInvites }}
-            <div class="list-group-item px-0">
-              <div class="d-flex justify-content-between align-items-center">
-                <div>
-                  <div class="text-break">{{ .Email }}</div>
-                  <small class="text-muted"
-                    >Invited {{ formatFullDate .InviteDate }}</small
-                  >
-                </div>
-                <!-- <button class="btn btn-outline-secondary btn-sm"> -->
-                <!--   <i aria-hidden="true" class="fas fa-redo-alt me-2"></i>Resend -->
-                <!-- </button> -->
-              </div>
-            </div>
-          {{ end }}
-        </div>
-      </div>
-    {{ end }}
+    {{/* The content is also replaced on its own after revoking an invitation. */}}
+    <div id="pending-invites">{{ template "pending_invites" . }}</div>
   </div>
 {{ end }}
 

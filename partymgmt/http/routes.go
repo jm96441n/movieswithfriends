@@ -86,6 +86,11 @@ func (h *Handlers) RegisterRoutes() []web.Route {
 			Handler:            h.DeclineInviteHandler,
 			AuthenticatedRoute: true,
 		},
+		{
+			Path:               "POST /parties/{id}/invitations/{invitation_id}/revoke",
+			Handler:            h.ownerOnly(partyIDFromPath("id"), h.revokeInvite),
+			AuthenticatedRoute: true,
+		},
 		// Invite link routes
 		{
 			Path:               "POST /parties/{id}/invite_link",

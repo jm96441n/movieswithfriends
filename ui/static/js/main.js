@@ -193,12 +193,14 @@ function openInviteDialogFromLink() {
   document.querySelector('[data-bs-target="#inviteModal"]')?.click()
 }
 
-// The status is about the last invite, and outside the form that the next response replaces
+// The status is about the last invite or revocation, and outside the parts that the next response replaces
 function addInviteStatusListeners() {
   const clear = () => document.getElementById('inviteStatus')?.replaceChildren()
 
   document.body.addEventListener('htmx:beforeSend', function (evt) {
-    if (evt.detail.target.id === 'invite-modal-body') {
+    if (
+      ['invite-modal-body', 'pending-invites'].includes(evt.detail.target.id)
+    ) {
       clear()
     }
   })

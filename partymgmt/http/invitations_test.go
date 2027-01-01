@@ -348,12 +348,14 @@ func TestCreateInviteHandler(t *testing.T) {
 		testhelpers.Equals(t, http.StatusOK, rec.Code)
 
 		var stored string
-		err = connPool.QueryRow(ctx, "select email, id_profile from invitations where id_party = $1", idParty).Scan(&stored, &idProfile)
+		var idInvitation int
+		err = connPool.QueryRow(ctx, "select id_invitation, email, id_profile from invitations where id_party = $1", idParty).Scan(&idInvitation, &stored, &idProfile)
 		testhelpers.Ok(t, err, "failed to get invitation")
 		testhelpers.Equals(t, strings.ToLower(strings.TrimSpace(email)), stored)
 
-		// Only the address and the party may differ between responses.
+		// Only the address and the IDs of the party and the invitation may differ between responses.
 		body = strings.ReplaceAll(rec.Body.String(), stored, "EMAIL")
+		body = strings.ReplaceAll(body, fmt.Sprintf("/parties/%d/invitations/%d/", idParty, idInvitation), "REVOKE")
 		return strings.ReplaceAll(body, fmt.Sprintf(`value="%d"`, idParty), "PARTY"), idProfile
 	}
 
@@ -529,4 +531,120 @@ func TestCreateInviteHandler_InvalidEmail(t *testing.T) {
 		testhelpers.Assert(t, strings.Contains(app.errorLog.String(), "Failed to create invite"), "expected the error to be logged")
 		testhelpers.Assert(t, !strings.Contains(app.infoLog.String(), successLog), "expected no success to be logged")
 	})
+}
+
+const invitationGoneMessage = "This invitation was already gone. It may have been accepted, declined or revoked."
+
+func TestRevokeInviteHandler(t *testing.T) {
+	t.Parallel()
+
+	ctx := t.Context()
+	connPool := testhelpers.SetupConnPool(ctx, t, "partymgmt_http_revoke_invite_schema")
+	revoke := func(t *testing.T, app partyApp, f partyFixture, idInvitation string) string {
+		t.Helper()
+		rec := app.send(f.idOwner, http.MethodPost, fmt.Sprintf("/parties/%d/invitations/%s/revoke", f.idParty, idInvitation), nil, true)
+		testhelpers.Equals(t, http.StatusOK, rec.Code)
+		testhelpers.Equals(t, "", app.errorLog.String())
+		return rec.Body.String()
+	}
+	requireContains := func(t *testing.T, body string, wanted ...string) {
+		t.Helper()
+		for _, want := range wanted {
+			testhelpers.Assert(t, strings.Contains(body, want), "expected %q in %s", want, body)
+		}
+	}
+
+	t.Run("the button names the address", func(t *testing.T) {
+		app, f := newPartyApp(t, connPool), seedPartyFixture(ctx, t, connPool)
+		body := app.send(f.idOwner, http.MethodGet, fmt.Sprintf("/parties/%d", f.idParty), nil, false).Body.String()
+		requireContains(t, body,
+			fmt.Sprintf(`hx-post="/parties/%d/invitations/%d/revoke"`, f.idParty, f.idInvitation),
+			`aria-label="Revoke invitation for `+pendingEmail+`"`,
+			`hx-confirm="Revoke the invitation for `+pendingEmail+`?`,
+		)
+		testhelpers.Assert(t, !strings.Contains(body, "autofocus"), "expected the focus to stay when the page loads")
+	})
+
+	t.Run("revoking the only one", func(t *testing.T) {
+		app, f := newPartyApp(t, connPool), seedPartyFixture(ctx, t, connPool)
+		body := revoke(t, app, f, fmt.Sprint(f.idInvitation))
+		requireContains(t, body, `<span class="visually-hidden">Revoked the invitation for `+pendingEmail+`</span>`, "No pending invites.", "autofocus")
+		testhelpers.Equals(t, 1, strings.Count(body, pendingEmail))
+		testhelpers.Equals(t, 0, countRows(ctx, t, connPool, "invitations", f.idParty))
+		testhelpers.Equals(t, []string{}, ownerNotifications(ctx, t, connPool, f.idInvited))
+		testhelpers.Assert(t, !strings.Contains(app.infoLog.String(), pendingEmail), "expected the email not to be logged")
+
+		rec := app.send(f.idInvited, http.MethodPost, "/party_members", url.Values{"partyID": {fmt.Sprint(f.idParty)}}, true)
+		testhelpers.Equals(t, "/parties", rec.Header().Get("HX-Redirect"))
+		testhelpers.Equals(t, []string{"This invitation is no longer available."}, app.flash.errors)
+		testhelpers.Equals(t, 2, countRows(ctx, t, connPool, "party_members", f.idParty))
+
+		rec = app.send(f.idOwner, http.MethodPost, "/invitations", url.Values{"email": {pendingEmail}, "partyID": {fmt.Sprint(f.idParty)}}, true)
+		requireContains(t, rec.Body.String(), "Invited "+pendingEmail, ">"+pendingEmail+"</div>")
+	})
+
+	t.Run("the others stay listed", func(t *testing.T) {
+		app, f := newPartyApp(t, connPool), seedPartyFixture(ctx, t, connPool)
+		testhelpers.InsertInvitation(ctx, t, connPool, f.idParty, nil, "other@example.com")
+		body := revoke(t, app, f, fmt.Sprint(f.idInvitation))
+		requireContains(t, body, ">other@example.com</div>")
+		testhelpers.Assert(t, !strings.Contains(body, "No pending invites."), "expected the other invitation")
+	})
+
+	t.Run("an invitation that is not pending in the party", func(t *testing.T) {
+		f, other := seedPartyFixture(ctx, t, connPool), seedPartyFixture(ctx, t, connPool)
+		before := databaseState(ctx, t, connPool)
+		for _, id := range []string{fmt.Sprint(other.idInvitation), "999999", "0", "-1", "abc", "99999999999"} {
+			body := revoke(t, newPartyApp(t, connPool), f, id)
+			requireContains(t, body, invitationGoneMessage, ">"+pendingEmail+"</div>", "autofocus")
+			testhelpers.Assert(t, !strings.Contains(body, "Revoked the invitation"), "expected no success message")
+		}
+		testhelpers.Equals(t, before, databaseState(ctx, t, connPool))
+	})
+
+	t.Run("accepted in the meantime", func(t *testing.T) {
+		app, f := newPartyApp(t, connPool), seedPartyFixture(ctx, t, connPool)
+		app.send(f.idInvited, http.MethodPost, "/party_members", url.Values{"partyID": {fmt.Sprint(f.idParty)}}, true)
+		body := revoke(t, app, f, fmt.Sprint(f.idInvitation))
+		requireContains(t, body, invitationGoneMessage, "No pending invites.")
+		testhelpers.Assert(t, !strings.Contains(body, "Revoked the invitation"), "expected no success message")
+		testhelpers.Equals(t, 3, countRows(ctx, t, connPool, "party_members", f.idParty))
+	})
+
+	t.Run("the pending invites cannot be loaded", func(t *testing.T) {
+		f := seedPartyFixture(ctx, t, connPool)
+		config := connPool.Config()
+		config.ConnConfig.Tracer = cancelQueries{containing: "AS invited_at"}
+		pool, err := pgxpool.NewWithConfig(ctx, config)
+		testhelpers.Ok(t, err, "failed to create pool")
+		t.Cleanup(pool.Close)
+		rec := newPartyApp(t, pool).send(f.idOwner, http.MethodPost, fmt.Sprintf("/parties/%d/invitations/%d/revoke", f.idParty, f.idInvitation), nil, true)
+		testhelpers.Equals(t, http.StatusOK, rec.Code)
+		body := rec.Body.String()
+		requireContains(t, body, `<div class="alert alert-info text-break m-3 mb-0">Revoked the invitation for `+pendingEmail+`</div>`, "There was an error loading pending invites.")
+		testhelpers.Assert(t, !strings.Contains(body, "No pending invites."), "expected no claim about the other invitations")
+	})
+}
+
+func TestRevokeInvite_PrivateDataIsNotRecorded(t *testing.T) {
+	t.Parallel()
+
+	app := newFullApp(t, "partymgmt_http_revoke_invite_secret_schema")
+	ctx := t.Context()
+	party := app.newLinkedParty(t, "Secret")
+	idInvitation := testhelpers.InsertInvitation(ctx, t, app.connPool, party.id, nil, "secret-invited@example.com")
+	path := fmt.Sprintf("%s/invitations/%d/revoke", party.path, idInvitation)
+
+	testhelpers.Equals(t, http.StatusOK, party.owner.send(t, http.MethodPost, path, nil).status)
+	testhelpers.Equals(t, 0, countRows(ctx, t, app.connPool, "invitations", party.id))
+	testhelpers.Equals(t, "/join?token="+party.token, inviteLink(party.owner.send(t, http.MethodPost, party.path+"/invite_link", nil).body))
+	_, err := app.connPool.Exec(ctx, "alter table invitations rename to invitations_gone")
+	testhelpers.Ok(t, err, "failed to rename table")
+	testhelpers.Equals(t, http.StatusInternalServerError, party.owner.send(t, http.MethodPost, path, nil).status)
+
+	log := app.log.String()
+	for _, want := range []string{"revoked invitation", fmt.Sprintf("failed to revoke invitation %d of party %d: ", idInvitation, party.id)} {
+		testhelpers.Assert(t, strings.Contains(log, want), "expected %q in the log", want)
+	}
+	app.requireNotRecorded(t, map[string]string{"invited email": "secret-invited@example.com"})
 }
