@@ -116,6 +116,13 @@ var partyRoutes = map[string]partyRouteTest{
 		request:   noForm("/parties/%d/invite_link/reset"),
 		wantOwner: http.StatusOK, wantMember: http.StatusForbidden,
 	},
+	"POST /parties/{id}/members/{member_id}/remove": {
+		// The member asks to remove themselves, which only the owner can do.
+		request: func(f partyFixture, idParty int) (string, url.Values) {
+			return fmt.Sprintf("/parties/%d/members/%d/remove", idParty, f.idMember), nil
+		},
+		wantOwner: http.StatusSeeOther, wantMember: http.StatusForbidden,
+	},
 }
 
 func TestRegisterRoutes_PartyRoutesAreClassified(t *testing.T) {

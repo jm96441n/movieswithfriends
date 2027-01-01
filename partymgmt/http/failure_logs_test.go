@@ -41,7 +41,7 @@ func TestHandlers_LogServerErrorsOnce(t *testing.T) {
 	)
 	form := url.Values{"partyID": {"{party}"}, "partyName": {"Secret Club"}}
 
-	// {owner}, {invited}, {party} and {movie} stand for the IDs of the fixture. The invited person makes the requests to
+	// {owner}, {member}, {invited}, {party} and {movie} stand for the IDs of the fixture. The invited person makes the requests to
 	// /party_members and /invitations, and the owner all others.
 	tests := map[string]struct {
 		method, target string
@@ -60,6 +60,7 @@ func TestHandlers_LogServerErrorsOnce(t *testing.T) {
 		"party, invite link":        {http.MethodGet, "/parties/{party}", "invite_token", "failed to get invite link of party {party}: "},
 		"edit party":                {http.MethodGet, "/parties/{party}/edit", "name from parties", "failed to get party {party}: "},
 		"rename party":              {http.MethodPost, "/parties/{party}/edit", "UPDATE parties", "failed to rename party {party}: "},
+		"remove member":             {http.MethodPost, "/parties/{party}/members/{member}/remove", "FOR NO KEY UPDATE", "failed to remove member {member} from party {party}: failed to lock party: "},
 		"parties":                   {http.MethodGet, "/parties/", lists, "failed to get parties and invites of watcher {owner}: "},
 		"pick movie":                {http.MethodPost, "/parties/{party}/movies", "FOR NO KEY UPDATE", "failed to select movie for party {party}: "},
 		"movie":                     {http.MethodGet, "/movies/{movie}", "id_movie", "failed to retrieve movie {movie} from db: "},
@@ -78,7 +79,7 @@ func TestHandlers_LogServerErrorsOnce(t *testing.T) {
 			t.Parallel()
 
 			f := seedPartyFixture(ctx, t, connPool)
-			replacer := strings.NewReplacer("{owner}", strconv.Itoa(f.idOwner), "{invited}", strconv.Itoa(f.idInvited),
+			replacer := strings.NewReplacer("{owner}", strconv.Itoa(f.idOwner), "{member}", strconv.Itoa(f.idMember), "{invited}", strconv.Itoa(f.idInvited),
 				"{party}", strconv.Itoa(f.idParty), "{movie}", strconv.Itoa(f.idUnwatched))
 
 			pool := connPool
@@ -113,7 +114,7 @@ func TestHandlers_LogServerErrorsOnce(t *testing.T) {
 			for _, want := range []string{`msg="` + replacer.Replace(tc.wantMsg), " method=" + tc.method, " path=/"} {
 				testhelpers.Assert(t, strings.Contains(logs, want), "expected a record with %s, got %s", want, logs)
 			}
-			for _, secret := range []string{"Secret", "Movie Club", pendingEmail, "Olive", "Ingrid"} {
+			for _, secret := range []string{"Secret", "Movie Club", pendingEmail, "Olive", "Mia", "Ingrid"} {
 				testhelpers.Assert(t, !strings.Contains(app.infoLog.String(), secret), "expected %q not to be logged, got %s", secret, app.infoLog)
 			}
 		})

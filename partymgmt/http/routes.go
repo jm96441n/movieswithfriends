@@ -125,5 +125,10 @@ func (h *Handlers) RegisterRoutes() []web.Route {
 			Handler:            h.AcceptInviteHandler,
 			AuthenticatedRoute: true,
 		},
+		{
+			Path:               "POST /parties/{id}/members/{member_id}/remove",
+			Handler:            h.ownerOnly(partyIDFromPath("id"), h.removeMember),
+			AuthenticatedRoute: true,
+		},
 	}
 }
