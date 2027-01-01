@@ -728,9 +728,17 @@ func (p PartyRepository) GetPartyOwnerAndName(ctx context.Context, idParty int) 
 	return idOwner, name, err
 }
 
+// The rows are locked in the order of their IDs, as in revokeInvitationsQuery, so that the two cannot deadlock if the
+// watcher has several invitations.
 const deleteInviteQuery = `
-  DELETE FROM invitations 
-  WHERE id_profile = $1 and id_party = $2;`
+  DELETE FROM invitations
+  WHERE id_invitation IN (
+    SELECT id_invitation
+    FROM invitations
+    WHERE id_profile = $1 AND id_party = $2
+    ORDER BY id_invitation
+    FOR UPDATE
+  )`
 
 // DeleteInvite deletes the watcher's invitation to the party and reports whether there was one.
 func (p PartyRepository) DeleteInvite(ctx context.Context, idWatcher, idParty int) (bool, error) {

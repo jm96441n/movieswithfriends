@@ -2,7 +2,9 @@ package store
 
 import (
 	"context"
+	"errors"
 	"fmt"
+	"slices"
 	"time"
 
 	"github.com/jackc/pgx/v5"
@@ -19,13 +21,12 @@ func NewInvitationsRepository(db *pgxpool.Pool) InvitationsRepository {
 	return InvitationsRepository{db: db}
 }
 
-type invitationAssignFunc func(string, time.Time)
+type invitationAssignFunc func(id int, email string, invitedAt time.Time)
 
-const getInvitationsForPartyQuery = `
-  SELECT email, min(created_at) AS invited_at
-  FROM invitations
-  WHERE id_party = $1
-  AND NOT EXISTS (
+// notOfMemberCondition leaves out leftover invitations of members, including those that belong to no profile but have the
+// email of a member.
+const notOfMemberCondition = `
+  NOT EXISTS (
     SELECT 1 FROM party_members
     WHERE party_members.id_party = invitations.id_party
     AND party_members.id_member = COALESCE(invitations.id_profile, (
@@ -34,13 +35,18 @@ const getInvitationsForPartyQuery = `
       JOIN accounts ON accounts.id_account = profiles.id_account
       WHERE accounts.email = invitations.email
     ))
-  )
+  )`
+
+const getInvitationsForPartyQuery = `
+  SELECT min(id_invitation), email, min(created_at) AS invited_at
+  FROM invitations
+  WHERE id_party = $1 AND ` + notOfMemberCondition + `
   GROUP BY email
   ORDER BY invited_at, email`
 
-// GetInvitationsForParty passes each invited email to assignFn once, with the date of its first invitation. An email can
-// have several invitations, see CreateInvite. Leftover invitations of members are left out, including those that belong to
-// no profile but have the email of a member.
+// GetInvitationsForParty passes each invited email to assignFn once, with the ID and the date of its first invitation. An
+// email can have several invitations, see CreateInvite. RevokeInvitation takes the ID and revokes all of them. Leftover
+// invitations of members are left out.
 func (i InvitationsRepository) GetInvitationsForParty(ctx context.Context, idParty int, assignFn invitationAssignFunc) error {
 	rows, err := i.db.Query(ctx, getInvitationsForPartyQuery, idParty)
 	if err != nil {
@@ -50,15 +56,16 @@ func (i InvitationsRepository) GetInvitationsForParty(ctx context.Context, idPar
 	defer rows.Close()
 	for rows.Next() {
 		var (
+			id        int
 			email     string
 			invitedAt time.Time
 		)
-		err = rows.Scan(&email, &invitedAt)
+		err = rows.Scan(&id, &email, &invitedAt)
 		if err != nil {
 			return err
 		}
 
-		assignFn(email, invitedAt)
+		assignFn(id, email, invitedAt)
 	}
 
 	if err := rows.Err(); err != nil {
@@ -156,6 +163,71 @@ func (i InvitationsRepository) CreateInvite(ctx context.Context, idParty int, em
 		return false, fmt.Errorf("failed to commit invitation: %w", err)
 	}
 	return alreadyInvited, nil
+}
+
+const getInvitedEmailQuery = `SELECT email FROM invitations WHERE id_party = $1 AND id_invitation = $2`
+
+// The rows are locked in the same order as in deleteInviteQuery.
+const revokeInvitationsQuery = `
+  DELETE FROM invitations
+  WHERE id_invitation IN (
+    SELECT id_invitation
+    FROM invitations
+    WHERE id_party = $1
+    AND (email = $2 OR id_profile IN (SELECT id_profile FROM invitations WHERE id_party = $1 AND email = $2))
+    AND ` + notOfMemberCondition + `
+    ORDER BY id_invitation
+    FOR UPDATE
+  )
+  RETURNING id_invitation`
+
+// RevokeInvitation deletes the invitation and all others of the party to the same email, and returns the email. The people
+// these belong to could still accept an invitation to another email of theirs, so it deletes those too.
+//
+// It returns ErrNoRecord and changes nothing if the invitation is not pending in the party, for example because it was
+// accepted in the meantime. Accepting deletes the invitations before it adds the member, so one of the two waits for the
+// other and then finds nothing. Revoking does not need the membership after that, so they cannot deadlock.
+func (i InvitationsRepository) RevokeInvitation(ctx context.Context, idParty, idInvitation int) (email string, err error) {
+	ctx, span, _ := metrics.SpanFromContext(ctx, "InvitationsRepository.RevokeInvitation")
+	defer span.End()
+	txn, err := i.db.BeginTx(ctx, pgx.TxOptions{IsoLevel: pgx.ReadCommitted})
+	if err != nil {
+		return "", fmt.Errorf("failed to begin transaction: %w", err)
+	}
+
+	defer txn.Rollback(ctx)
+
+	err = txn.QueryRow(ctx, getInvitedEmailQuery, idParty, idInvitation).Scan(&email)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return "", ErrNoRecord
+	}
+	if err != nil {
+		return "", fmt.Errorf("failed to get the invited email: %w", err)
+	}
+
+	// Otherwise somebody who is getting the email could keep an invitation to their former one.
+	err = lockInvitedEmail(ctx, txn, email)
+	if err != nil {
+		return "", err
+	}
+
+	rows, err := txn.Query(ctx, revokeInvitationsQuery, idParty, email)
+	if err != nil {
+		return "", fmt.Errorf("failed to delete invitations: %w", err)
+	}
+	revoked, err := pgx.CollectRows(rows, pgx.RowTo[int])
+	if err != nil {
+		return "", fmt.Errorf("failed to delete invitations: %w", err)
+	}
+	if !slices.Contains(revoked, idInvitation) {
+		return "", ErrNoRecord
+	}
+
+	err = txn.Commit(ctx)
+	if err != nil {
+		return "", fmt.Errorf("failed to commit revoking the invitation: %w", err)
+	}
+	return email, nil
 }
 
 const linkInvitationsQuery = `

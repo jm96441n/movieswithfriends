@@ -145,7 +145,7 @@ func TestCreateInvite_Again(t *testing.T) {
 			testhelpers.Equals(t, tc.wanted, got)
 
 			listed := 0
-			err = repo.GetInvitationsForParty(ctx, idParty, func(gotEmail string, invitedAt time.Time) {
+			err = repo.GetInvitationsForParty(ctx, idParty, func(_ int, gotEmail string, invitedAt time.Time) {
 				listed++
 				testhelpers.Equals(t, invited, gotEmail)
 				testhelpers.Assert(t, invitedAt.Equal(first), "expected the date of the first invitation %s, got %s", first, invitedAt)
@@ -175,7 +175,7 @@ func TestCreateInvite_Member(t *testing.T) {
 	pending := func(t *testing.T, idParty int) []string {
 		t.Helper()
 		var emails []string
-		err := repo.GetInvitationsForParty(ctx, idParty, func(email string, _ time.Time) { emails = append(emails, email) })
+		err := repo.GetInvitationsForParty(ctx, idParty, func(_ int, email string, _ time.Time) { emails = append(emails, email) })
 		testhelpers.Ok(t, err, "failed to list invitations")
 		return emails
 	}
@@ -251,6 +251,108 @@ func TestCreateInvite_AtTheSameTime(t *testing.T) {
 	testhelpers.Ok(t, connPool.QueryRow(ctx, "select count(*) from invitations").Scan(&count), "failed to count invitations")
 	testhelpers.Equals(t, 1, count)
 	testhelpers.Equals(t, int64(1), created.Load())
+}
+
+func TestRevokeInvitation(t *testing.T) {
+	t.Parallel()
+
+	ctx := t.Context()
+	connPool := testhelpers.SetupConnPool(ctx, t, fmt.Sprintf("%s_revoke_invitation_schema", baseSchemaName))
+	repo := store.NewInvitationsRepository(connPool)
+	partyRepo := store.NewPartyRepository(connPool)
+	const email, otherEmail = "revoked@example.com", "other@example.com"
+	idHolder := seedProfileWithEmail(ctx, t, connPool, email)
+	idFormerHolder := seedProfileWithEmail(ctx, t, connPool, "changed@example.com")
+	idMember := seedProfile(ctx, t, connPool)
+
+	type invitation struct {
+		email     string
+		idProfile *int
+	}
+	tests := map[string]struct {
+		// The first one is revoked.
+		existing []invitation
+		// wantLeft are the indexes of the invitations that stay.
+		wantLeft []int
+		wantErr  error
+	}{
+		"without an account": {existing: []invitation{{"nobody@example.com", nil}, {otherEmail, nil}}, wantLeft: []int{1}},
+		"with an account":    {existing: []invitation{{email, &idHolder}, {otherEmail, nil}}, wantLeft: []int{1}},
+		"several for the email": {
+			existing: []invitation{{email, &idFormerHolder}, {email, &idHolder}, {email, &idHolder}, {email, nil}, {otherEmail, nil}},
+			wantLeft: []int{4},
+		},
+		// Otherwise the person could still accept the other one.
+		"same person with another email": {
+			existing: []invitation{{"changed@example.com", &idFormerHolder}, {email, &idFormerHolder}, {email, &idHolder}},
+			wantLeft: []int{2},
+		},
+		"leftover of a member":                {existing: []invitation{{email, &idMember}}, wantLeft: []int{0}, wantErr: store.ErrNoRecord},
+		"former email of a member, now taken": {existing: []invitation{{email, &idHolder}, {email, &idMember}}, wantLeft: []int{1}},
+	}
+	for name, tc := range tests {
+		t.Run(name, func(t *testing.T) {
+			idParty, idOtherParty := seedParty(ctx, t, connPool, name), seedParty(ctx, t, connPool, "other "+name)
+			testhelpers.Ok(t, partyRepo.CreatePartyMember(ctx, idMember, idParty), "failed to add member")
+			var ids []int
+			for _, i := range tc.existing {
+				ids = append(ids, testhelpers.InsertInvitation(ctx, t, connPool, idParty, i.idProfile, i.email))
+			}
+			revoked := tc.existing[0]
+			idElsewhere := testhelpers.InsertInvitation(ctx, t, connPool, idOtherParty, revoked.idProfile, revoked.email)
+			left := func(idParty int) []int {
+				t.Helper()
+				rows, err := connPool.Query(ctx, "select id_invitation from invitations where id_party = $1 order by id_invitation", idParty)
+				testhelpers.Ok(t, err, "failed to get invitations")
+				got, err := pgx.CollectRows(rows, pgx.RowTo[int])
+				testhelpers.Ok(t, err, "failed to read invitations")
+				return got
+			}
+
+			// The party has to match too.
+			for _, id := range []int{idElsewhere, 999999} {
+				_, err := repo.RevokeInvitation(ctx, idParty, id)
+				testhelpers.Assert(t, errors.Is(err, store.ErrNoRecord), "expected %v, got %v", store.ErrNoRecord, err)
+			}
+			testhelpers.Equals(t, ids, left(idParty))
+
+			got, err := repo.RevokeInvitation(ctx, idParty, ids[0])
+			if tc.wantErr != nil {
+				testhelpers.Assert(t, errors.Is(err, tc.wantErr), "expected %v, got %v", tc.wantErr, err)
+				testhelpers.Equals(t, "", got)
+			} else {
+				testhelpers.Ok(t, err, "failed to revoke")
+				testhelpers.Equals(t, revoked.email, got)
+				_, err = repo.RevokeInvitation(ctx, idParty, ids[0])
+				testhelpers.Assert(t, errors.Is(err, store.ErrNoRecord), "expected %v, got %v", store.ErrNoRecord, err)
+			}
+
+			var wantLeft []int
+			for _, i := range tc.wantLeft {
+				wantLeft = append(wantLeft, ids[i])
+			}
+			testhelpers.Equals(t, fmt.Sprint(wantLeft), fmt.Sprint(left(idParty)))
+			testhelpers.Equals(t, []int{idElsewhere}, left(idOtherParty))
+		})
+	}
+}
+
+// The ID in the list is that of an invitation that can be revoked, even if the email also has a leftover one of a member.
+func TestGetInvitationsForParty_ListsRevocableID(t *testing.T) {
+	t.Parallel()
+
+	ctx := t.Context()
+	connPool := testhelpers.SetupConnPool(ctx, t, fmt.Sprintf("%s_list_revocable_invitation_schema", baseSchemaName))
+	repo := store.NewInvitationsRepository(connPool)
+	idParty, idMember := seedParty(ctx, t, connPool, "party"), seedProfile(ctx, t, connPool)
+	testhelpers.Ok(t, store.NewPartyRepository(connPool).CreatePartyMember(ctx, idMember, idParty), "failed to add member")
+	testhelpers.InsertInvitation(ctx, t, connPool, idParty, &idMember, "listed@example.com")
+	want := testhelpers.InsertInvitation(ctx, t, connPool, idParty, nil, "listed@example.com")
+
+	var got []int
+	err := repo.GetInvitationsForParty(ctx, idParty, func(id int, _ string, _ time.Time) { got = append(got, id) })
+	testhelpers.Ok(t, err, "failed to list invitations")
+	testhelpers.Equals(t, []int{want}, got)
 }
 
 func TestInvitedEmailLock(t *testing.T) {
