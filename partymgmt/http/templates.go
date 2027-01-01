@@ -123,6 +123,8 @@ type partyNewTemplateData struct {
 // partyEditTemplateData holds the data for the party settings page.
 type partyEditTemplateData struct {
 	PartyID int
+	IDOwner int
+	Members []partymgmt.PartyMember
 	partyNameField
 	web.BaseTemplateData
 }
@@ -162,9 +164,12 @@ func (h *Handlers) newPartyNewTemplateData(r *http.Request, w http.ResponseWrite
 	}
 }
 
-func (h *Handlers) newPartyEditTemplateData(r *http.Request, w http.ResponseWriter, idParty int, name string) partyEditTemplateData {
+func (h *Handlers) newPartyEditTemplateData(r *http.Request, w http.ResponseWriter, req partyRequest, name string, members []partymgmt.PartyMember) partyEditTemplateData {
 	return partyEditTemplateData{
-		PartyID:          idParty,
+		PartyID: req.idParty(),
+		// Only the owner can open the page.
+		IDOwner:          req.idWatcher,
+		Members:          members,
 		partyNameField:   partyNameField{Name: name},
 		BaseTemplateData: h.newBaseTemplateData(r, w, "/parties"),
 	}

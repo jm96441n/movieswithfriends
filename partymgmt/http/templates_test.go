@@ -44,7 +44,7 @@ func TestLogValueOmitsPersonalData(t *testing.T) {
 	partyData := PartiesTemplateData{Party: party, ModalData: modal, InviteLink: link, BaseTemplateData: base}
 	index := PartiesIndexTemplateData{Parties: parties, InvitedParties: parties, BaseTemplateData: base}
 	newParty := partyNewTemplateData{partyNameField: partyNameField{Name: "Doe Family"}, BaseTemplateData: base}
-	editParty := partyEditTemplateData{partyNameField: partyNameField{Name: "Doe Family"}, BaseTemplateData: base}
+	editParty := partyEditTemplateData{Members: []partymgmt.PartyMember{member}, partyNameField: partyNameField{Name: "Doe Family"}, BaseTemplateData: base}
 
 	tests := map[string]struct {
 		byValue, byPointer any

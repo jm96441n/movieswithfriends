@@ -59,6 +59,8 @@ func TestHandlers_LogServerErrorsOnce(t *testing.T) {
 		"party, invitations":        {http.MethodGet, "/parties/{party}", "FROM invitations", "failed to get invitations for party {party}: "},
 		"party, invite link":        {http.MethodGet, "/parties/{party}", "invite_token", "failed to get invite link of party {party}: "},
 		"edit party":                {http.MethodGet, "/parties/{party}/edit", "name from parties", "failed to get party {party}: "},
+		"edit party, members":       {http.MethodGet, "/parties/{party}/edit", "from party_members pm", "failed to get members of party {party}: "},
+		"invalid rename, members":   {http.MethodPost, "/parties/{party}/edit", "from party_members pm", "failed to get members of party {party}: "},
 		"rename party":              {http.MethodPost, "/parties/{party}/edit", "UPDATE parties", "failed to rename party {party}: "},
 		"remove member":             {http.MethodPost, "/parties/{party}/members/{member}/remove", "FOR NO KEY UPDATE", "failed to remove member {member} from party {party}: failed to lock party: "},
 		"parties":                   {http.MethodGet, "/parties/", lists, "failed to get parties and invites of watcher {owner}: "},
@@ -103,6 +105,9 @@ func TestHandlers_LogServerErrorsOnce(t *testing.T) {
 			body := url.Values{}
 			for key, values := range form {
 				body.Set(key, replacer.Replace(values[0]))
+			}
+			if name == "invalid rename, members" {
+				body.Set("partyName", "")
 			}
 			app := newPartyApp(t, pool)
 			rec := app.send(idWatcher, tc.method, replacer.Replace(tc.target), body, true)

@@ -5,8 +5,12 @@
       <div class="col-lg-8">
         <!-- Back Button and Header -->
         <div class="d-flex align-items-center mb-4">
-          <a href="/parties/{{ .PartyID }}" class="btn btn-outline-secondary me-3">
-            <i aria-hidden="true" class="fas fa-arrow-left me-2"></i>Back to Party
+          <a
+            href="/parties/{{ .PartyID }}"
+            class="btn btn-outline-secondary me-3"
+          >
+            <i aria-hidden="true" class="fas fa-arrow-left me-2"></i>Back to
+            Party
           </a>
           <h1 class="h3 mb-0">Party Settings</h1>
         </div>
@@ -45,6 +49,55 @@
                 </button>
               </div>
             </form>
+          </div>
+        </div>
+
+        <div class="card border-0 shadow-sm mt-4">
+          <div class="card-header py-3">
+            <h2 class="h5 mb-0">Members</h2>
+          </div>
+          <div class="card-body p-0">
+            <div class="list-group list-group-flush">
+              {{ range .Members }}
+                <div class="list-group-item">
+                  <div class="d-flex align-items-center">
+                    <div
+                      class="mwf-avatar mwf-avatar-sm me-3"
+                      aria-hidden="true"
+                    >
+                      {{ printf "%.1s%.1s" .FirstName .LastName }}
+                    </div>
+                    <div class="flex-grow-1 text-break">
+                      <div class="d-flex align-items-center">
+                        <h6 class="mb-0">{{ .FirstName }} {{ .LastName }}</h6>
+                        {{ if eq .IDWatcher $.IDOwner }}
+                          <span class="badge bg-primary ms-2">Owner</span>
+                        {{ end }}
+                      </div>
+                      <small class="text-muted"
+                        >Joined {{ formatFullDate .JoinedOn }}</small
+                      >
+                    </div>
+                    {{ if ne .IDWatcher $.IDOwner }}
+                      <button
+                        type="button"
+                        class="btn btn-outline-danger btn-sm flex-shrink-0 ms-3"
+                        aria-label="Remove {{ .FirstName }} {{ .LastName }}"
+                        hx-post="/parties/{{ $.PartyID }}/members/{{ .IDWatcher }}/remove"
+                        hx-confirm="Remove {{ .FirstName }} {{ .LastName }} from the party? The movies they added that are not watched yet are deleted, and the current invite link stops working."
+                      >
+                        Remove
+                      </button>
+                    {{ end }}
+                  </div>
+                </div>
+              {{ end }}
+              {{ if le (len .Members) 1 }}
+                <div class="list-group-item text-muted">
+                  Nobody else has joined yet.
+                </div>
+              {{ end }}
+            </div>
           </div>
         </div>
       </div>

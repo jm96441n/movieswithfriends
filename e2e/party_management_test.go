@@ -1312,6 +1312,15 @@ func testLongWordsFitOnPhones(ctx context.Context, testConn *pgxpool.Pool, page 
 		exec(`UPDATE party_movies SET watch_status = 'unwatched', watch_date = NULL WHERE watch_status = 'watched'`)
 		openParty()
 		expectFit(".card", 5)
+
+		_, err := page.Goto(fmt.Sprintf("http://localhost:%s/parties/%d/edit", appPort, partyID))
+		helpers.Ok(t, err, "could not goto party settings page")
+		expectFit(".card", 2)
+		remove := page.GetByRole("button", playwright.PageGetByRoleOptions{Name: "Remove Wolfe"})
+		for _, width := range []int{320, 390} {
+			helpers.Ok(t, page.SetViewportSize(width, 844), "could not resize page")
+			helpers.Ok(t, playwright.NewPlaywrightAssertions().Locator(remove).ToBeVisible(), "expected the remove button at %dpx", width)
+		}
 	}
 }
 

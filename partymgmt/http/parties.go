@@ -1,6 +1,7 @@
 package http
 
 import (
+	"context"
 	"errors"
 	"fmt"
 	"log/slog"
@@ -27,7 +28,23 @@ func (h *Handlers) editParty(w http.ResponseWriter, r *http.Request, req partyRe
 		return
 	}
 
-	h.renderer.Render(w, r, http.StatusOK, "parties/edit.gohtml", h.newPartyEditTemplateData(r, w, party.ID, party.Name))
+	members, err := h.getPartyMembers(r.Context(), party.ID)
+	if err != nil {
+		h.renderer.ServerError(w, r, err)
+		return
+	}
+
+	h.renderer.Render(w, r, http.StatusOK, "parties/edit.gohtml", h.newPartyEditTemplateData(r, w, req, party.Name, members))
+}
+
+// getPartyMembers returns the members for the party settings page.
+func (h *Handlers) getPartyMembers(ctx context.Context, idParty int) ([]partymgmt.PartyMember, error) {
+	party := h.partyService.NewParty(ctx, idParty, "", 0, 0, 0)
+	err := party.GetPartyMembers(ctx)
+	if err != nil {
+		return nil, fmt.Errorf("failed to get members of party %d: %w", idParty, err)
+	}
+	return party.Members, nil
 }
 
 // updateParty handles the form on the party settings page.
@@ -38,7 +55,12 @@ func (h *Handlers) updateParty(w http.ResponseWriter, r *http.Request, req party
 	err := h.partyService.RenameParty(r.Context(), id, name)
 	switch {
 	case errors.Is(err, partymgmt.ErrPartyNameRequired), errors.Is(err, partymgmt.ErrPartyNameTooLong):
-		templateData := h.newPartyEditTemplateData(r, w, id, name)
+		members, membersErr := h.getPartyMembers(r.Context(), id)
+		if membersErr != nil {
+			h.renderer.ServerError(w, r, membersErr)
+			return
+		}
+		templateData := h.newPartyEditTemplateData(r, w, req, name, members)
 		templateData.setError(err)
 		h.renderer.Render(w, r, http.StatusBadRequest, "parties/edit.gohtml", templateData)
 		return
