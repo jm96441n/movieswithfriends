@@ -5,6 +5,8 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"slices"
+	"strings"
 	"sync"
 	"sync/atomic"
 	"testing"
@@ -204,6 +206,209 @@ func TestCreatePartyMember_ExistingMemberKeepsTransactionUsable(t *testing.T) {
 	})
 	testhelpers.Ok(t, err, "expected the transaction to commit")
 	testhelpers.Equals(t, 2, getPartyMemberCount(ctx, t, connPool, idParty))
+}
+
+func TestRemoveMember(t *testing.T) {
+	t.Parallel()
+
+	ctx := context.Background()
+	schemaName := baseSchemaName + "_remove_member_schema"
+	connPool := testhelpers.SetupConnPool(ctx, t, schemaName)
+	repo := store.NewPartyRepository(connPool)
+
+	const unwatched, selected, watched = store.WatchStatusUnwatched, store.WatchStatusSelected, store.WatchStatusWatched
+	const email, formerEmail, otherEmail = "mia@example.com", "mia.old@example.com", "tom@example.com"
+
+	// fixture is a party with an owner, a member and another member, who are also together in a second party.
+	type fixture struct {
+		idParty, idSecondParty         int
+		idOwner, idMember, idTom       int
+		membership, link               string
+		openMovies                     []string
+		linkedInvites, unlinkedInvites []string
+	}
+	exec := func(t *testing.T, sql string, args ...any) {
+		t.Helper()
+		_, err := connPool.Exec(ctx, sql, args...)
+		testhelpers.Ok(t, err, "failed to run %q", sql)
+	}
+	setup := func(t *testing.T) fixture {
+		t.Helper()
+		t.Cleanup(func() { testhelpers.CleanupAndResetDB(ctx, t, connPool, schemaName) })
+
+		f := fixture{
+			idOwner:  seedProfile(ctx, t, connPool),
+			idMember: seedProfileWithEmail(ctx, t, connPool, email),
+			idTom:    seedProfileWithEmail(ctx, t, connPool, otherEmail),
+		}
+		exec(t, "update profiles set first_name = 'Mia', last_name = 'Moss' where id_profile = $1", f.idMember)
+
+		for i, id := range []*int{&f.idParty, &f.idSecondParty} {
+			idParty, err := repo.CreateParty(ctx, f.idOwner, fmt.Sprintf("party-%d", i+1))
+			testhelpers.Ok(t, err, "failed to create party")
+			*id = idParty
+			testhelpers.Ok(t, repo.CreatePartyMember(ctx, f.idMember, idParty), "failed to add member")
+			testhelpers.Ok(t, repo.CreatePartyMember(ctx, f.idTom, idParty), "failed to add other member")
+			_, err = repo.CreateInviteToken(ctx, idParty, fmt.Sprintf("token-%d", i+1))
+			testhelpers.Ok(t, err, "failed to create invite link")
+		}
+		f.membership = fmt.Sprintf("member: party %d, profile %d", f.idParty, f.idMember)
+		f.link = fmt.Sprintf("invite link: party %d, token-1", f.idParty)
+
+		for _, status := range []store.WatchStatusEnum{unwatched, unwatched, selected} {
+			id := seedPartyMovie(ctx, t, connPool, f.idParty, f.idMember, status)
+			f.openMovies = append(f.openMovies, fmt.Sprintf("movie %d: party %d, added by %d, %s", id, f.idParty, f.idMember, status))
+		}
+		seedPartyMovie(ctx, t, connPool, f.idParty, f.idMember, watched)
+		seedPartyMovie(ctx, t, connPool, f.idSecondParty, f.idMember, unwatched)
+		seedPartyMovie(ctx, t, connPool, f.idSecondParty, f.idMember, selected)
+		for _, idAddedBy := range []int{f.idOwner, f.idTom} {
+			seedPartyMovie(ctx, t, connPool, f.idParty, idAddedBy, unwatched)
+			seedPartyMovie(ctx, t, connPool, f.idParty, idAddedBy, watched)
+		}
+
+		for _, invited := range []string{email, email, formerEmail} {
+			id := testhelpers.InsertInvitation(ctx, t, connPool, f.idParty, &f.idMember, invited)
+			f.linkedInvites = append(f.linkedInvites, fmt.Sprintf("invitation %d: party %d, profile %d, %s", id, f.idParty, f.idMember, invited))
+		}
+		for range 2 {
+			id := testhelpers.InsertInvitation(ctx, t, connPool, f.idParty, nil, email)
+			f.unlinkedInvites = append(f.unlinkedInvites, fmt.Sprintf("invitation %d: party %d, profile none, %s", id, f.idParty, email))
+		}
+		testhelpers.InsertInvitation(ctx, t, connPool, f.idParty, &f.idTom, otherEmail)
+		testhelpers.InsertInvitation(ctx, t, connPool, f.idParty, nil, otherEmail)
+		testhelpers.InsertInvitation(ctx, t, connPool, f.idParty, nil, "nobody@example.com")
+		testhelpers.InsertInvitation(ctx, t, connPool, f.idSecondParty, &f.idMember, email)
+		testhelpers.InsertInvitation(ctx, t, connPool, f.idSecondParty, nil, email)
+		return f
+	}
+
+	// getRows describes everything that removing a member could change, one line per row.
+	getRows := func(t *testing.T) []string {
+		t.Helper()
+		var rows []string
+		err := connPool.QueryRow(ctx, `
+			SELECT array_agg(line ORDER BY line) FROM (
+				SELECT format('member: party %s, profile %s', id_party, id_member) AS line FROM party_members
+				UNION ALL
+				SELECT format('movie %s: party %s, added by %s, %s', id_movie, id_party, id_added_by, watch_status) FROM party_movies
+				UNION ALL
+				SELECT format('invitation %s: party %s, profile %s, %s', id_invitation, id_party, coalesce(id_profile::text, 'none'), email) FROM invitations
+				UNION ALL
+				SELECT format('invite link: party %s, %s', id_party, invite_token) FROM parties WHERE invite_token IS NOT NULL
+				UNION ALL
+				SELECT format('party %s: owner %s, %s', id_party, id_owner, name) FROM parties
+			) lines`).Scan(&rows)
+		testhelpers.Ok(t, err, "failed to get rows")
+		return rows
+	}
+
+	removedMia := store.RemovedMember{FirstName: "Mia", LastName: "Moss", PartyName: "party-1"}
+	removedMiaAndLink := removedMia
+	removedMiaAndLink.InviteLinkDisabled = true
+	errIs := func(want error) func(error) bool {
+		return func(err error) bool { return errors.Is(err, want) }
+	}
+
+	tests := map[string]struct {
+		// prepare changes the fixture, including whom to remove from which party.
+		prepare  func(t *testing.T, f *fixture)
+		keepLink bool
+		want     store.RemovedMember
+		wantErr  func(error) bool
+		// wantGone returns the rows that are deleted. All others have to stay as they are.
+		wantGone func(f fixture) []string
+	}{
+		"with the invite link": {
+			want: removedMiaAndLink,
+			wantGone: func(f fixture) []string {
+				return slices.Concat([]string{f.membership, f.link}, f.openMovies, f.linkedInvites, f.unlinkedInvites)
+			},
+		},
+		"without the invite link": {
+			keepLink: true,
+			want:     removedMia,
+			wantGone: func(f fixture) []string {
+				return slices.Concat([]string{f.membership}, f.openMovies, f.linkedInvites, f.unlinkedInvites)
+			},
+		},
+		"party has no invite link": {
+			prepare: func(t *testing.T, f *fixture) {
+				exec(t, "update parties set invite_token = null where id_party = $1", f.idParty)
+			},
+			want: removedMia,
+			wantGone: func(f fixture) []string {
+				return slices.Concat([]string{f.membership}, f.openMovies, f.linkedInvites, f.unlinkedInvites)
+			},
+		},
+		"member without an account": {
+			prepare: func(t *testing.T, f *fixture) {
+				exec(t, "update profiles set id_account = null where id_profile = $1", f.idMember)
+			},
+			want: removedMiaAndLink,
+			wantGone: func(f fixture) []string {
+				return slices.Concat([]string{f.membership, f.link}, f.openMovies, f.linkedInvites)
+			},
+		},
+		"owner": {
+			prepare: func(_ *testing.T, f *fixture) { f.idMember = f.idOwner },
+			wantErr: errIs(store.ErrMemberIsOwner),
+		},
+		// Their invitations are still there, and have to survive the rollback.
+		"not a member": {
+			prepare: func(t *testing.T, f *fixture) {
+				exec(t, "delete from party_members where id_party = $1 and id_member = $2", f.idParty, f.idMember)
+			},
+			wantErr: errIs(store.ErrNoRecord),
+		},
+		"missing party": {
+			prepare: func(_ *testing.T, f *fixture) { f.idParty = 999999 },
+			wantErr: errIs(store.ErrNoRecord),
+		},
+		"last step fails": {
+			prepare: func(t *testing.T, _ *fixture) {
+				exec(t, `create function refuse_update() returns trigger language plpgsql as $$ begin raise exception 'refused'; end $$`)
+				t.Cleanup(func() { exec(t, "drop function refuse_update cascade") })
+				exec(t, "create trigger refuse_update before update on parties for each row execute function refuse_update()")
+			},
+			wantErr: func(err error) bool {
+				var pgErr *pgconn.PgError
+				return errors.As(err, &pgErr) && pgErr.Message == "refused"
+			},
+		},
+	}
+
+	for name, tc := range tests {
+		t.Run(name, func(t *testing.T) {
+			f := setup(t)
+			if tc.prepare != nil {
+				tc.prepare(t, &f)
+			}
+			before := getRows(t)
+			want := before
+			if tc.wantGone != nil {
+				gone := tc.wantGone(f)
+				want = slices.DeleteFunc(slices.Clone(before), func(row string) bool { return slices.Contains(gone, row) })
+				if len(before)-len(want) != len(gone) {
+					t.Fatalf("the rows to delete are not all there before the removal\nto delete:\n  %s\nbefore:\n  %s",
+						strings.Join(gone, "\n  "), strings.Join(before, "\n  "))
+				}
+			}
+
+			got, err := repo.RemoveMember(ctx, f.idParty, f.idMember, !tc.keepLink)
+
+			if tc.wantErr == nil && err != nil || tc.wantErr != nil && !tc.wantErr(err) {
+				t.Errorf("removing profile %d from party %d returned the wrong error: %v", f.idMember, f.idParty, err)
+			}
+			if got != tc.want {
+				t.Errorf("removing profile %d from party %d: expected %#v, got %#v", f.idMember, f.idParty, tc.want, got)
+			}
+			if rows := getRows(t); !slices.Equal(want, rows) {
+				t.Errorf("removing profile %d from party %d left the wrong rows\nexpected:\n  %s\ngot:\n  %s",
+					f.idMember, f.idParty, strings.Join(want, "\n  "), strings.Join(rows, "\n  "))
+			}
+		})
+	}
 }
 
 func seedParty(ctx context.Context, t *testing.T, conn *pgxpool.Pool, name string) int {

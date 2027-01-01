@@ -234,7 +234,8 @@ func (p PartyRepository) MarkPartyMovieAsWatched(ctx context.Context, idParty, i
 // NO KEY still allows movies and members to be added in the meantime.
 const lockPartyQuery = `SELECT 1 FROM parties WHERE id_party = $1 FOR NO KEY UPDATE`
 
-// lockParty makes other transactions that change the watch status of the party's movies wait until this one is done.
+// lockParty makes other transactions that change the watch status of the party's movies, or that remove a member, wait
+// until this one is done.
 // It has to be a statement of its own, so that the next one sees what the previous holder of the lock committed.
 func (p PartyRepository) lockParty(ctx context.Context, idParty int) error {
 	ctx, span, _ := metrics.SpanFromContext(ctx, "PartyRepository.lockParty")
@@ -341,6 +342,122 @@ func (p PartyRepository) CreatePartyMember(ctx context.Context, idWatcher, idPar
 		return ErrMemberPartyCombinationNotUnique
 	}
 	return nil
+}
+
+// An invitation that belongs to no profile can still have the email of the member. The email is looked up here, so that it
+// cannot get into logs, spans or errors. Without an account there is no email, and only the linked invitations match.
+const deleteInvitationsOfMemberQuery = `
+  DELETE FROM invitations
+  WHERE id_party = $1
+  AND (
+    id_profile = $2
+    OR (id_profile IS NULL AND email = (
+      SELECT accounts.email
+      FROM accounts
+      JOIN profiles ON profiles.id_account = accounts.id_account
+      WHERE profiles.id_profile = $2
+    ))
+  )`
+
+const deletePartyMemberQuery = `
+  DELETE FROM party_members
+  USING profiles
+  WHERE party_members.id_party = $1
+  AND party_members.id_member = $2
+  AND profiles.id_profile = party_members.id_member
+  RETURNING profiles.first_name, profiles.last_name`
+
+const deleteOpenMoviesOfMemberQuery = `
+  DELETE FROM party_movies
+  WHERE id_party = $1 AND id_added_by = $2 AND watch_status <> 'watched'`
+
+const disableInviteLinkQuery = `
+  UPDATE parties
+  SET invite_token = NULL
+  WHERE id_party = $1 AND invite_token IS NOT NULL`
+
+// RemovedMember is the result of RemoveMember.
+type RemovedMember struct {
+	FirstName string
+	LastName  string
+	PartyName string
+	// InviteLinkDisabled is false when the party had no invite link.
+	InviteLinkDisabled bool
+}
+
+// LogValue implements slog.LogValuer so that logging the result never exposes the names of the person and the party.
+func (r RemovedMember) LogValue() slog.Value {
+	return slog.GroupValue(slog.Bool("inviteLinkDisabled", r.InviteLinkDisabled))
+}
+
+// RemoveMember removes the member from the party, with their invitations to it and the movies they added that are not
+// watched, so that nothing of theirs shows up again later. Watched movies stay. If disableInviteLink is set, the invite
+// link of the party stops working.
+//
+// It returns ErrMemberIsOwner for the owner, and ErrNoRecord when the party does not exist or the person is not a member.
+// Then it changes nothing. In particular, the invite link stays on when the member is already gone: the request may come
+// from an outdated page, and could turn off a newer link by accident.
+//
+// The order of the steps matters, and each has to be a statement of its own:
+//   - The invitations go before the membership, as when an invitation is accepted, so that the two cannot deadlock.
+//   - The movies go after the membership. Deleting the membership waits for a movie that is being added if that transaction
+//     locks the membership, and the next statement then sees the movie. That needs read committed, and would not work in a
+//     single query with CTEs, because all of its parts share one snapshot.
+//   - The invite link goes last. Changing a column with a unique constraint takes the strongest lock on the party, which
+//     conflicts with the locks of foreign key checks. Any earlier, it could deadlock with a movie that is being added.
+func (p PartyRepository) RemoveMember(ctx context.Context, idParty, idMember int, disableInviteLink bool) (RemovedMember, error) {
+	ctx, span, _ := metrics.SpanFromContext(ctx, "PartyRepository.RemoveMember")
+	defer span.End()
+
+	var removed RemovedMember
+	err := p.RunInTransaction(ctx, func(ctx context.Context, tx PartyRepository) error {
+		err := tx.lockParty(ctx, idParty)
+		if err != nil {
+			return fmt.Errorf("failed to lock party: %w", err)
+		}
+
+		// Nothing changes the owner of a party yet. Checking it after the lock stays right if something does.
+		idOwner, partyName, err := tx.GetPartyOwnerAndName(ctx, idParty)
+		if err != nil {
+			return fmt.Errorf("failed to get owner of party: %w", err)
+		}
+		if idOwner == idMember {
+			return ErrMemberIsOwner
+		}
+		removed.PartyName = partyName
+
+		_, err = tx.getQuerier(ctx).Exec(ctx, deleteInvitationsOfMemberQuery, idParty, idMember)
+		if err != nil {
+			return fmt.Errorf("failed to delete invitations of member: %w", err)
+		}
+
+		err = tx.getQuerier(ctx).QueryRow(ctx, deletePartyMemberQuery, idParty, idMember).Scan(&removed.FirstName, &removed.LastName)
+		if errors.Is(err, pgx.ErrNoRows) {
+			return ErrNoRecord
+		}
+		if err != nil {
+			return fmt.Errorf("failed to delete member: %w", err)
+		}
+
+		_, err = tx.getQuerier(ctx).Exec(ctx, deleteOpenMoviesOfMemberQuery, idParty, idMember)
+		if err != nil {
+			return fmt.Errorf("failed to delete movies of member: %w", err)
+		}
+
+		if !disableInviteLink {
+			return nil
+		}
+		tag, err := tx.getQuerier(ctx).Exec(ctx, disableInviteLinkQuery, idParty)
+		if err != nil {
+			return fmt.Errorf("failed to disable invite link: %w", err)
+		}
+		removed.InviteLinkDisabled = tag.RowsAffected() > 0
+		return nil
+	})
+	if err != nil {
+		return RemovedMember{}, err
+	}
+	return removed, nil
 }
 
 const isPartyMemberQuery = `

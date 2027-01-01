@@ -38,6 +38,7 @@ func TestLogValueOmitsPersonalData(t *testing.T) {
 	notifications := NotificationsListTemplateData{Notifications: []notificationItem{item}}
 	addMovie := AddMovieToPartiesModalTemplateData{MovieID: 11, AddedParties: parties, NotAddedParties: parties}
 	storedParty := store.GetPartyResult{ID: 13, Name: "Doe Family"}
+	removed := store.RemovedMember{FirstName: "Jane", LastName: "Doe", PartyName: "Doe Family", InviteLinkDisabled: true}
 	watched := store.WatchedMoviesForWatcherResult{IDMovie: 11, PartyName: "Doe Family"}
 
 	partyData := PartiesTemplateData{Party: party, ModalData: modal, InviteLink: link, BaseTemplateData: base}
@@ -69,6 +70,7 @@ func TestLogValueOmitsPersonalData(t *testing.T) {
 		"notifications list":   {notifications, &notifications, "notifications=1"},
 		"add movie modal data": {addMovie, &addMovie, "addedParties=1"},
 		"stored party":         {storedParty, &storedParty, "partyID=13"},
+		"removed member":       {removed, &removed, "inviteLinkDisabled=true"},
 		"stored watched movie": {watched, &watched, "movieID=11"},
 	}
 

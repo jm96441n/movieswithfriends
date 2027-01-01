@@ -63,11 +63,11 @@ func (p PartyRepository) GetPartyByInviteToken(ctx context.Context, token string
 	return p.queryPartyByInviteToken(ctx, getPartyByInviteTokenQuery, token)
 }
 
-// SHARE lets several people join at once, but not while the token is being replaced.
+// SHARE lets several people join at once, but not while the token is being replaced or turned off.
 const lockPartyByInviteTokenQuery = getPartyByInviteTokenQuery + ` FOR SHARE`
 
 // LockPartyByInviteToken is like GetPartyByInviteToken, but the party also keeps the token until the transaction ends. If
-// the token is being replaced, it waits and then returns ErrNoRecord.
+// the token is being replaced or turned off, it waits and then returns ErrNoRecord.
 func (p PartyRepository) LockPartyByInviteToken(ctx context.Context, token string) (GetPartyResult, error) {
 	ctx, span, _ := metrics.SpanFromContext(ctx, "PartyRepository.LockPartyByInviteToken")
 	defer span.End()
