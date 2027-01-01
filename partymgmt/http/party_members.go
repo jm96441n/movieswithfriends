@@ -49,7 +49,9 @@ func (h *Handlers) removeMember(w http.ResponseWriter, r *http.Request, party pa
 	logger.InfoContext(ctx, "removed member from party")
 
 	// The member is already removed, so a failure here does not fail the request.
-	err = h.notificationsService.CreateNotification(ctx, idMember, "You were removed from "+removed.PartyName)
+	notificationCtx, cancel := notificationContext(ctx)
+	defer cancel()
+	err = h.notificationsService.CreateNotification(notificationCtx, idMember, "You were removed from "+removed.PartyName)
 	if err != nil {
 		logger.ErrorContext(ctx, "failed to create notification for removed member", slog.Any("error", err))
 	}

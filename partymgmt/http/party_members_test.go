@@ -10,6 +10,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgxpool"
 
 	iamstore "github.com/jm96441n/movieswithfriends/identityaccess/store"
@@ -27,6 +28,19 @@ const (
 	leftNotification    = "Mia Smith left Movie Club"
 )
 
+// afterCommit is called after each successful commit.
+type afterCommit func()
+
+func (afterCommit) TraceQueryStart(ctx context.Context, _ *pgx.Conn, _ pgx.TraceQueryStartData) context.Context {
+	return ctx
+}
+
+func (f afterCommit) TraceQueryEnd(_ context.Context, _ *pgx.Conn, data pgx.TraceQueryEndData) {
+	if data.Err == nil && data.CommandTag.String() == "COMMIT" {
+		f()
+	}
+}
+
 // removal is a party that people are removed from or leave. The party has no invite link, and the member no account.
 type removal struct {
 	partyFixture
@@ -42,8 +56,24 @@ func newRemoval(t *testing.T, pool *pgxpool.Pool) removal {
 // failQueries makes the queries of the app that contain the text fail.
 func (r *removal) failQueries(t *testing.T, containing string) {
 	t.Helper()
+	r.traceQueries(t, cancelQueries{containing: containing})
+}
+
+// disconnectAfterCommit cancels the context of the requests when a transaction of the app is committed, as the server does
+// when the browser disconnects. It returns that context.
+func (r *removal) disconnectAfterCommit(t *testing.T) context.Context {
+	t.Helper()
+	ctx, cancel := context.WithCancel(t.Context())
+	t.Cleanup(cancel)
+	r.traceQueries(t, afterCommit(cancel))
+	r.app.requestCtx = ctx
+	return ctx
+}
+
+func (r *removal) traceQueries(t *testing.T, tracer pgx.QueryTracer) {
+	t.Helper()
 	config := r.pool.Config()
-	config.ConnConfig.Tracer = cancelQueries{containing: containing}
+	config.ConnConfig.Tracer = tracer
 	pool, err := pgxpool.NewWithConfig(t.Context(), config)
 	testhelpers.Ok(t, err, "failed to create pool")
 	t.Cleanup(pool.Close)
@@ -205,6 +235,17 @@ func TestRemoveMemberHandler(t *testing.T) {
 			r.requireRecord(t, "ERROR", r.idMember)
 			r.requireRecord(t, "INFO", r.idMember)
 		},
+		"the browser disconnects after the commit": func(t *testing.T, r removal, htmx bool) {
+			requestCtx := r.disconnectAfterCommit(t)
+
+			r.requireRemoved(t, htmx, removedMessage)
+
+			testhelpers.Assert(t, requestCtx.Err() != nil, "expected the request to be cancelled")
+			testhelpers.Equals(t, []string{removedNotification}, ownerNotifications(ctx, t, pool, r.idMember))
+			testhelpers.Equals(t, []string{}, ownerNotifications(ctx, t, pool, r.idOwner))
+			r.requireRecord(t, "INFO", r.idMember)
+			testhelpers.Equals(t, "", r.app.errorLog.String())
+		},
 		"already removed": func(t *testing.T, r removal, htmx bool) {
 			r.createLink(t)
 			r.remove(r.idMember, false)
@@ -328,6 +369,16 @@ func TestLeavePartyHandler(t *testing.T) {
 			requireNotifications(t, r)
 			r.requireRecord(t, "ERROR", r.idMember)
 			r.requireRecord(t, "INFO", r.idMember)
+		},
+		"the browser disconnects after the commit": func(t *testing.T, r removal, htmx bool) {
+			requestCtx := r.disconnectAfterCommit(t)
+
+			r.requireLeft(t, htmx)
+
+			testhelpers.Assert(t, requestCtx.Err() != nil, "expected the request to be cancelled")
+			requireNotifications(t, r, leftNotification)
+			r.requireRecord(t, "INFO", r.idMember)
+			testhelpers.Equals(t, "", r.app.errorLog.String())
 		},
 		"only open movies of the member are deleted": func(t *testing.T, r removal, htmx bool) {
 			idWatched := r.idOtherMovie

@@ -430,6 +430,9 @@ func (passthroughMiddlewares) AuthenticatedMiddleware() func(http.HandlerFunc) h
 
 // partyApp serves the registered routes with the real templates.
 type partyApp struct {
+	// requestCtx is the context of the requests, or nil for one that is never cancelled.
+	requestCtx context.Context
+
 	handlerFor       func(idWatcher int) http.Handler
 	tmdbMovieLookups *atomic.Int64
 	errorLog         *bytes.Buffer
@@ -527,7 +530,11 @@ func (a partyApp) send(idWatcher int, method, target string, form url.Values, ht
 
 // sendNamed is like send, but the request also has the full name of the watcher, unless it is empty.
 func (a partyApp) sendNamed(idWatcher int, fullName, method, target string, form url.Values, htmx bool) *httptest.ResponseRecorder {
-	req := httptest.NewRequest(method, target, strings.NewReader(form.Encode()))
+	ctx := a.requestCtx
+	if ctx == nil {
+		ctx = context.Background()
+	}
+	req := httptest.NewRequestWithContext(ctx, method, target, strings.NewReader(form.Encode()))
 	req.Header.Set("Content-Type", "application/x-www-form-urlencoded")
 	if htmx {
 		req.Header.Set("HX-Request", "true")

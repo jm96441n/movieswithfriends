@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"log/slog"
 	"net/http"
+	"time"
 
 	"github.com/jm96441n/movieswithfriends/identityaccess"
 	"github.com/jm96441n/movieswithfriends/metrics"
@@ -156,9 +157,22 @@ func (h *Handlers) DeclineInviteHandler(w http.ResponseWriter, r *http.Request) 
 	h.renderer.RenderPartial(w, r, http.StatusOK, "partials/party_list.gohtml", templateData)
 }
 
+// notificationTimeout is well below the server's write timeout, so that the browser still gets the response even if the
+// database does not respond.
+const notificationTimeout = 3 * time.Second
+
+// notificationContext returns the context for a notification about a change that is already committed. The notification has
+// to be created even if the browser does not wait for the response, because trying again would not create it.
+func notificationContext(ctx context.Context) (context.Context, context.CancelFunc) {
+	return context.WithTimeout(context.WithoutCancel(ctx), notificationTimeout)
+}
+
 // notifyPartyOwner tells the party owner what the current user did. The action is
 // followed by the name of the party. Failures are logged but do not fail the request.
 func (h *Handlers) notifyPartyOwner(ctx context.Context, r *http.Request, logger *slog.Logger, partyID int, action string) {
+	ctx, cancel := notificationContext(ctx)
+	defer cancel()
+
 	idOwner, partyName, err := h.partiesRepository.GetPartyOwnerAndName(ctx, partyID)
 	if err != nil {
 		logger.ErrorContext(ctx, "failed to get party owner for notification", slog.Any("error", err))
