@@ -427,8 +427,6 @@ func testInviteLink(ctx context.Context, testConn *pgxpool.Pool, page playwright
 	}
 }
 
-// testRemoveMember uses two browsers, one of the owner and one of the member who is removed. Its output has no names,
-// emails or invite links, see redactError.
 func testRevokeInvitation(ctx context.Context, testConn *pgxpool.Pool, page playwright.Page, appPort string) func(*testing.T) {
 	return func(t *testing.T) {
 		helpers.Setup(ctx, t, testConn, page)
@@ -523,6 +521,8 @@ func testRevokeInvitation(ctx context.Context, testConn *pgxpool.Pool, page play
 	}
 }
 
+// testRemoveMember uses two browsers, one of the owner and one of the member who is removed. Its output has no names,
+// emails or invite links, see redactError.
 func testRemoveMember(ctx context.Context, testConn *pgxpool.Pool, page playwright.Page, appPort string) func(*testing.T) {
 	return func(t *testing.T) {
 		helpers.Setup(ctx, t, testConn, page)
