@@ -149,6 +149,119 @@ func TestPartyService_AddMovieToParties(t *testing.T) {
 	}
 }
 
+func TestPartyService_RemoveMember(t *testing.T) {
+	t.Parallel()
+
+	ctx, db := newRemovalDB(t, "partymgmt_service_remove_member_schema")
+	const missing = 999999
+
+	// The messages of these helpers leave out the token, because anyone who has it can join.
+	createLink := func(t *testing.T, idParty int) string {
+		t.Helper()
+		token, err := db.svc.CreateInviteToken(ctx, idParty)
+		testhelpers.Ok(t, err, "failed to create invite link of party %d", idParty)
+		return token
+	}
+	requireLink := func(t *testing.T, idParty int, want string) {
+		t.Helper()
+		got, err := db.svc.GetInviteToken(ctx, idParty)
+		testhelpers.Ok(t, err, "failed to get invite link of party %d", idParty)
+		testhelpers.Assert(t, got == want, "party %d: expected a link: %t, got a link: %t, and they differ", idParty, want != "", got != "")
+	}
+	requireError := func(t *testing.T, idParty, idMember int, want error) {
+		t.Helper()
+		removed, err := db.svc.RemoveMember(ctx, idParty, idMember)
+		testhelpers.Assert(t, errors.Is(err, want), "removing member %d from party %d: expected %v, got %v", idMember, idParty, want, err)
+		testhelpers.Equals(t, store.RemovedMember{}, removed)
+	}
+
+	tests := map[string]func(t *testing.T){
+		"party with a link": func(t *testing.T) {
+			idMember := db.insertProfile(ctx, t)
+			idParty := db.createParty(ctx, t, idMember)
+			token := createLink(t, idParty)
+
+			removed, err := db.svc.RemoveMember(ctx, idParty, idMember)
+
+			testhelpers.Ok(t, err, "failed to remove member %d from party %d", idMember, idParty)
+			testhelpers.Equals(t, store.RemovedMember{FirstName: "Sam", LastName: "Test", PartyName: "Movie Club", InviteLinkDisabled: true}, removed)
+			testhelpers.Assert(t, !db.isMember(ctx, t, idMember, idParty), "expected member %d to be removed from party %d", idMember, idParty)
+			requireLink(t, idParty, "")
+			_, err = db.svc.GetPartyByInviteToken(ctx, token)
+			testhelpers.Assert(t, errors.Is(err, partymgmt.ErrInviteLinkNotFound), "party %d: expected ErrInviteLinkNotFound, got %v", idParty, err)
+		},
+		"party without a link": func(t *testing.T) {
+			idMember := db.insertProfile(ctx, t)
+			idParty := db.createParty(ctx, t, idMember)
+
+			removed, err := db.svc.RemoveMember(ctx, idParty, idMember)
+
+			testhelpers.Ok(t, err, "failed to remove member %d from party %d", idMember, idParty)
+			testhelpers.Equals(t, store.RemovedMember{FirstName: "Sam", LastName: "Test", PartyName: "Movie Club"}, removed)
+		},
+		"already removed": func(t *testing.T) {
+			idMember := db.insertProfile(ctx, t)
+			idParty := db.createParty(ctx, t, idMember)
+			createLink(t, idParty)
+			_, err := db.svc.RemoveMember(ctx, idParty, idMember)
+			testhelpers.Ok(t, err, "failed to remove member %d from party %d", idMember, idParty)
+
+			requireError(t, idParty, idMember, partymgmt.ErrNotAMember)
+			requireLink(t, idParty, "")
+
+			newToken := createLink(t, idParty)
+			requireError(t, idParty, idMember, partymgmt.ErrNotAMember)
+			requireLink(t, idParty, newToken)
+		},
+		"never a member": func(t *testing.T) {
+			idParty := db.createParty(ctx, t)
+			token := createLink(t, idParty)
+
+			requireError(t, idParty, db.insertProfile(ctx, t), partymgmt.ErrNotAMember)
+			requireLink(t, idParty, token)
+		},
+		"missing party": func(t *testing.T) {
+			requireError(t, missing, db.insertProfile(ctx, t), partymgmt.ErrNotAMember)
+		},
+		"owner": func(t *testing.T) {
+			idParty, idMovie := db.createParty(ctx, t), db.insertMovie(ctx, t)
+			idOwner, _, err := db.repo.GetPartyOwnerAndName(ctx, idParty)
+			testhelpers.Ok(t, err, "failed to get owner of party %d", idParty)
+			testhelpers.Ok(t, db.svc.AddMovieToParties(ctx, idOwner, idMovie, []int{idParty}), "failed to add movie")
+			token := createLink(t, idParty)
+
+			requireError(t, idParty, idOwner, partymgmt.ErrOwnerCannotLeave)
+
+			testhelpers.Assert(t, db.isMember(ctx, t, idOwner, idParty), "expected owner %d to stay in party %d", idOwner, idParty)
+			testhelpers.Equals(t, map[int]partyMovie{idMovie: {idOwner, store.WatchStatusUnwatched}}, db.getMovies(ctx, t, idParty))
+			requireLink(t, idParty, token)
+		},
+		"canceled context": func(t *testing.T) {
+			idMember := db.insertProfile(ctx, t)
+			idParty := db.createParty(ctx, t, idMember)
+			canceled, cancel := context.WithCancel(ctx)
+			cancel()
+
+			_, err := db.svc.RemoveMember(canceled, idParty, idMember)
+
+			testhelpers.Assert(t, errors.Is(err, context.Canceled), "expected context.Canceled, got %v", err)
+			testhelpers.Assert(t, !errors.Is(err, partymgmt.ErrNotAMember) && !errors.Is(err, partymgmt.ErrOwnerCannotLeave), "expected neither domain error, got %v", err)
+			want := fmt.Sprintf("failed to remove member %d from party %d: ", idMember, idParty)
+			testhelpers.Assert(t, strings.HasPrefix(err.Error(), want), "expected an error that starts with %q, got %q", want, err)
+			for _, name := range []string{"Sam", "Test", "Movie Club"} {
+				testhelpers.Assert(t, !strings.Contains(err.Error(), name), "expected an error without %q, got %q", name, err)
+			}
+			testhelpers.Assert(t, db.isMember(ctx, t, idMember, idParty), "expected member %d to stay in party %d", idMember, idParty)
+		},
+	}
+	for name, test := range tests {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			test(t)
+		})
+	}
+}
+
 // Each test stops another transaction halfway, so that a wrong order of the locks fails every time.
 func TestRemoveMember_LockOrder(t *testing.T) {
 	t.Parallel()

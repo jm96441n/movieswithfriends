@@ -23,6 +23,11 @@ var (
 	// ErrPartyNotFound also covers parties the watcher is not a member of, so that callers cannot tell them apart.
 	ErrPartyNotFound = errors.New("party not found")
 	ErrNotPartyOwner = errors.New("not the owner of the party")
+	// ErrNotAMember is returned when removing somebody who is not in the party. Nothing was changed, so the party still has
+	// its invite link if it had one, see GetInviteToken.
+	ErrNotAMember = errors.New("not a member of the party")
+	// ErrOwnerCannotLeave is returned when removing the owner of the party. Nothing was changed.
+	ErrOwnerCannotLeave = errors.New("the owner cannot leave the party")
 
 	ErrPartyNameRequired = errors.New("party name is required")
 	ErrPartyNameTooLong  = fmt.Errorf("party name must be %d characters or fewer", MaxPartyNameLength)
@@ -202,6 +207,30 @@ func (s PartyService) RenameParty(ctx context.Context, idParty int, name string)
 	}
 	if err != nil {
 		return fmt.Errorf("failed to rename party %d: %w", idParty, err)
+	}
+	return nil
+}
+
+// RemoveMember does not check who is asking, see RequireOwner. It removes the member with their invitations to the party
+// and the movies they added that are not watched, and turns off the party's invite link, because the person could rejoin
+// with it. It returns ErrNotAMember when the person is not in the party, and ErrOwnerCannotLeave for the owner.
+func (s PartyService) RemoveMember(ctx context.Context, idParty, idMember int) (store.RemovedMember, error) {
+	ctx, span, _ := metrics.SpanFromContext(ctx, "PartyService.RemoveMember")
+	defer span.End()
+
+	removed, err := s.db.RemoveMember(ctx, idParty, idMember, true)
+	return removed, removeMemberError(idParty, idMember, err)
+}
+
+func removeMemberError(idParty, idMember int, err error) error {
+	if errors.Is(err, store.ErrNoRecord) {
+		return ErrNotAMember
+	}
+	if errors.Is(err, store.ErrMemberIsOwner) {
+		return ErrOwnerCannotLeave
+	}
+	if err != nil {
+		return fmt.Errorf("failed to remove member %d from party %d: %w", idMember, idParty, err)
 	}
 	return nil
 }

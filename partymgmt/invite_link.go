@@ -10,7 +10,8 @@ import (
 	"github.com/jm96441n/movieswithfriends/partymgmt/store"
 )
 
-// ErrInviteLinkNotFound covers links that never existed and links that were reset, so that callers cannot tell them apart.
+// ErrInviteLinkNotFound covers links that never existed, links that were reset and links that were turned off when a
+// member was removed, so that callers cannot tell them apart.
 var ErrInviteLinkNotFound = errors.New("invite link not found")
 
 // Anyone with the token of an invite link can join the party, so tokens must not be logged or added to spans. The methods
