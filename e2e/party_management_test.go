@@ -38,6 +38,7 @@ func TestCreateParty(t *testing.T) {
 		"testAcceptInvitation":                    testAcceptInvitation(ctx, connPool, page, port),
 		"testInviteThenSignUp":                    testInviteThenSignUp(ctx, connPool, page, port),
 		"testInviteLink":                          testInviteLink(ctx, connPool, page, port),
+		"testRevokeInvitation":                    testRevokeInvitation(ctx, connPool, page, port),
 		"testRemoveMember":                        testRemoveMember(ctx, connPool, page, port),
 		"testLeaveParty":                          testLeaveParty(ctx, connPool, page, port),
 		"testFocusAfterInvite":                    testFocusAfterInvite(ctx, connPool, page, port),
@@ -428,6 +429,100 @@ func testInviteLink(ctx context.Context, testConn *pgxpool.Pool, page playwright
 
 // testRemoveMember uses two browsers, one of the owner and one of the member who is removed. Its output has no names,
 // emails or invite links, see redactError.
+func testRevokeInvitation(ctx context.Context, testConn *pgxpool.Pool, page playwright.Page, appPort string) func(*testing.T) {
+	return func(t *testing.T) {
+		helpers.Setup(ctx, t, testConn, page)
+		owner := helpers.SeedAccountWithProfile(ctx, t, testConn, helpers.TestAccountInfo{Email: "santa@santa.com", Password: "anotherpassword", FirstName: "Santa", LastName: "Claus"})
+		invited := helpers.SeedAccountWithProfile(ctx, t, testConn, helpers.TestAccountInfo{Email: "buddy@santa.com", Password: "anotherpassword", FirstName: "Buddy", LastName: "TheElf"})
+		partyName, partyID := helpers.SeedPartyWithUsersAndMovies(ctx, t, testConn, helpers.PartyConfig{CurrentAccount: owner, CurrentUserOwns: true})
+		longEmail := strings.Repeat("jovie", 16) + "@santa.com"
+		_, err := testConn.Exec(ctx, `INSERT INTO invitations (id_party, email, id_profile, created_at) VALUES ($1, $2, $3, now() - interval '1 day'), ($1, $4, NULL, now())`,
+			partyID, invited.Email, invited.ProfileID, longEmail)
+		helpers.Ok(t, err, "could not insert the invitations")
+
+		helpers.LoginAs(t, page, owner)
+		invitedPage := helpers.NewIsolatedPage(t, page)
+		helpers.LoginAs(t, invitedPage, invited)
+		asserter := playwright.NewPlaywrightAssertions()
+		partiesURL := fmt.Sprintf("http://localhost:%s/parties", appPort)
+		card := invitedPage.Locator(".party-card").Filter(playwright.LocatorFilterOptions{HasText: partyName})
+		accept := card.GetByRole("button", playwright.LocatorGetByRoleOptions{Name: "Accept"})
+		_, err = invitedPage.Goto(partiesURL)
+		helpers.Ok(t, err, "could not goto parties page")
+		helpers.Ok(t, asserter.Locator(accept).ToBeVisible(), "expected the invitation")
+
+		size := *page.ViewportSize() // A copy, because resizing changes the original
+		t.Cleanup(func() { _ = page.SetViewportSize(size.Width, size.Height) })
+		_, err = page.Goto(fmt.Sprintf("%s/%d#inviteModal", partiesURL, partyID))
+		helpers.Ok(t, err, "could not goto party page")
+		dialog := page.Locator("#inviteModal")
+		pending := dialog.Locator("#pending-invites")
+		status := dialog.Locator("#inviteStatus")
+		heading := pending.GetByRole("heading", playwright.LocatorGetByRoleOptions{Name: "Pending Invites"})
+		revoke := func(email string) playwright.Locator {
+			return dialog.GetByRole("button", playwright.LocatorGetByRoleOptions{Name: "Revoke invitation for " + email, Exact: playwright.Bool(true)})
+		}
+		helpers.Ok(t, asserter.Locator(dialog).ToBeFocused(), "expected the focus on the dialog")
+		for _, width := range []int{320, 390} {
+			helpers.Ok(t, page.SetViewportSize(width, 844), "could not resize page")
+			expectContentInside(t, page, "#inviteModal .modal-content", 1)
+			helpers.Ok(t, asserter.Locator(revoke(longEmail)).ToBeInViewport(playwright.LocatorAssertionsToBeInViewportOptions{Ratio: playwright.Float(1)}), "expected the whole button at %dpx", width)
+		}
+
+		// The browser would not submit the form with this text.
+		email := dialog.GetByLabel("Email Address")
+		helpers.Ok(t, email.Fill("not an email"), "could not enter the text")
+
+		// Set from the playwright goroutine
+		var requests atomic.Int32
+		page.OnRequest(func(r playwright.Request) {
+			if strings.HasSuffix(r.URL(), "/revoke") {
+				requests.Add(1)
+			}
+		})
+		page.Once("dialog", func(confirm playwright.Dialog) { _ = confirm.Dismiss() })
+		helpers.Ok(t, revoke(invited.Email).Click(), "could not click the button")
+		// A request would be sent right after the click, so give it a moment.
+		page.WaitForTimeout(300)
+		helpers.Equals(t, int32(0), requests.Load())
+		helpers.Ok(t, asserter.Locator(revoke(invited.Email)).ToBeVisible(), "expected the invitation to stay")
+
+		revokeByKeyboard := func(email string) {
+			t.Helper()
+			page.Once("dialog", func(confirm playwright.Dialog) { _ = confirm.Accept() })
+			helpers.Ok(t, revoke(email).Press("Enter"), "could not revoke the invitation")
+			helpers.Ok(t, asserter.Locator(revoke(email)).ToHaveCount(0), "expected the invitation to be gone")
+			helpers.ExpectHtmxSettled(t, page)
+			helpers.Ok(t, asserter.Locator(heading).ToBeFocused(), "expected the focus on the heading")
+		}
+		revokeByKeyboard(invited.Email)
+		helpers.Ok(t, asserter.Locator(status).ToHaveText("Revoked the invitation for "+invited.Email), "expected the status")
+		helpers.Ok(t, asserter.Locator(revoke(longEmail)).ToBeVisible(), "expected the other invitation to stay")
+		helpers.Ok(t, asserter.Locator(email).ToHaveValue("not an email"), "expected the text to stay")
+
+		helpers.Ok(t, accept.Click(), "could not click the old button")
+		helpers.Ok(t, asserter.Locator(invitedPage.GetByText("This invitation is no longer available.")).ToBeVisible(), "expected the invitation not to work")
+		helpers.Ok(t, asserter.Locator(card).ToHaveCount(0), "expected the invitation to be gone")
+
+		// As if it was declined or revoked in another tab.
+		_, err = testConn.Exec(ctx, `DELETE FROM invitations WHERE id_party = $1`, partyID)
+		helpers.Ok(t, err, "could not delete the invitation")
+		revokeByKeyboard(longEmail)
+		helpers.Ok(t, asserter.Locator(status.Locator(".alert")).ToBeInViewport(), "expected the status on screen")
+		helpers.Ok(t, asserter.Locator(status).ToHaveText("This invitation was already gone. It may have been accepted, declined or revoked."), "expected the status")
+		helpers.Ok(t, asserter.Locator(pending.GetByText("No pending invites.")).ToBeVisible(), "expected an empty list")
+		helpers.Equals(t, int32(2), requests.Load())
+
+		helpers.Ok(t, email.Fill(invited.Email), "could not enter the email")
+		helpers.Ok(t, email.Press("Enter"), "could not send the invite")
+		helpers.Ok(t, asserter.Locator(revoke(invited.Email)).ToBeVisible(), "expected the pending invite")
+		_, err = invitedPage.Goto(partiesURL)
+		helpers.Ok(t, err, "could not goto parties page")
+		helpers.Ok(t, accept.Click(), "could not accept the new invitation")
+		helpers.Ok(t, asserter.Locator(card.GetByRole("link", playwright.LocatorGetByRoleOptions{Name: "View Party"})).ToBeVisible(), "expected to be in the party")
+	}
+}
+
 func testRemoveMember(ctx context.Context, testConn *pgxpool.Pool, page playwright.Page, appPort string) func(*testing.T) {
 	return func(t *testing.T) {
 		helpers.Setup(ctx, t, testConn, page)
