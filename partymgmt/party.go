@@ -23,10 +23,10 @@ var (
 	// ErrPartyNotFound also covers parties the watcher is not a member of, so that callers cannot tell them apart.
 	ErrPartyNotFound = errors.New("party not found")
 	ErrNotPartyOwner = errors.New("not the owner of the party")
-	// ErrNotAMember is returned when removing somebody who is not in the party. Nothing was changed, so the party still has
+	// ErrNotAMember is returned when somebody who is not in the party is removed or leaves. Nothing was changed, so the party still has
 	// its invite link if it had one, see GetInviteToken.
 	ErrNotAMember = errors.New("not a member of the party")
-	// ErrOwnerCannotLeave is returned when removing the owner of the party. Nothing was changed.
+	// ErrOwnerCannotLeave is returned when the owner of the party is removed or leaves. Nothing was changed.
 	ErrOwnerCannotLeave = errors.New("the owner cannot leave the party")
 
 	ErrPartyNameRequired = errors.New("party name is required")
@@ -220,6 +220,16 @@ func (s PartyService) RemoveMember(ctx context.Context, idParty, idMember int) (
 
 	removed, err := s.db.RemoveMember(ctx, idParty, idMember, true)
 	return removed, removeMemberError(idParty, idMember, err)
+}
+
+// LeaveParty removes the watcher like RemoveMember, with the same errors, but keeps the party's invite link: nobody was
+// thrown out, so the others and the person who left may go on using it.
+func (s PartyService) LeaveParty(ctx context.Context, idWatcher, idParty int) (store.RemovedMember, error) {
+	ctx, span, _ := metrics.SpanFromContext(ctx, "PartyService.LeaveParty")
+	defer span.End()
+
+	removed, err := s.db.RemoveMember(ctx, idParty, idWatcher, false)
+	return removed, removeMemberError(idParty, idWatcher, err)
 }
 
 func removeMemberError(idParty, idMember int, err error) error {

@@ -62,6 +62,34 @@ func (h *Handlers) removeMember(w http.ResponseWriter, r *http.Request, party pa
 	web.Redirect(w, r, settingsPath)
 }
 
+// leaveParty handles a member leaving the party.
+func (h *Handlers) leaveParty(w http.ResponseWriter, r *http.Request, party partyRequest) {
+	ctx := r.Context()
+	idParty := party.idParty()
+	logger := h.logger.With("handler", "leaveParty", "party_id", idParty, "watcher_id", party.idWatcher)
+
+	left, err := h.partyService.LeaveParty(ctx, party.idWatcher, idParty)
+	switch {
+	case errors.Is(err, partymgmt.ErrOwnerCannotLeave):
+		logger.WarnContext(ctx, "rejected the owner leaving their party")
+		h.renderer.ClientError(w, r, http.StatusForbidden, "the owner cannot leave the party")
+		return
+	case errors.Is(err, partymgmt.ErrNotAMember):
+		// They left in another tab or were removed since the access check. A notification tells them about a removal.
+		logger.WarnContext(ctx, "rejected leaving a party by somebody who is not in it")
+		web.Redirect(w, r, "/parties")
+		return
+	case err != nil:
+		h.renderer.ServerError(w, r, err)
+		return
+	}
+	logger.InfoContext(ctx, "member left party")
+
+	h.flashMessager.SetInfoFlashMessage(w, r, fmt.Sprintf("You left %s.", left.PartyName))
+	h.notifyPartyOwner(ctx, r, logger, idParty, "left")
+	web.Redirect(w, r, "/parties")
+}
+
 // hasInviteLink reports whether the party has an invite link. It logs a failure and then returns false.
 func (h *Handlers) hasInviteLink(ctx context.Context, logger *slog.Logger, idParty int) bool {
 	token, err := h.partyService.GetInviteToken(ctx, idParty)

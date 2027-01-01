@@ -123,6 +123,10 @@ var partyRoutes = map[string]partyRouteTest{
 		},
 		wantOwner: http.StatusSeeOther, wantMember: http.StatusForbidden,
 	},
+	"POST /parties/{id}/leave": {
+		request:   noForm("/parties/%d/leave"),
+		wantOwner: http.StatusForbidden, wantMember: http.StatusSeeOther,
+	},
 }
 
 func TestRegisterRoutes_PartyRoutesAreClassified(t *testing.T) {
@@ -497,10 +501,18 @@ func newPartyAppWithTMDB(t *testing.T, conn *pgxpool.Pool, tmdb http.HandlerFunc
 }
 
 func (a partyApp) send(idWatcher int, method, target string, form url.Values, htmx bool) *httptest.ResponseRecorder {
+	return a.sendNamed(idWatcher, "", method, target, form, htmx)
+}
+
+// sendNamed is like send, but the request also has the full name of the watcher, unless it is empty.
+func (a partyApp) sendNamed(idWatcher int, fullName, method, target string, form url.Values, htmx bool) *httptest.ResponseRecorder {
 	req := httptest.NewRequest(method, target, strings.NewReader(form.Encode()))
 	req.Header.Set("Content-Type", "application/x-www-form-urlencoded")
 	if htmx {
 		req.Header.Set("HX-Request", "true")
+	}
+	if fullName != "" {
+		req = req.WithContext(context.WithValue(req.Context(), web.FullNameContextKey, fullName))
 	}
 	rec := httptest.NewRecorder()
 	a.handlerFor(idWatcher).ServeHTTP(rec, req)

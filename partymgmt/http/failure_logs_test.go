@@ -63,6 +63,7 @@ func TestHandlers_LogServerErrorsOnce(t *testing.T) {
 		"invalid rename, members":   {http.MethodPost, "/parties/{party}/edit", "from party_members pm", "failed to get members of party {party}: "},
 		"rename party":              {http.MethodPost, "/parties/{party}/edit", "UPDATE parties", "failed to rename party {party}: "},
 		"remove member":             {http.MethodPost, "/parties/{party}/members/{member}/remove", "FOR NO KEY UPDATE", "failed to remove member {member} from party {party}: failed to lock party: "},
+		"leave party":               {http.MethodPost, "/parties/{party}/leave", "FOR NO KEY UPDATE", "failed to remove member {owner} from party {party}: failed to lock party: "},
 		"parties":                   {http.MethodGet, "/parties/", lists, "failed to get parties and invites of watcher {owner}: "},
 		"pick movie":                {http.MethodPost, "/parties/{party}/movies", "FOR NO KEY UPDATE", "failed to select movie for party {party}: "},
 		"movie":                     {http.MethodGet, "/movies/{movie}", "id_movie", "failed to retrieve movie {movie} from db: "},
