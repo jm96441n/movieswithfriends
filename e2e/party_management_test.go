@@ -2,9 +2,11 @@ package e2e_test
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"regexp"
 	"strings"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -36,6 +38,7 @@ func TestCreateParty(t *testing.T) {
 		"testAcceptInvitation":                    testAcceptInvitation(ctx, connPool, page, port),
 		"testInviteThenSignUp":                    testInviteThenSignUp(ctx, connPool, page, port),
 		"testInviteLink":                          testInviteLink(ctx, connPool, page, port),
+		"testRemoveMember":                        testRemoveMember(ctx, connPool, page, port),
 		"testFocusAfterInvite":                    testFocusAfterInvite(ctx, connPool, page, port),
 		"testFocusAfterClosingAlert":              testFocusAfterClosingAlert(ctx, connPool, page, port),
 		"testOverlappingAnswers":                  testOverlappingAnswers(ctx, connPool, page, port),
@@ -422,6 +425,187 @@ func testInviteLink(ctx context.Context, testConn *pgxpool.Pool, page playwright
 	}
 }
 
+// testRemoveMember uses two browsers, one of the owner and one of the member who is removed. Its output has no names,
+// emails or invite links: redact takes them out of playwright's errors, which quote locators and the text of the page.
+func testRemoveMember(ctx context.Context, testConn *pgxpool.Pool, page playwright.Page, appPort string) func(*testing.T) {
+	return func(t *testing.T) {
+		helpers.Setup(ctx, t, testConn, page)
+		owner := helpers.SeedAccountWithProfile(ctx, t, testConn, helpers.TestAccountInfo{Email: "santa@santa.com", Password: "anotherpassword", FirstName: "Santa", LastName: "Claus"})
+		member := helpers.SeedAccountWithProfile(ctx, t, testConn, helpers.TestAccountInfo{Email: "buddy@santa.com", Password: "anotherpassword", FirstName: "Buddy", LastName: "TheElf"})
+		gone := helpers.SeedAccountWithProfile(ctx, t, testConn, helpers.TestAccountInfo{Email: "jovie@santa.com", Password: "anotherpassword", FirstName: "Jovie", LastName: "Singer"})
+		partyName, partyID := helpers.SeedPartyWithUsersAndMovies(ctx, t, testConn, helpers.PartyConfig{CurrentAccount: owner, CurrentUserOwns: true})
+
+		var secrets []string
+		for _, account := range []helpers.TestAccountInfo{owner, member, gone} {
+			secrets = append(secrets, account.Email, "<email>", account.FirstName, "<first name>", account.LastName, "<last name>")
+		}
+		redact := func(err error) error {
+			if err == nil {
+				return nil
+			}
+			return errors.New(strings.NewReplacer(secrets...).Replace(err.Error()))
+		}
+
+		exec := func(query string, args ...any) {
+			t.Helper()
+			_, err := testConn.Exec(ctx, query, args...)
+			helpers.Ok(t, err, "failed to update the database")
+		}
+		exec(`INSERT INTO party_members (id_party, id_member) VALUES ($1, $2), ($1, $3)`, partyID, member.ProfileID, gone.ProfileID)
+		const memberWatched, memberUnwatched, ownerUnwatched = "Arthur Christmas", "Home Alone", "Die Hard"
+		addMovie := func(title string, idAddedBy int) int {
+			idMovie := helpers.SeedMovie(ctx, t, testConn, title, 90)
+			exec(`INSERT INTO party_movies (id_party, id_movie, id_added_by) VALUES ($1, $2, $3)`, partyID, idMovie, idAddedBy)
+			return idMovie
+		}
+		idWatched := addMovie(memberWatched, member.ProfileID)
+		exec(`UPDATE party_movies SET watch_status = 'watched', watch_date = now() WHERE id_party = $1 AND id_movie = $2`, partyID, idWatched)
+		addMovie(memberUnwatched, member.ProfileID)
+		addMovie(ownerUnwatched, owner.ProfileID)
+
+		helpers.LoginAs(t, page, owner)
+		memberPage := helpers.NewIsolatedPage(t, page)
+		helpers.LoginAs(t, memberPage, member)
+
+		asserter := playwright.NewPlaywrightAssertions()
+		partiesURL := fmt.Sprintf("http://localhost:%s/parties", appPort)
+		partyURL := fmt.Sprintf("%s/%d", partiesURL, partyID)
+		exact := playwright.Bool(true)
+		open := func(who string, p playwright.Page, url string, wantStatus int) {
+			t.Helper()
+			res, err := p.Goto(url)
+			helpers.Ok(t, redact(err), "%s could not open a page of party %d", who, partyID)
+			t.Logf("party %d: %s opened a page, status %d", partyID, who, res.Status())
+			helpers.Equals(t, wantStatus, res.Status())
+		}
+		expectMovies := func(p playwright.Page, unwatched ...string) {
+			t.Helper()
+			helpers.Ok(t, redact(asserter.Locator(p.Locator("#unwatched-movies h6")).ToHaveText(unwatched)), "unexpected unwatched movies in party %d", partyID)
+			history := p.Locator(".card").Filter(playwright.LocatorFilterOptions{Has: p.GetByRole("heading", playwright.PageGetByRoleOptions{Name: "Watch History"})})
+			helpers.Ok(t, redact(asserter.Locator(history.Locator("h6")).ToHaveText([]string{memberWatched})), "unexpected watched movies in party %d", partyID)
+		}
+		expectMembers := func(text string) {
+			t.Helper()
+			helpers.Ok(t, redact(asserter.Locator(page.GetByText(text, playwright.PageGetByTextOptions{Exact: exact})).ToBeVisible()), "expected %s in party %d", text, partyID)
+		}
+		removeButton := func(account helpers.TestAccountInfo) playwright.Locator {
+			return page.GetByRole("button", playwright.PageGetByRoleOptions{Name: fmt.Sprintf("Remove %s %s", account.FirstName, account.LastName), Exact: exact})
+		}
+
+		dialog := page.GetByRole("dialog")
+		dialogButton := func(name string) playwright.Locator {
+			return dialog.GetByRole("button", playwright.LocatorGetByRoleOptions{Name: name})
+		}
+		address := dialog.GetByLabel("Invite Link", playwright.LocatorGetByLabelOptions{Exact: exact})
+		openInviteDialog := func() {
+			t.Helper()
+			helpers.Ok(t, redact(page.GetByRole("link", playwright.PageGetByRoleOptions{Name: "Back to Party"}).Click()), "could not go back to party %d", partyID)
+			helpers.Ok(t, redact(page.GetByRole("button", playwright.PageGetByRoleOptions{Name: "Invite", Exact: exact}).Click()), "could not open the invite dialog of party %d", partyID)
+			helpers.Ok(t, redact(asserter.Locator(dialog).ToBeVisible()), "expected the invite dialog of party %d", partyID)
+		}
+
+		open("the owner", page, partyURL+"#inviteModal", 200)
+		helpers.Ok(t, redact(dialogButton("Create Invite Link").Click()), "could not create the link")
+		linkRegex := regexp.MustCompile(fmt.Sprintf(`^http://localhost:%s/join\?token=\w{26}$`, appPort))
+		helpers.Ok(t, redact(asserter.Locator(address).ToHaveValue(linkRegex)), "expected the whole link")
+		link, err := address.InputValue()
+		helpers.Ok(t, redact(err), "could not read the link")
+		_, token, _ := strings.Cut(link, "token=")
+		secrets = append(secrets, token, "<token>")
+		t.Logf("party %d: created the invite link", partyID)
+
+		open("the member", memberPage, partyURL, 200)
+		open("the owner", page, partyURL, 200)
+		expectMembers("3 members")
+		expectMovies(page, ownerUnwatched, memberUnwatched)
+
+		open("the owner", page, partyURL+"/edit", 200)
+		exec(`DELETE FROM party_members WHERE id_party = $1 AND id_member = $2`, partyID, gone.ProfileID)
+		page.Once("dialog", func(confirm playwright.Dialog) { _ = confirm.Accept() })
+		helpers.Ok(t, redact(removeButton(gone).Click()), "could not remove profile %d, which is already gone", gone.ProfileID)
+		helpers.Ok(t, redact(asserter.Locator(page.Locator(".alert-danger")).ToHaveText("This person is no longer in the party. The invite link still works, so they could join again with it. To make it stop working, choose Invite on the party page and then Reset Link.")),
+			"expected the message that profile %d is already gone", gone.ProfileID)
+		helpers.Ok(t, redact(asserter.Page(page).ToHaveURL(partyURL+"/edit")), "expected the settings page")
+		helpers.Ok(t, redact(asserter.Locator(removeButton(member)).ToBeVisible()), "expected profile %d to stay", member.ProfileID)
+		helpers.Ok(t, redact(asserter.Locator(removeButton(gone)).ToHaveCount(0)), "expected the row of profile %d to be gone", gone.ProfileID)
+		t.Logf("party %d: profile %d was already gone", partyID, gone.ProfileID)
+
+		openInviteDialog()
+		helpers.Ok(t, redact(asserter.Locator(address).ToHaveValue(linkRegex)), "expected the link to stay on")
+		current, err := address.InputValue()
+		helpers.Ok(t, redact(err), "could not read the link")
+		helpers.Assert(t, current == link, "expected party %d to keep the same link", partyID)
+		helpers.Ok(t, redact(asserter.Locator(dialogButton("Reset Link")).ToBeVisible()), "expected the button that the message names")
+		t.Logf("party %d: the invite link is still the same", partyID)
+
+		open("the owner", page, partyURL+"/edit", 200)
+		// Set from the playwright goroutine
+		var removals, dismissed atomic.Int32
+		page.OnRequest(func(r playwright.Request) {
+			if strings.HasSuffix(r.URL(), "/remove") {
+				removals.Add(1)
+			}
+		})
+		page.Once("dialog", func(confirm playwright.Dialog) {
+			dismissed.Add(1)
+			_ = confirm.Dismiss()
+		})
+		helpers.Ok(t, redact(removeButton(member).Click()), "could not click the button of profile %d", member.ProfileID)
+		// A request would be sent right after the click, so give it a moment.
+		page.WaitForTimeout(300)
+		helpers.Equals(t, int32(1), dismissed.Load())
+		helpers.Equals(t, int32(0), removals.Load())
+		helpers.Ok(t, redact(asserter.Locator(removeButton(member)).ToBeVisible()), "expected the row of profile %d to stay", member.ProfileID)
+		var memberships int
+		err = testConn.QueryRow(ctx, `SELECT count(*) FROM party_members WHERE id_party = $1 AND id_member = $2`, partyID, member.ProfileID).Scan(&memberships)
+		helpers.Ok(t, err, "failed to count memberships")
+		helpers.Equals(t, 1, memberships)
+		t.Logf("party %d: dismissing the confirmation kept profile %d", partyID, member.ProfileID)
+
+		page.Once("dialog", func(confirm playwright.Dialog) { _ = confirm.Accept() })
+		helpers.Ok(t, redact(removeButton(member).Click()), "could not remove profile %d", member.ProfileID)
+		helpers.Ok(t, redact(asserter.Locator(page.Locator(".alert-primary")).ToHaveText(fmt.Sprintf("%s %s was removed from the party. The old invite link no longer works.", member.FirstName, member.LastName))),
+			"expected the message that profile %d was removed", member.ProfileID)
+		helpers.Ok(t, redact(asserter.Page(page).ToHaveURL(partyURL+"/edit")), "expected the settings page")
+		helpers.Ok(t, redact(asserter.Locator(page.GetByText("Nobody else has joined yet.")).ToBeVisible()), "expected only the owner in party %d", partyID)
+		helpers.Ok(t, redact(asserter.Locator(removeButton(member)).ToHaveCount(0)), "expected the row of profile %d to be gone", member.ProfileID)
+		helpers.Equals(t, int32(1), removals.Load())
+		t.Logf("party %d: removed profile %d", partyID, member.ProfileID)
+
+		openInviteDialog()
+		helpers.Ok(t, redact(asserter.Locator(dialogButton("Create Invite Link")).ToBeVisible()), "expected the link to be off")
+		helpers.Ok(t, redact(asserter.Locator(address).ToHaveCount(0)), "expected the old link to be gone")
+		expectMembers("1 member")
+		expectMovies(page, ownerUnwatched)
+		t.Logf("party %d: the party page no longer has profile %d, their unwatched movie or the link", partyID, member.ProfileID)
+
+		open("the removed member", memberPage, partyURL, 404)
+		helpers.Ok(t, redact(asserter.Locator(memberPage.GetByText("This scene didn't make the final cut")).ToBeVisible()), "expected the 404 page")
+		open("the removed member", memberPage, partiesURL, 200)
+		helpers.Ok(t, redact(asserter.Locator(memberPage.GetByText("You're not in any parties yet.")).ToBeVisible()), "expected profile %d to have no party", member.ProfileID)
+		card := memberPage.Locator(".party-card").Filter(playwright.LocatorFilterOptions{HasText: partyName})
+		helpers.Ok(t, redact(asserter.Locator(card).ToHaveCount(0)), "expected no card for party %d", partyID)
+		helpers.Ok(t, redact(memberPage.GetByRole("button", playwright.PageGetByRoleOptions{Name: "Notifications"}).Click()), "could not open the notifications")
+		notification := memberPage.Locator("#notifications-list").GetByText("You were removed from "+partyName, playwright.LocatorGetByTextOptions{Exact: exact})
+		helpers.Ok(t, redact(asserter.Locator(notification).ToBeVisible()), "expected profile %d to be notified", member.ProfileID)
+		t.Logf("party %d: profile %d has no card for it, and was notified", partyID, member.ProfileID)
+		open("the removed member", memberPage, link, 404)
+		helpers.Ok(t, redact(asserter.Locator(memberPage.GetByRole("heading", playwright.PageGetByRoleOptions{Name: "This invite link doesn't work"})).ToBeVisible()), "expected the old link not to work")
+
+		helpers.Ok(t, redact(dialog.GetByLabel("Email Address").Fill(member.Email)), "could not enter the email")
+		helpers.Ok(t, redact(dialogButton("Send Invite").Click()), "could not send the invite")
+		helpers.Ok(t, redact(asserter.Locator(dialog.Locator("#invite-modal-body").GetByText(member.Email)).ToBeVisible()), "expected the pending invite")
+		t.Logf("party %d: invited profile %d again", partyID, member.ProfileID)
+
+		open("the invited person", memberPage, partiesURL, 200)
+		helpers.Ok(t, redact(card.GetByRole("button", playwright.LocatorGetByRoleOptions{Name: "Accept"}).Click()), "could not accept the invitation")
+		helpers.Ok(t, redact(asserter.Locator(card.GetByRole("link", playwright.LocatorGetByRoleOptions{Name: "View Party"})).ToBeVisible()), "expected profile %d to be in party %d", member.ProfileID, partyID)
+		open("the member", memberPage, partyURL, 200)
+		expectMovies(memberPage, ownerUnwatched)
+		t.Logf("party %d: profile %d is back, without their unwatched movie", partyID, member.ProfileID)
+	}
+}
+
 // testFocusAfterInvite checks that the keyboard focus is in the email field after each answer, which replaces the form, and
 // that screen readers are told about a sent invite.
 func testFocusAfterInvite(ctx context.Context, testConn *pgxpool.Pool, page playwright.Page, appPort string) func(*testing.T) {
@@ -646,13 +830,14 @@ func testDeclineInvitation(ctx context.Context, testConn *pgxpool.Pool, page pla
 		asserter := playwright.NewPlaywrightAssertions()
 		pages := []playwright.Page{page, stalePage}
 		for _, p := range pages {
-			p.OnDialog(func(dialog playwright.Dialog) { _ = dialog.Accept() })
 			_, err = p.Goto(fmt.Sprintf("http://localhost:%s/parties", appPort))
 			helpers.Ok(t, err, "could not goto parties page")
 			helpers.Ok(t, asserter.Locator(p.GetByText(partyName)).ToBeVisible(), "expected to see the invitation")
 		}
 
 		for _, p := range pages {
+			// Once, because the other tests use the same page, and some dismiss a dialog.
+			p.Once("dialog", func(dialog playwright.Dialog) { _ = dialog.Accept() })
 			helpers.Ok(t, p.GetByRole("button", playwright.PageGetByRoleOptions{Name: "Decline"}).Click(), "could not click Decline")
 			helpers.Ok(t, asserter.Locator(p.GetByText("You're not in any parties yet")).ToBeVisible(), "expected an empty party list")
 			helpers.Ok(t, asserter.Locator(p.GetByText(partyName)).ToHaveCount(0), "expected the invitation to be gone")
