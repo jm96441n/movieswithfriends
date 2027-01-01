@@ -4,9 +4,11 @@ import (
 	"context"
 	"fmt"
 	"net/http"
+	"net/http/httptest"
 	"net/url"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/jm96441n/movieswithfriends/testhelpers"
 )
@@ -125,4 +127,41 @@ func TestAddMovieToParties(t *testing.T) {
 			testhelpers.Assert(t, strings.Count(app.errorLog.String(), "\n") == tc.wantErrors, "expected %d logged errors, got: %s", tc.wantErrors, app.errorLog)
 		})
 	}
+}
+
+func TestAddMovieToParties_RemovedAfterAccessCheck(t *testing.T) {
+	t.Parallel()
+
+	ctx, cancel := context.WithTimeout(t.Context(), 2*time.Minute)
+	defer cancel()
+	connPool := testhelpers.SetupConnPool(ctx, t, "partymgmt_http_add_movie_after_removal_schema")
+	app := newPartyApp(t, connPool)
+	f := seedPartyFixture(ctx, t, connPool)
+	before := countRows(ctx, t, connPool, "party_movies", f.idParty)
+
+	// The access check still sees the membership, and adding the movie waits for the commit.
+	removal, err := connPool.Begin(ctx)
+	testhelpers.Ok(t, err, "failed to begin transaction")
+	defer removal.Rollback(ctx)
+	_, err = removal.Exec(ctx, "delete from party_members where id_party = $1 and id_member = $2", f.idParty, f.idMember)
+	testhelpers.Ok(t, err, "failed to delete membership")
+
+	response := make(chan *httptest.ResponseRecorder, 1)
+	go func() {
+		form := url.Values{"movie_id": {fmt.Sprint(f.idOtherMovie)}, "party_ids[]": {fmt.Sprint(f.idParty)}}
+		response <- app.send(f.idMember, http.MethodPost, "/party_movies", form, true)
+	}()
+	testhelpers.WaitForBlockedBy(ctx, t, connPool, removal.Conn().PgConn().PID())
+	testhelpers.Ok(t, removal.Commit(ctx), "failed to commit")
+	rec := <-response
+
+	testhelpers.Equals(t, http.StatusNotFound, rec.Code)
+	testhelpers.Equals(t, "", rec.Header().Get("HX-Trigger"))
+	testhelpers.Equals(t, before, countRows(ctx, t, connPool, "party_movies", f.idParty))
+	testhelpers.Equals(t, "", app.errorLog.String())
+	logs := app.infoLog.String()
+	testhelpers.Assert(t, strings.Count(logs, "level=WARN") == 1, "expected one warning, got: %s", logs)
+	// Only the handler logs party_ids, so this also shows that the access check let the request through.
+	want := fmt.Sprintf("watcher_id=%d party_ids=[%d]", f.idMember, f.idParty)
+	testhelpers.Assert(t, strings.Contains(logs, want), "expected a warning with %s, got: %s", want, logs)
 }

@@ -35,6 +35,12 @@ func (h *Handlers) addMovieToParties(w http.ResponseWriter, r *http.Request, par
 		}
 
 		err = h.partyService.AddMovieToParties(ctx, parties.idWatcher, movieID, parties.idParties)
+		if errors.Is(err, partymgmt.ErrPartyNotFound) {
+			// The watcher was removed from a party after the access check.
+			logger.WarnContext(ctx, "rejected movie for parties", slog.Int("watcher_id", parties.idWatcher), slog.Any("party_ids", parties.idParties))
+			h.renderNotFound(w, r)
+			return
+		}
 		if errors.Is(err, partymgmt.ErrMovieDoesNotExist) {
 			logger.WarnContext(ctx, "movie does not exist", slog.Int("movie_id", movieID))
 			h.renderer.ClientError(w, r, http.StatusNotFound, "movie not found")

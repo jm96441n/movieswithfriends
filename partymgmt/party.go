@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"log/slog"
 	"net/url"
+	"slices"
 	"strings"
 	"time"
 	"unicode/utf8"
@@ -206,15 +207,30 @@ func (s PartyService) RenameParty(ctx context.Context, idParty int, name string)
 }
 
 // AddMovieToParties adds the movie to all of the parties or, when it fails, to none. Parties that already have the movie
-// are skipped. It does not check who is asking, see RequireMember. It returns ErrMovieDoesNotExist for an unknown movie.
+// are skipped. It returns ErrPartyNotFound unless the watcher is a member of every party, and ErrMovieDoesNotExist for an
+// unknown movie.
 func (s PartyService) AddMovieToParties(ctx context.Context, idWatcher, idMovie int, idParties []int) error {
 	ctx, span, _ := metrics.SpanFromContext(ctx, "PartyService.AddMovieToParties")
 	defer span.End()
 
-	err := s.db.AddMovieToParties(ctx, idParties, idMovie, idWatcher)
-	if errors.Is(err, store.ErrNoRecord) {
-		return ErrMovieDoesNotExist
-	}
+	distinct := slices.Compact(slices.Sorted(slices.Values(idParties)))
+	err := s.db.RunInTransaction(ctx, func(ctx context.Context, db store.PartyRepository) error {
+		// An earlier check is not enough: a member who was removed since then would leave a movie that nobody can clean up.
+		// With the lock, a removal that comes later waits, and then deletes the movie too.
+		locked, err := db.LockMemberships(ctx, idWatcher, distinct)
+		if err != nil {
+			return fmt.Errorf("failed to lock memberships: %w", err)
+		}
+		if locked < len(distinct) {
+			return ErrPartyNotFound
+		}
+
+		err = db.AddMovieToParties(ctx, distinct, idMovie, idWatcher)
+		if errors.Is(err, store.ErrNoRecord) {
+			return ErrMovieDoesNotExist
+		}
+		return err
+	})
 	if err != nil {
 		return fmt.Errorf("failed to add movie to parties: %w", err)
 	}

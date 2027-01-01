@@ -564,6 +564,27 @@ func (p PartyRepository) GetMoviesForParty(ctx context.Context, idParty, offset 
 	return nil
 }
 
+// KEY SHARE conflicts with deleting the membership, but not with other transactions that lock it in the same way. The order
+// only makes it predictable which removal is waited for first.
+const lockMembershipsQuery = `
+  SELECT 1
+  FROM party_members
+  WHERE id_member = $1 AND id_party = ANY($2::int[])
+  ORDER BY id_party
+  FOR KEY SHARE`
+
+// LockMemberships keeps the watcher from being removed from the parties until the transaction ends, and returns how many
+// of the parties they are a member of. If they are being removed from one, it waits and then does not count that party.
+func (p PartyRepository) LockMemberships(ctx context.Context, idWatcher int, idParties []int) (int, error) {
+	ctx, span, _ := metrics.SpanFromContext(ctx, "PartyRepository.LockMemberships")
+	defer span.End()
+	tag, err := p.getQuerier(ctx).Exec(ctx, lockMembershipsQuery, idWatcher, idParties)
+	if err != nil {
+		return 0, err
+	}
+	return int(tag.RowsAffected()), nil
+}
+
 // The parties are sorted so that overlapping requests wait for each other instead of deadlocking.
 const addMovieToPartiesQuery = `
   INSERT INTO party_movies (id_party, id_movie, id_added_by)
