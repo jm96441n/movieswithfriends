@@ -212,6 +212,27 @@ func TestPartyRoutes_Access(t *testing.T) {
 		}
 	})
 
+	t.Run("the party page offers the settings to the owner and leaving to the other members", func(t *testing.T) {
+		f := seedPartyFixture(ctx, t, connPool)
+		settings := fmt.Sprintf(`href="/parties/%d/edit"`, f.idParty)
+		leave := []string{
+			"Leave Party",
+			fmt.Sprintf(`hx-post="/parties/%d/leave"`, f.idParty),
+			`hx-confirm="Leave this party? The movies you added that are not watched yet are deleted. You need a new invitation or the invite link to come back."`,
+		}
+		for idWatcher, isOwner := range map[int]bool{f.idOwner: true, f.idMember: false} {
+			rec := app.send(idWatcher, http.MethodGet, fmt.Sprintf("/parties/%d", f.idParty), nil, false)
+			testhelpers.Equals(t, http.StatusOK, rec.Code)
+			body := rec.Body.String()
+			for _, text := range []string{"Party Settings", settings} {
+				testhelpers.Assert(t, strings.Contains(body, text) == isOwner, "watcher %d: expected %q to be shown: %t", idWatcher, text, isOwner)
+			}
+			for _, text := range leave {
+				testhelpers.Assert(t, strings.Contains(body, text) != isOwner, "watcher %d: expected %q to be shown: %t", idWatcher, text, !isOwner)
+			}
+		}
+	})
+
 	t.Run("only the owner has a menu on the party card", func(t *testing.T) {
 		f := seedPartyFixture(ctx, t, connPool)
 		for idWatcher, want := range map[int]bool{f.idOwner: true, f.idMember: false} {

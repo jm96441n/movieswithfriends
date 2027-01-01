@@ -30,13 +30,22 @@
             </div>
           </div>
         </div>
-        {{ if .CurrentWatcherIsOwner }}
-          <div class="col-12 col-sm-auto d-grid">
+        <div class="col-12 col-sm-auto d-grid">
+          {{ if .CurrentWatcherIsOwner }}
             <a href="/parties/{{ .Party.ID }}/edit" class="btn btn-outline-light">
               <i aria-hidden="true" class="fas fa-cog me-2"></i>Party Settings
             </a>
-          </div>
-        {{ end }}
+          {{ else }}
+            <button
+              type="button"
+              class="btn btn-outline-light"
+              hx-post="/parties/{{ .Party.ID }}/leave"
+              hx-confirm="Leave this party? The movies you added that are not watched yet are deleted. You need a new invitation or the invite link to come back."
+            >
+              <i aria-hidden="true" class="fas fa-sign-out-alt me-2"></i>Leave Party
+            </button>
+          {{ end }}
+        </div>
       </div>
     </div>
   </div>

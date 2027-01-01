@@ -1342,7 +1342,7 @@ func testRenameParty(ctx context.Context, testConn *pgxpool.Pool, page playwrigh
 		helpers.Ok(t, asserter.Page(page).ToHaveURL(partyURL), "expected the party page")
 		helpers.Ok(t, asserter.Locator(page.GetByText("Party successfully renamed!")).ToBeVisible(), "expected a message")
 		helpers.Ok(t, asserter.Locator(page.GetByRole("heading", playwright.PageGetByRoleOptions{Name: "Friday Film Club", Level: playwright.Int(1)})).ToBeVisible(), "expected the new name")
-		expectSettingsBelowNameOnPhones(t, page)
+		expectButtonBelowNameOnPhones(t, page, "Party Settings")
 
 		openParties()
 		helpers.Ok(t, asserter.Locator(page.Locator(".party-card").Filter(playwright.LocatorFilterOptions{HasText: "Friday Film Club"})).ToBeVisible(), "expected the new name in the list")
@@ -1536,9 +1536,9 @@ func expectContentInside(t *testing.T, page playwright.Page, selector string, co
 	helpers.Assert(t, got == "", "at %dpx: %v", page.ViewportSize().Width, got)
 }
 
-// expectSettingsBelowNameOnPhones checks that the link to the settings does not take space from the party's name on phones,
-// and is beside it on a desktop.
-func expectSettingsBelowNameOnPhones(t *testing.T, page playwright.Page) {
+// expectButtonBelowNameOnPhones checks that the button or link with the given text does not take space from the party's name
+// on phones, and is beside it on a desktop.
+func expectButtonBelowNameOnPhones(t *testing.T, page playwright.Page, text string) {
 	t.Helper()
 
 	desktop := *page.ViewportSize() // A copy, because resizing may change the original
@@ -1550,12 +1550,12 @@ func expectSettingsBelowNameOnPhones(t *testing.T, page playwright.Page) {
 		helpers.Ok(t, page.SetViewportSize(width, 844), "could not resize page")
 		name, err := page.Locator("h1").BoundingBox()
 		helpers.Ok(t, err, "could not measure the name")
-		settings, err := page.Locator(".btn", playwright.PageLocatorOptions{HasText: "Party Settings"}).BoundingBox()
-		helpers.Ok(t, err, "could not measure the link")
+		button, err := page.Locator(".btn", playwright.PageLocatorOptions{HasText: text}).BoundingBox()
+		helpers.Ok(t, err, "could not measure %q", text)
 		if width < 576 {
-			helpers.Assert(t, settings.Y >= name.Y+name.Height && settings.Width == name.Width, "expected the link below the name at %dpx", width)
+			helpers.Assert(t, button.Y >= name.Y+name.Height && button.Width == name.Width, "expected %q below the name at %dpx", text, width)
 		} else {
-			helpers.Assert(t, settings.X >= name.X+name.Width, "expected the link beside the name at %dpx", width)
+			helpers.Assert(t, button.X >= name.X+name.Width, "expected %q beside the name at %dpx", text, width)
 		}
 	}
 }
