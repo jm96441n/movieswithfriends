@@ -267,10 +267,28 @@ func TestPartyRoutes_Access(t *testing.T) {
 	t.Run("a movie outside the party cannot be marked as watched", func(t *testing.T) {
 		f, other := seedPartyFixture(ctx, t, connPool), seedPartyFixture(ctx, t, connPool)
 		before := databaseState(ctx, t, connPool)
-		for _, idMovie := range []int{other.idSelected, f.idOtherMovie, missingPartyID, 99999999999} {
-			rec := app.send(f.idMember, http.MethodPost, fmt.Sprintf("/parties/%d/movies/%d", f.idParty, idMovie), nil, false)
+		partyPath := fmt.Sprintf("/parties/%d", f.idParty)
+		for _, idMovie := range []int{other.idSelected, f.idOtherMovie, missingPartyID} {
+			for _, htmx := range []bool{false, true} {
+				app.flash.errors = nil
+				rec := app.send(f.idMember, http.MethodPost, fmt.Sprintf("%s/movies/%d", partyPath, idMovie), nil, htmx)
+				if htmx {
+					testhelpers.Equals(t, http.StatusOK, rec.Code)
+					testhelpers.Equals(t, partyPath, rec.Header().Get("HX-Redirect"))
+				} else {
+					testhelpers.Equals(t, http.StatusSeeOther, rec.Code)
+					testhelpers.Equals(t, partyPath, rec.Header().Get("Location"))
+				}
+				testhelpers.Equals(t, []string{movieGoneMessage}, app.flash.errors)
+			}
+		}
+
+		app.flash.errors = nil
+		for _, id := range []string{"abc", "0", "99999999999"} {
+			rec := app.send(f.idMember, http.MethodPost, partyPath+"/movies/"+id, nil, false)
 			testhelpers.Equals(t, http.StatusNotFound, rec.Code)
 		}
+		testhelpers.Equals(t, 0, len(app.flash.errors))
 		testhelpers.Equals(t, before, databaseState(ctx, t, connPool))
 	})
 

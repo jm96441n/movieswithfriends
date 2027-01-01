@@ -26,6 +26,7 @@ const (
 	removedNotification = "You were removed from Movie Club"
 	leftMessage         = "You left Movie Club."
 	leftNotification    = "Mia Smith left Movie Club"
+	movieGoneMessage    = "This movie is no longer in the party."
 )
 
 // afterCommit is called after each successful commit.
@@ -517,6 +518,29 @@ func requireLosesAccess(t *testing.T, r removal, depart func(t *testing.T, r rem
 	r.get(t, r.idMember, partyPath, http.StatusNotFound)
 	testhelpers.Equals(t, seen{}, look())
 	testhelpers.Equals(t, 1, countRows(ctx, t, pool, "party_movies", r.idParty))
+}
+
+// The departure deletes the selected movie, but the owner may still have the old page open.
+func TestDeparture_MarkMovieAsWatchedOnOldPage(t *testing.T) {
+	t.Parallel()
+
+	pool := testhelpers.SetupConnPool(t.Context(), t, "partymgmt_http_departure_old_page_schema")
+	for name, depart := range departures {
+		t.Run(name, func(t *testing.T) {
+			r := newRemoval(t, pool)
+			path := fmt.Sprintf("/parties/%d", r.idParty)
+			depart(t, r)
+			before := databaseState(t.Context(), t, pool)
+
+			for _, htmx := range []bool{false, true} {
+				r.app.flash.errors, r.app.flash.infos = nil, nil
+				rec := r.app.send(r.idOwner, http.MethodPost, fmt.Sprintf("%s/movies/%d", path, r.idSelected), nil, htmx)
+				r.requireRedirectTo(t, path, rec, r.idOwner, htmx, movieGoneMessage, "")
+			}
+			r.requireUnchanged(t, before, r.idOwner)
+			r.get(t, r.idOwner, path, http.StatusOK)
+		})
+	}
 }
 
 func TestDeparture_Invitations(t *testing.T) {

@@ -187,7 +187,9 @@ func (h *Handlers) markMovieAsWatched(w http.ResponseWriter, r *http.Request, pa
 	err = h.partiesRepository.MarkPartyMovieAsWatched(ctx, party.idParty(), idMovie)
 	if errors.Is(err, store.ErrNoRecord) {
 		logger.WarnContext(ctx, "movie is not in the party", slog.Int("party_id", party.idParty()), slog.Int("movie_id", idMovie))
-		h.renderNotFound(w, r)
+		// The page may be outdated: a movie is deleted when the person who added it leaves the party or is removed.
+		h.flashMessager.SetErrorFlashMessage(w, r, "This movie is no longer in the party.")
+		web.Redirect(w, r, partyPath(party.idParty()))
 		return
 	}
 	if err != nil {
