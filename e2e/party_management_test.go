@@ -39,6 +39,7 @@ func TestCreateParty(t *testing.T) {
 		"testInviteThenSignUp":                    testInviteThenSignUp(ctx, connPool, page, port),
 		"testInviteLink":                          testInviteLink(ctx, connPool, page, port),
 		"testRemoveMember":                        testRemoveMember(ctx, connPool, page, port),
+		"testLeaveParty":                          testLeaveParty(ctx, connPool, page, port),
 		"testFocusAfterInvite":                    testFocusAfterInvite(ctx, connPool, page, port),
 		"testFocusAfterClosingAlert":              testFocusAfterClosingAlert(ctx, connPool, page, port),
 		"testOverlappingAnswers":                  testOverlappingAnswers(ctx, connPool, page, port),
@@ -426,7 +427,7 @@ func testInviteLink(ctx context.Context, testConn *pgxpool.Pool, page playwright
 }
 
 // testRemoveMember uses two browsers, one of the owner and one of the member who is removed. Its output has no names,
-// emails or invite links: redact takes them out of playwright's errors, which quote locators and the text of the page.
+// emails or invite links, see redactError.
 func testRemoveMember(ctx context.Context, testConn *pgxpool.Pool, page playwright.Page, appPort string) func(*testing.T) {
 	return func(t *testing.T) {
 		helpers.Setup(ctx, t, testConn, page)
@@ -439,12 +440,7 @@ func testRemoveMember(ctx context.Context, testConn *pgxpool.Pool, page playwrig
 		for _, account := range []helpers.TestAccountInfo{owner, member, gone} {
 			secrets = append(secrets, account.Email, "<email>", account.FirstName, "<first name>", account.LastName, "<last name>")
 		}
-		redact := func(err error) error {
-			if err == nil {
-				return nil
-			}
-			return errors.New(strings.NewReplacer(secrets...).Replace(err.Error()))
-		}
+		redact := func(err error) error { return redactError(err, secrets) }
 
 		exec := func(query string, args ...any) {
 			t.Helper()
@@ -604,6 +600,122 @@ func testRemoveMember(ctx context.Context, testConn *pgxpool.Pool, page playwrig
 		expectMovies(memberPage, ownerUnwatched)
 		t.Logf("party %d: profile %d is back, without their unwatched movie", partyID, member.ProfileID)
 	}
+}
+
+// testLeaveParty checks a member leaving, which keeps the invite link, and joining again with it. Its output has no names,
+// emails or invite links, see redactError.
+func testLeaveParty(ctx context.Context, testConn *pgxpool.Pool, page playwright.Page, appPort string) func(*testing.T) {
+	return func(t *testing.T) {
+		helpers.Setup(ctx, t, testConn, page)
+		member := helpers.SeedAccountWithProfile(ctx, t, testConn, helpers.TestAccountInfo{Email: "buddy@santa.com", Password: "anotherpassword", FirstName: "Buddy", LastName: "TheElf"})
+		// The other member owns the party and adds the first movie, and the current user adds the second.
+		partyName, partyID := helpers.SeedPartyWithUsersAndMovies(ctx, t, testConn, helpers.PartyConfig{NumMembers: 1, NumMovies: 2, CurrentAccount: member})
+		const ownerMovie, memberMovie = "Movie 0", "Movie 1"
+
+		const token = "abcdefghijklmnopqrstuvwxyz"
+		_, err := testConn.Exec(ctx, `UPDATE parties SET invite_token = $1 WHERE id_party = $2`, token, partyID)
+		helpers.Ok(t, err, "failed to create the invite link")
+		var ownerID int
+		err = testConn.QueryRow(ctx, `SELECT id_owner FROM parties WHERE id_party = $1`, partyID).Scan(&ownerID)
+		helpers.Ok(t, err, "failed to get the owner")
+		helpers.Assert(t, ownerID != member.ProfileID, "expected profile %d not to own party %d", member.ProfileID, partyID)
+		t.Logf("party %d: owned by profile %d, with profile %d as a member", partyID, ownerID, member.ProfileID)
+
+		redact := func(err error) error {
+			return redactError(err, []string{
+				member.Email, "<email>", member.FirstName, "<first name>", member.LastName, "<last name>",
+				"Random LastName", "<owner>", partyName, "<party>", token, "<token>",
+			})
+		}
+		expectCount := func(want int, what, query string, args ...any) {
+			t.Helper()
+			var got int
+			helpers.Ok(t, testConn.QueryRow(ctx, query, args...).Scan(&got), "failed to count %s", what)
+			helpers.Assert(t, got == want, "party %d: expected %d %s, got %d", partyID, want, what, got)
+		}
+		expectMemberships := func(want int) {
+			t.Helper()
+			expectCount(want, "memberships of the person", `SELECT count(*) FROM party_members WHERE id_party = $1 AND id_member = $2`, partyID, member.ProfileID)
+		}
+		expectMovies := func(want int, idAddedBy int) {
+			t.Helper()
+			expectCount(want, fmt.Sprintf("movies of profile %d", idAddedBy), `SELECT count(*) FROM party_movies WHERE id_party = $1 AND id_added_by = $2`, partyID, idAddedBy)
+		}
+
+		asserter := playwright.NewPlaywrightAssertions()
+		baseURL := "http://localhost:" + appPort
+		partiesURL := baseURL + "/parties"
+		partyURL := fmt.Sprintf("%s/%d", partiesURL, partyID)
+		open := func(what, url string, wantStatus int) {
+			t.Helper()
+			res, err := page.Goto(url)
+			helpers.Ok(t, redact(err), "could not open %s of party %d", what, partyID)
+			t.Logf("party %d: profile %d opened %s, status %d", partyID, member.ProfileID, what, res.Status())
+			helpers.Equals(t, wantStatus, res.Status())
+		}
+		leave := page.GetByRole("button", playwright.PageGetByRoleOptions{Name: "Leave Party", Exact: playwright.Bool(true)})
+		unwatched := page.Locator("#unwatched-movies h6")
+
+		helpers.LoginAs(t, page, member)
+		open("the party page", partyURL, 200)
+		helpers.Ok(t, redact(asserter.Locator(leave).ToBeVisible()), "expected the button to leave party %d", partyID)
+		helpers.Ok(t, redact(asserter.Locator(page.GetByText("Party Settings")).ToHaveCount(0)), "expected no settings for a member of party %d", partyID)
+		helpers.Ok(t, redact(asserter.Locator(unwatched.Filter(playwright.LocatorFilterOptions{HasText: memberMovie})).ToBeVisible()), "expected the movie of profile %d", member.ProfileID)
+		expectButtonBelowNameOnPhones(t, page, "Leave Party")
+		expectMovies(1, member.ProfileID)
+		expectMovies(1, ownerID)
+		t.Logf("party %d: the button fits beside or below the name", partyID)
+
+		dismissed := make(chan error, 1) // Sent from the playwright goroutine
+		page.Once("dialog", func(confirm playwright.Dialog) { dismissed <- confirm.Dismiss() })
+		helpers.Ok(t, redact(leave.Click()), "could not click the button to leave party %d", partyID)
+		select {
+		case err := <-dismissed:
+			helpers.Ok(t, redact(err), "could not dismiss the confirmation")
+		case <-time.After(5 * time.Second):
+			t.Fatalf("party %d: expected a confirmation", partyID)
+		}
+		// A request would be sent right after the dismissal, so give it a moment.
+		page.WaitForTimeout(300)
+		helpers.Ok(t, redact(asserter.Page(page).ToHaveURL(partyURL)), "expected the page of party %d to stay open", partyID)
+		helpers.Ok(t, redact(asserter.Locator(leave).ToBeVisible()), "expected the button to leave party %d to stay", partyID)
+		expectMemberships(1)
+		t.Logf("party %d: dismissing the confirmation kept profile %d", partyID, member.ProfileID)
+
+		page.Once("dialog", func(confirm playwright.Dialog) { _ = confirm.Accept() })
+		helpers.Ok(t, redact(leave.Click()), "could not leave party %d", partyID)
+		helpers.Ok(t, redact(asserter.Page(page).ToHaveURL(partiesURL+"/")), "expected the party list")
+		helpers.Ok(t, redact(asserter.Locator(page.Locator(".alert-primary")).ToHaveText(fmt.Sprintf("You left %s.", partyName))), "expected the message that profile %d left", member.ProfileID)
+		helpers.Ok(t, redact(asserter.Locator(page.Locator(".party-card")).ToHaveCount(0)), "expected no card for party %d", partyID)
+		t.Logf("party %d: profile %d left", partyID, member.ProfileID)
+
+		expectMemberships(0)
+		expectMovies(0, member.ProfileID)
+		expectMovies(1, ownerID)
+		expectCount(1, "notifications of the owner", `SELECT count(*) FROM notifications WHERE id_profile = $1`, ownerID)
+		expectCount(0, "notifications of the person who left", `SELECT count(*) FROM notifications WHERE id_profile = $1`, member.ProfileID)
+		t.Logf("party %d: the database has the owner's movie and notification, and nothing of profile %d", partyID, member.ProfileID)
+
+		open("the party page", partyURL, 404)
+		helpers.Ok(t, redact(asserter.Locator(page.GetByText("This scene didn't make the final cut")).ToBeVisible()), "expected the 404 page")
+
+		open("the invite link", baseURL+"/join?token="+token, 200)
+		helpers.Ok(t, redact(page.GetByRole("button", playwright.PageGetByRoleOptions{Name: "Join Party"}).Click()), "could not join party %d again", partyID)
+		helpers.Ok(t, redact(asserter.Page(page).ToHaveURL(partyURL)), "expected the page of party %d", partyID)
+		helpers.Ok(t, redact(asserter.Locator(leave).ToBeVisible()), "expected profile %d to be a member again", member.ProfileID)
+		helpers.Ok(t, redact(asserter.Locator(unwatched).ToHaveText([]string{ownerMovie})), "expected only the owner's movie in party %d", partyID)
+		expectMemberships(1)
+		t.Logf("party %d: profile %d joined again, without their old movie", partyID, member.ProfileID)
+	}
+}
+
+// redactError takes secrets, which are pairs of a text and its replacement, out of an error of playwright, which quotes
+// locators, addresses and the text of the page.
+func redactError(err error, secrets []string) error {
+	if err == nil {
+		return nil
+	}
+	return errors.New(strings.NewReplacer(secrets...).Replace(err.Error()))
 }
 
 // testFocusAfterInvite checks that the keyboard focus is in the email field after each answer, which replaces the form, and
